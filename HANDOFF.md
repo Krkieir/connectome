@@ -1,4 +1,4 @@
-# Handoff: Текущий статус проекта (`ai-archive` / `aichatparse`)
+# Handoff: Текущий статус проекта (`Connectome` / `aichatparse`)
 
 Этот файл предназначен для бесшовного продолжения разработки в новом чате на ПК.
 Полная спецификация проекта находится в [ARCHITECTURE.md](./ARCHITECTURE.md).

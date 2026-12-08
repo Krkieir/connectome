@@ -1,0 +1,186 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use connectome_core::{ArchiveStore, write_atomic};
+use connectome_index::{
+    ArchiveWatcher, GraphConfig, IndexDb, rebuild_graph_edges, sync_from_archive,
+};
+use connectome_widgets::{WidgetServer, WidgetServerHandle};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::RwLock;
+use tokio::task::JoinHandle;
+use tracing::{info, warn};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LocalAppStateFile {
+    pub archive_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppConfig {
+    pub archive_dir: Option<String>,
+    pub local_cache_dir: String,
+    pub total_chats: i64,
+    pub total_messages: i64,
+    pub widget_server_base_url: Option<String>,
+}
+
+pub struct AppRuntime {
+    pub local_cache_dir: PathBuf,
+    pub archive_dir: Option<PathBuf>,
+    pub store: Option<ArchiveStore>,
+    pub db: IndexDb,
+    pub widget_server: Option<WidgetServerHandle>,
+    pub watcher: Option<ArchiveWatcher>,
+    pub watcher_forwarder: Option<JoinHandle<()>>,
+}
+
+pub struct AppState {
+    pub runtime: RwLock<AppRuntime>,
+    pub sync_cancel: Arc<AtomicBool>,
+    pub sync_in_progress: Arc<AtomicBool>,
+}
+
+impl AppState {
+    pub fn init() -> Result<Self, String> {
+        let local_cache_dir = default_local_cache_dir();
+        fs::create_dir_all(&local_cache_dir).map_err(|e| e.to_string())?;
+
+        let db = IndexDb::open(local_cache_dir.join("cache.sqlite")).map_err(|e| e.to_string())?;
+        let state_file = load_state_file(&local_cache_dir);
+
+        Ok(Self {
+            runtime: RwLock::new(AppRuntime {
+                local_cache_dir,
+                archive_dir: state_file.archive_dir,
+                store: None,
+                db,
+                widget_server: None,
+                watcher: None,
+                watcher_forwarder: None,
+            }),
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+            sync_in_progress: Arc::new(AtomicBool::new(false)),
+        })
+    }
+
+    pub async fn activate_archive(
+        &self,
+        dir: PathBuf,
+        app_handle: &AppHandle,
+    ) -> Result<AppConfig, String> {
+        let store = ArchiveStore::new(&dir);
+        store.ensure_layout().map_err(|e| e.to_string())?;
+
+        let (db, local_cache_dir, prev_watcher, prev_forwarder, prev_server) = {
+            let mut rt = self.runtime.write().await;
+            (
+                rt.db.clone(),
+                rt.local_cache_dir.clone(),
+                rt.watcher.take(),
+                rt.watcher_forwarder.take(),
+                rt.widget_server.take(),
+            )
+        };
+
+        if let Some(handle) = prev_forwarder {
+            handle.abort();
+        }
+        if let Some(w) = prev_watcher {
+            w.shutdown().await;
+        }
+        if let Some(ws) = prev_server {
+            ws.shutdown().await;
+        }
+
+        save_state_file(
+            &local_cache_dir,
+            &LocalAppStateFile {
+                archive_dir: Some(dir.clone()),
+            },
+        )?;
+
+        let db_sync = db.clone();
+        let store_sync = store.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            sync_from_archive(&db_sync, &store_sync).map_err(|e| e.to_string())?;
+            rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default())
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let widget_server = WidgetServer::start(store.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+        info!(base_url = %widget_server.base_url(), "WidgetServer started");
+
+        let watcher = ArchiveWatcher::start(db.clone(), store.clone()).map_err(|e| e.to_string())?;
+        let mut rx = watcher.subscribe();
+        let app_clone = app_handle.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Ok(evt) = rx.recv().await {
+                if let Err(err) = app_clone.emit("archive-updated", &evt) {
+                    warn!("Failed to emit archive-updated event: {err}");
+                }
+            }
+        });
+
+        {
+            let mut rt = self.runtime.write().await;
+            rt.archive_dir = Some(dir);
+            rt.store = Some(store);
+            rt.widget_server = Some(widget_server);
+            rt.watcher = Some(watcher);
+            rt.watcher_forwarder = Some(forwarder);
+        }
+
+        self.get_config().await
+    }
+
+    pub async fn get_config(&self) -> Result<AppConfig, String> {
+        let rt = self.runtime.read().await;
+        let stats = rt.db.get_stats().map_err(|e| e.to_string())?;
+        Ok(AppConfig {
+            archive_dir: rt
+                .archive_dir
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            local_cache_dir: rt.local_cache_dir.to_string_lossy().to_string(),
+            total_chats: stats.total_chats,
+            total_messages: stats.total_messages,
+            widget_server_base_url: rt.widget_server.as_ref().map(|s| s.base_url()),
+        })
+    }
+}
+
+pub fn default_local_cache_dir() -> PathBuf {
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data).join("Connectome");
+    }
+    if let Ok(xdg_data) = std::env::var("XDG_DATA_HOME") {
+        return PathBuf::from(xdg_data).join("Connectome");
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home).join(".local/share/Connectome");
+    }
+    std::env::temp_dir().join("connectome-cache")
+}
+
+fn load_state_file(local_cache_dir: &Path) -> LocalAppStateFile {
+    let path = local_cache_dir.join("state.json");
+    let Ok(bytes) = fs::read(&path) else {
+        return LocalAppStateFile::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn save_state_file(local_cache_dir: &Path, state: &LocalAppStateFile) -> Result<(), String> {
+    let path = local_cache_dir.join("state.json");
+    let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
+    write_atomic(&path, &bytes).map_err(|e| e.to_string())
+}

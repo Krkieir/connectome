@@ -1,15 +1,19 @@
 [package]
-name = "ai-archive-index"
+name = "connectome-index"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ai-archive-core = { path = "../core" }
+connectome-core = { path = "../core" }
 notify.workspace = true
 rayon.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

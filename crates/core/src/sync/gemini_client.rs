@@ -1,0 +1,362 @@
+use std::collections::HashSet;
+use std::time::Duration;
+
+use chrono::Utc;
+use reqwest::header::{CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT};
+use serde_json::{Value, json};
+use tracing::warn;
+
+use crate::{
+    ChatDocument, CoreError, GeminiChatSummary, GeminiIndexMap, parse_batchexecute_response,
+    parse_gemini_chat_list, parse_gemini_h_nv_q_hb,
+};
+
+pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeminiSessionTokens {
+    pub at_token: String,
+    pub bl: String,
+    pub f_sid: String,
+}
+
+/// Extracts `SNlM0e` (`at`), `cfb2h` (`bl`), and `FdrFJe` (`f.sid`) from Gemini's `WIZ_global_data` HTML.
+pub fn extract_wiz_global_data(html: &str) -> Result<GeminiSessionTokens, CoreError> {
+    let at_token = extract_wiz_key(html, "SNlM0e").ok_or_else(|| {
+        CoreError::Auth("Сессия истекла, войдите заново (не найден токен SNlM0e)".to_string())
+    })?;
+    let bl = extract_wiz_key(html, "cfb2h")
+        .unwrap_or_else(|| "boq_gemini-web-uiserver_20261208.03_p0".to_string());
+    let f_sid = extract_wiz_key(html, "FdrFJe").unwrap_or_default();
+
+    Ok(GeminiSessionTokens {
+        at_token,
+        bl,
+        f_sid,
+    })
+}
+
+fn extract_wiz_key(html: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let mut search_from = 0usize;
+    while let Some(pos) = html[search_from..].find(&needle) {
+        let after_key = &html[search_from + pos + needle.len()..];
+        let trimmed = after_key.trim_start();
+        if let Some(after_colon) = trimmed.strip_prefix(':') {
+            let after_colon = after_colon.trim_start();
+            if let Some(rest) = after_colon.strip_prefix('"')
+                && let Some(end_quote) = find_unescaped_quote(rest)
+            {
+                let raw_val = &rest[..end_quote];
+                if !raw_val.is_empty() {
+                    return Some(raw_val.replace("\\u003d", "=").replace("\\/", "/"));
+                }
+            }
+        }
+        search_from += pos + needle.len();
+    }
+    None
+}
+
+fn find_unescaped_quote(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn build_batchexecute_url(rpc_id: &str, tokens: &GeminiSessionTokens, req_id: u64) -> String {
+    format!(
+        "https://gemini.google.com/_/BardChatUi/data/batchexecute?rpcids={}&source-path=%2Fapp&bl={}&f.sid={}&hl=ru&_reqid={}&rt=c",
+        url_encode_component(rpc_id),
+        url_encode_component(&tokens.bl),
+        url_encode_component(&tokens.f_sid),
+        req_id
+    )
+}
+
+pub fn build_batchexecute_form_body(rpc_id: &str, inner_payload: &Value, at_token: &str) -> String {
+    let inner_str = serde_json::to_string(inner_payload).unwrap_or_else(|_| "[]".to_string());
+    let f_req = json!([[[rpc_id, inner_str, Value::Null, "generic"]]]);
+    let f_req_str = serde_json::to_string(&f_req).unwrap_or_else(|_| "[]".to_string());
+    format!(
+        "f.req={}&at={}",
+        url_encode_component(&f_req_str),
+        url_encode_component(at_token)
+    )
+}
+
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            other => {
+                out.push('%');
+                out.push_str(&format!("{other:02X}"));
+            }
+        }
+    }
+    out
+}
+
+pub struct GeminiSyncClient {
+    http: reqwest::Client,
+    req_counter: std::sync::atomic::AtomicU64,
+}
+
+impl GeminiSyncClient {
+    pub fn new(cookie_header: &str) -> Result<Self, CoreError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(USER_AGENT, HeaderValue::from_static(CHROME_USER_AGENT));
+        headers.insert(
+            ORIGIN,
+            HeaderValue::from_static("https://gemini.google.com"),
+        );
+        headers.insert(
+            REFERER,
+            HeaderValue::from_static("https://gemini.google.com/"),
+        );
+        let cookie_val = HeaderValue::from_str(cookie_header.trim())
+            .map_err(|e| CoreError::Auth(format!("Некорректный заголовок Cookie: {e}")))?;
+        headers.insert(COOKIE, cookie_val);
+
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        Ok(Self {
+            http,
+            req_counter: std::sync::atomic::AtomicU64::new(100_000),
+        })
+    }
+
+    fn next_req_id(&self) -> u64 {
+        self.req_counter
+            .fetch_add(100_000, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub async fn fetch_session_tokens(&self) -> Result<GeminiSessionTokens, CoreError> {
+        let resp = self.http.get("https://gemini.google.com/app").send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(CoreError::Auth(format!(
+                "Не удалось открыть gemini.google.com/app (HTTP {status})"
+            )));
+        }
+        let html = resp.text().await?;
+        extract_wiz_global_data(&html)
+    }
+
+    pub async fn list_chats(
+        &self,
+        tokens: &GeminiSessionTokens,
+    ) -> Result<Vec<GeminiChatSummary>, CoreError> {
+        self.list_chats_with_progress(tokens, |_| {}).await
+    }
+
+    pub async fn list_chats_with_progress<F>(
+        &self,
+        tokens: &GeminiSessionTokens,
+        mut on_progress: F,
+    ) -> Result<Vec<GeminiChatSummary>, CoreError>
+    where
+        F: FnMut(usize),
+    {
+        let mut all_chats = Vec::new();
+        let mut seen_ids = HashSet::new();
+        let mut cursor: Option<String> = None;
+
+        let mut seen_cursors = HashSet::new();
+
+        for page in 0..500 {
+            let payload = match &cursor {
+                Some(c) => json!([100, c, [0, null, 1]]),
+                None => json!([100, null, [0, null, 1]]),
+            };
+
+            let mut frames = Vec::new();
+            let mut page_backoff_ms = 1200u64;
+            for attempt in 0..4 {
+                let raw_text = self.post_batchexecute("MaZiqc", &payload, tokens).await?;
+                let parsed = parse_batchexecute_response(&raw_text);
+                let has_valid = parsed
+                    .iter()
+                    .any(|f| f.rpc_id == "MaZiqc" && !f.payload.is_null());
+
+                if has_valid {
+                    frames = parsed;
+                    break;
+                }
+
+                if page == 0 && attempt == 0 {
+                    let fallback_payload = json!([13, null, [0, null, 1]]);
+                    if let Ok(fb_raw) = self
+                        .post_batchexecute("MaZiqc", &fallback_payload, tokens)
+                        .await
+                    {
+                        let fb_parsed = parse_batchexecute_response(&fb_raw);
+                        if fb_parsed
+                            .iter()
+                            .any(|f| f.rpc_id == "MaZiqc" && !f.payload.is_null())
+                        {
+                            frames = fb_parsed;
+                            break;
+                        }
+                    }
+                }
+
+                if attempt < 3 {
+                    warn!(page, attempt, "MaZiqc returned null/empty payload, retrying");
+                    tokio::time::sleep(Duration::from_millis(page_backoff_ms)).await;
+                    page_backoff_ms *= 2;
+                }
+            }
+
+            let mut page_next_cursor: Option<String> = None;
+            let mut found_in_page = 0usize;
+
+            for frame in frames {
+                if frame.rpc_id == "MaZiqc" {
+                    let (chats, _) = parse_gemini_chat_list(&frame.payload);
+                    for c in chats {
+                        if seen_ids.insert(c.external_id.clone()) {
+                            all_chats.push(c);
+                            found_in_page += 1;
+                        }
+                    }
+                    if let Some(arr) = frame.payload.as_array()
+                        && let Some(next_c) = arr.get(1).and_then(Value::as_str)
+                        && !next_c.is_empty()
+                    {
+                        page_next_cursor = Some(next_c.to_string());
+                    }
+                }
+            }
+
+            on_progress(all_chats.len());
+
+            match page_next_cursor {
+                Some(next) if found_in_page > 0 && seen_cursors.insert(next.clone()) => {
+                    cursor = Some(next);
+                }
+                _ => break,
+            }
+
+            tokio::time::sleep(Duration::from_millis(550)).await;
+        }
+
+        Ok(all_chats)
+    }
+
+    pub async fn fetch_chat(
+        &self,
+        tokens: &GeminiSessionTokens,
+        external_id: &str,
+        title: Option<&str>,
+        index_map: &GeminiIndexMap,
+    ) -> Result<ChatDocument, CoreError> {
+        let clean_ext = external_id.strip_prefix("c_").unwrap_or(external_id);
+        let payload = json!([format!("c_{clean_ext}"), 100, null, 1, [1], [4], null, 1]);
+        let raw_text = self.post_batchexecute("hNvQHb", &payload, tokens).await?;
+        let frames = parse_batchexecute_response(&raw_text);
+
+        let h_frame = frames
+            .into_iter()
+            .find(|f| f.rpc_id == "hNvQHb" && !f.payload.is_null())
+            .ok_or_else(|| {
+                CoreError::Sync(format!("Пустой или отсутствующий ответ hNvQHb для чата {clean_ext}"))
+            })?;
+
+        parse_gemini_h_nv_q_hb(clean_ext, title, &h_frame.payload, index_map, Utc::now())
+    }
+
+    pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
+        let resp = self.http.get(url).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(CoreError::Sync(format!(
+                "Ошибка скачивания вложения {url}: HTTP {status}"
+            )));
+        }
+        let mime = resp
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .unwrap_or("application/octet-stream")
+            .trim()
+            .to_string();
+        let bytes = resp.bytes().await?.to_vec();
+        Ok((bytes, mime))
+    }
+
+    async fn post_batchexecute(
+        &self,
+        rpc_id: &str,
+        payload: &Value,
+        tokens: &GeminiSessionTokens,
+    ) -> Result<String, CoreError> {
+        let body = build_batchexecute_form_body(rpc_id, payload, &tokens.at_token);
+        let mut backoff_ms = 2000u64;
+
+        for attempt in 0..6 {
+            let url = build_batchexecute_url(rpc_id, tokens, self.next_req_id());
+            let resp = self
+                .http
+                .post(&url)
+                .header(
+                    CONTENT_TYPE,
+                    "application/x-www-form-urlencoded;charset=UTF-8",
+                )
+                .body(body.clone())
+                .send()
+                .await?;
+
+            let status = resp.status();
+            if status.as_u16() == 429 && attempt < 5 {
+                let retry_after_ms = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .map(|secs| secs * 1000)
+                    .unwrap_or(backoff_ms);
+                let wait_ms = retry_after_ms.max(backoff_ms).min(60_000);
+                warn!(rpc_id, attempt, wait_ms, "Gemini returned 429, backing off");
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                backoff_ms = (backoff_ms * 2).min(32_000);
+                continue;
+            }
+            if status.as_u16() == 401 || status.as_u16() == 403 {
+                return Err(CoreError::Auth(
+                    "Сессия истекла, войдите заново".to_string(),
+                ));
+            }
+            if !status.is_success() {
+                return Err(CoreError::Sync(format!(
+                    "Ошибка RPC {rpc_id}: HTTP {status}"
+                )));
+            }
+
+            return Ok(resp.text().await?);
+        }
+
+        Err(CoreError::Sync(format!(
+            "Превышен лимит повторов (429) для RPC {rpc_id}"
+        )))
+    }
+}

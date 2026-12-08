@@ -1,5 +1,5 @@
 [package]
-name = "ai-archive-core"
+name = "connectome-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +10,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 chrono.workspace = true
+reqwest.workspace = true
 sha2.workspace = true
 hex.workspace = true
+tokio.workspace = true

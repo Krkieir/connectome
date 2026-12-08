@@ -1,12 +1,13 @@
 [package]
-name = "ai-archive-widgets"
+name = "connectome-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-ai-archive-core = { path = "../core" }
+connectome-core = { path = "../core" }
 axum.workspace = true
+getrandom = "0.2"
 lol_html.workspace = true
 reqwest.workspace = true
 serde.workspace = true

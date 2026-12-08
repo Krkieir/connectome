@@ -54,17 +54,17 @@
 # Структура монорепозитория (Rust Workspace + UI + Extractors)
 
 ```text
-ai-archive/
+connectome/
 ├── Cargo.toml                    # Rust Workspace
 ├── crates/
-│   ├── core/                     # Схемы данных, атомарный File-First I/O, парсеры, экспорт в Markdown
-│   ├── widgets/                  # Vendor Harvester, HTML-рерайтер, изолированный Axum-сервер виджетов
-│   ├── index/                    # SQLite (FTS5), File Watcher (notify), расчёт графа, трейт под векторы
-│   ├── mcp/                      # Встроенный Model Context Protocol сервер (stdio + HTTP/SSE)
-│   └── server/                   # Опциональный headless Axum веб-сервер (API + rust-embed UI + ingest)
+│   ├── core/                     # connectome-core: схемы данных, File-First I/O, парсеры, экспорт
+│   ├── widgets/                  # connectome-widgets: Vendor Harvester, HTML-рерайтер, Axum-сервер
+│   ├── index/                    # connectome-index: SQLite (FTS5), File Watcher, граф, EmbeddingEngine
+│   ├── mcp/                      # connectome-mcp: встроенный Model Context Protocol сервер
+│   └── server/                   # connectome-server: headless Axum веб-сервер (API + rust-embed UI)
 ├── apps/
-│   ├── ui/                       # Единый фронтенд (React/Svelte + TypeScript + WebGL-граф)
-│   └── desktop/                  # Автономное десктопное приложение на Tauri v2
+│   ├── ui/                       # connectome-ui: единый фронтенд (React + TypeScript + WebGL-граф)
+│   └── desktop/                  # connectome-desktop: автономное десктопное приложение на Tauri v2
 └── extractors/
     └── bulk-cdp/                 # TypeScript + Playwright (подключение к Chrome через CDP)
 ```

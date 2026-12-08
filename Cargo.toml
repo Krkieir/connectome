@@ -6,6 +6,7 @@ members = [
     "crates/index",
     "crates/mcp",
     "crates/server",
+    "apps/desktop",
 ]
 
 [workspace.package]
@@ -26,7 +27,7 @@ sha2 = "0.10"
 hex = "0.4"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
-rusqlite = { version = "0.34", features = ["bundled", "fts5"] }
+rusqlite = { version = "0.34", features = ["bundled"] }
 notify = "8"
 rayon = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

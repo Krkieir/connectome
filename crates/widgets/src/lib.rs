@@ -6,5 +6,19 @@
 //! - The UI renders widgets inside `<iframe sandbox="allow-scripts allow-same-origin">`
 //!   with `Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; ...`.
 //!   `allow-same-origin` is required so `'self'` resolves to the isolated widget server
-//!   origin (allowing `/vendor/...` loads) rather than an opaque `null` origin, while
+//!   origin (allowing `/<token>/vendor/...` loads) rather than an opaque `null` origin, while
 //!   `connect-src 'none'` and the separate port isolate it from both the network and the app API.
+
+pub mod error;
+pub mod harvester;
+pub mod rewriter;
+pub mod server;
+
+pub use error::WidgetError;
+pub use harvester::{
+    DEFAULT_MAX_ASSET_BYTES, DEFAULT_TIMEOUT_SECS, HarvesterConfig, VendorHarvester,
+};
+pub use rewriter::{
+    collect_external_urls, is_external_vendor_url, normalize_fetch_url, rewrite_widget_html,
+};
+pub use server::{WIDGET_CSP, WidgetServer, WidgetServerHandle};

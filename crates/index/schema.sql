@@ -1,24 +1,30 @@
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
+PRAGMA synchronous = NORMAL;
+PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
 
--- Метаданные чатов + кэш файлового состояния для инкрементальной синхронизации
--- Примечание: нормализация "ё -> е" выполняется на стороне Rust при индексации и поиске.
+-- Метаданные чатов + кэш файлового состояния для инкрементальной синхронизации.
+-- *_norm колонки хранят текст с нормализацией "ё/Ё -> е/Е" для полной согласованности
+-- с external-content FTS5 (включая snippet() и integrity-check).
 CREATE TABLE IF NOT EXISTS chats (
     chat_id            TEXT PRIMARY KEY,
     external_id        TEXT NOT NULL,
     provider           TEXT NOT NULL,
     title              TEXT NOT NULL,
+    title_norm         TEXT NOT NULL,
     custom_title       TEXT,
+    custom_title_norm  TEXT NOT NULL DEFAULT '',
     model              TEXT,
     created_at         TEXT NOT NULL,
     updated_at         TEXT NOT NULL,
     source_url         TEXT,
     content_hash       TEXT NOT NULL,
+    is_pinned          INTEGER NOT NULL DEFAULT 0,
     message_count      INTEGER NOT NULL DEFAULT 0,
     attachment_count   INTEGER NOT NULL DEFAULT 0,
     widget_count       INTEGER NOT NULL DEFAULT 0,
@@ -26,7 +32,8 @@ CREATE TABLE IF NOT EXISTS chats (
     chat_size_bytes    INTEGER NOT NULL,
     ann_mtime_ns       INTEGER,
     ann_size_bytes     INTEGER,
-    notes_md           TEXT NOT NULL DEFAULT ''
+    notes_md           TEXT NOT NULL DEFAULT '',
+    notes_md_norm      TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_chats_provider ON chats(provider);
@@ -41,7 +48,9 @@ CREATE TABLE IF NOT EXISTS messages (
     is_active_branch   INTEGER NOT NULL DEFAULT 1,
     timestamp          TEXT,
     thinking           TEXT NOT NULL DEFAULT '',
+    thinking_norm      TEXT NOT NULL DEFAULT '',
     content_md         TEXT NOT NULL DEFAULT '',
+    content_md_norm    TEXT NOT NULL DEFAULT '',
     UNIQUE(chat_id, node_id)
 );
 
@@ -49,55 +58,55 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id);
 
 -- External-content FTS5 по сообщениям (O(1) обновление по rowid, без дублирования текста)
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    content_md,
-    thinking,
+    content_md_norm,
+    thinking_norm,
     content = 'messages',
     content_rowid = 'id',
     tokenize = 'unicode61 remove_diacritics 0'
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, content_md, thinking)
-    VALUES (new.id, new.content_md, new.thinking);
+    INSERT INTO messages_fts(rowid, content_md_norm, thinking_norm)
+    VALUES (new.id, new.content_md_norm, new.thinking_norm);
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content_md, thinking)
-    VALUES ('delete', old.id, old.content_md, old.thinking);
+    INSERT INTO messages_fts(messages_fts, rowid, content_md_norm, thinking_norm)
+    VALUES ('delete', old.id, old.content_md_norm, old.thinking_norm);
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, content_md, thinking)
-    VALUES ('delete', old.id, old.content_md, old.thinking);
-    INSERT INTO messages_fts(rowid, content_md, thinking)
-    VALUES (new.id, new.content_md, new.thinking);
+    INSERT INTO messages_fts(messages_fts, rowid, content_md_norm, thinking_norm)
+    VALUES ('delete', old.id, old.content_md_norm, old.thinking_norm);
+    INSERT INTO messages_fts(rowid, content_md_norm, thinking_norm)
+    VALUES (new.id, new.content_md_norm, new.thinking_norm);
 END;
 
 -- External-content FTS5 по метаданным и заметкам чата
 CREATE VIRTUAL TABLE IF NOT EXISTS chats_fts USING fts5(
-    title,
-    custom_title,
-    notes_md,
+    title_norm,
+    custom_title_norm,
+    notes_md_norm,
     content = 'chats',
     content_rowid = 'rowid',
     tokenize = 'unicode61 remove_diacritics 0'
 );
 
 CREATE TRIGGER IF NOT EXISTS chats_ai AFTER INSERT ON chats BEGIN
-    INSERT INTO chats_fts(rowid, title, custom_title, notes_md)
-    VALUES (new.rowid, new.title, COALESCE(new.custom_title, ''), new.notes_md);
+    INSERT INTO chats_fts(rowid, title_norm, custom_title_norm, notes_md_norm)
+    VALUES (new.rowid, new.title_norm, new.custom_title_norm, new.notes_md_norm);
 END;
 
 CREATE TRIGGER IF NOT EXISTS chats_ad AFTER DELETE ON chats BEGIN
-    INSERT INTO chats_fts(chats_fts, rowid, title, custom_title, notes_md)
-    VALUES ('delete', old.rowid, old.title, COALESCE(old.custom_title, ''), old.notes_md);
+    INSERT INTO chats_fts(chats_fts, rowid, title_norm, custom_title_norm, notes_md_norm)
+    VALUES ('delete', old.rowid, old.title_norm, old.custom_title_norm, old.notes_md_norm);
 END;
 
 CREATE TRIGGER IF NOT EXISTS chats_au AFTER UPDATE ON chats BEGIN
-    INSERT INTO chats_fts(chats_fts, rowid, title, custom_title, notes_md)
-    VALUES ('delete', old.rowid, old.title, COALESCE(old.custom_title, ''), old.notes_md);
-    INSERT INTO chats_fts(rowid, title, custom_title, notes_md)
-    VALUES (new.rowid, new.title, COALESCE(new.custom_title, ''), new.notes_md);
+    INSERT INTO chats_fts(chats_fts, rowid, title_norm, custom_title_norm, notes_md_norm)
+    VALUES ('delete', old.rowid, old.title_norm, old.custom_title_norm, old.notes_md_norm);
+    INSERT INTO chats_fts(rowid, title_norm, custom_title_norm, notes_md_norm)
+    VALUES (new.rowid, new.title_norm, new.custom_title_norm, new.notes_md_norm);
 END;
 
 -- Теги из annotations/

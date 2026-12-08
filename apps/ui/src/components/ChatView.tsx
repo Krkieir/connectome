@@ -1,0 +1,426 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  CornerDownRight,
+  Download,
+  Paperclip,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type { ApiClient } from "../api/client";
+import type { ChatDocument, MessageNode } from "../api/types";
+import { extractElicitations } from "../utils/elicitations";
+import { GeminiSparkle } from "./GeminiSparkle";
+import { MarkdownView } from "./MarkdownView";
+import { WidgetFrame } from "./WidgetFrame";
+
+interface BranchStep {
+  node: MessageNode;
+  siblingsCount: number;
+  siblingIndex: number;
+  parentKey: string;
+}
+
+function buildActivePathSet(chat: ChatDocument): Set<string> {
+  const set = new Set<string>();
+  let cursor = chat.active_leaf_id;
+  while (cursor) {
+    if (set.has(cursor)) break;
+    set.add(cursor);
+    cursor = chat.nodes[cursor]?.parent_id ?? null;
+  }
+  return set;
+}
+
+export function ChatView({
+  chat,
+  widgetUrls,
+  client,
+  onActiveLeafChange,
+  onQuickExport,
+}: {
+  chat: ChatDocument;
+  widgetUrls: Record<string, string>;
+  client: ApiClient;
+  onActiveLeafChange?: (leafId: string | null) => void;
+  onQuickExport?: () => void;
+}) {
+  const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBranchChoices({});
+    setExpandedThinking({});
+  }, [chat.id]);
+
+  const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
+
+  const steps = useMemo<BranchStep[]>(() => {
+    const out: BranchStep[] = [];
+    if (chat.root_ids.length === 0) return out;
+
+    const defaultRootIdx = Math.max(
+      0,
+      chat.root_ids.findIndex((id) => activeSet.has(id)),
+    );
+    const rootIdx = Math.min(
+      branchChoices["__root__"] ?? defaultRootIdx,
+      chat.root_ids.length - 1,
+    );
+    let currentId: string | undefined = chat.root_ids[rootIdx];
+    let currentSiblingsCount = chat.root_ids.length;
+    let currentSiblingIdx = rootIdx;
+    let currentParentKey = "__root__";
+
+    const visited = new Set<string>();
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const node: MessageNode | undefined = chat.nodes[currentId];
+      if (!node) break;
+
+      out.push({
+        node,
+        siblingsCount: currentSiblingsCount,
+        siblingIndex: currentSiblingIdx,
+        parentKey: currentParentKey,
+      });
+
+      if (node.children_ids.length === 0) break;
+      const defaultChildIdx = Math.max(
+        0,
+        node.children_ids.findIndex((id) => activeSet.has(id)),
+      );
+      const chosenIdx = Math.min(
+        branchChoices[node.id] ?? defaultChildIdx,
+        node.children_ids.length - 1,
+      );
+      currentParentKey = node.id;
+      currentSiblingsCount = node.children_ids.length;
+      currentSiblingIdx = chosenIdx;
+      currentId = node.children_ids[chosenIdx];
+    }
+
+    return out;
+  }, [chat, activeSet, branchChoices]);
+
+  const currentLeafId = steps.length > 0 ? steps[steps.length - 1].node.id : null;
+  useEffect(() => {
+    onActiveLeafChange?.(currentLeafId);
+  }, [currentLeafId, onActiveLeafChange]);
+
+  const shiftBranch = (
+    parentKey: string,
+    currentIdx: number,
+    count: number,
+    delta: number,
+  ) => {
+    const next = (currentIdx + delta + count) % count;
+    setBranchChoices((prev) => ({ ...prev, [parentKey]: next }));
+  };
+
+  const handleCopyMessage = async (node: MessageNode) => {
+    try {
+      await navigator.clipboard.writeText(node.content_md);
+      setCopiedId(node.id);
+      setTimeout(() => setCopiedId((id) => (id === node.id ? null : id)), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  return (
+    <div className="gem-chat-scroll">
+      <div className="gem-chat-column">
+        {steps.map(({ node, siblingsCount, siblingIndex, parentKey }) => {
+          const isThinkingOpen = Boolean(expandedThinking[node.id]);
+
+          if (node.role === "user") {
+            return (
+              <div key={node.id} className="gem-turn gem-turn-user">
+                <div className="gem-user-bubble">
+                  <MarkdownView content={node.content_md} />
+                  {node.attachments.length > 0 && (
+                    <div className="attachments-row">
+                      {node.attachments.map((att) => {
+                        const isImg = att.mime_type.startsWith("image/");
+                        const url = att.relative_path
+                          ? client.mediaUrl(att.relative_path)
+                          : "";
+                        if (isImg && url) {
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              className="attachment-thumb"
+                              onClick={() => setLightboxUrl(url)}
+                            >
+                              <img src={url} alt={att.filename} loading="lazy" />
+                              <span>{att.filename}</span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <div key={att.id} className="attachment-chip">
+                            <Paperclip size={13} />
+                            <span>{att.filename}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                {siblingsCount > 1 && (
+                  <div className="gem-branch-pill">
+                    <button
+                      type="button"
+                      className="gem-icon-btn-xs"
+                      onClick={() =>
+                        shiftBranch(parentKey, siblingIndex, siblingsCount, -1)
+                      }
+                      title="Предыдущая ветка"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                    <span>
+                      {siblingIndex + 1} / {siblingsCount}
+                    </span>
+                    <button
+                      type="button"
+                      className="gem-icon-btn-xs"
+                      onClick={() =>
+                        shiftBranch(parentKey, siblingIndex, siblingsCount, 1)
+                      }
+                      title="Следующая ветка"
+                    >
+                      <ChevronRight size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          const { cleanedMd, groups: elicitationGroups } = extractElicitations(
+            node.content_md,
+          );
+
+          const handleCopyQuery = async (key: string, query: string) => {
+            try {
+              await navigator.clipboard.writeText(query);
+              setCopiedQueryKey(key);
+              setTimeout(
+                () => setCopiedQueryKey((prev) => (prev === key ? null : prev)),
+                1500,
+              );
+            } catch {
+              // Ignore clipboard failures
+            }
+          };
+
+          return (
+            <div key={node.id} className="gem-turn gem-turn-model">
+              <div className="gem-model-row">
+                <div className="gem-model-avatar" title={chat.provider}>
+                  <GeminiSparkle size={22} />
+                </div>
+
+                <div className="gem-model-body">
+                  {node.thinking && node.thinking.trim().length > 0 && (
+                    <div className="gem-thinking-wrap">
+                      <button
+                        type="button"
+                        className={`gem-thinking-pill ${isThinkingOpen ? "open" : ""}`}
+                        onClick={() =>
+                          setExpandedThinking((prev) => ({
+                            ...prev,
+                            [node.id]: !isThinkingOpen,
+                          }))
+                        }
+                      >
+                        <Sparkles size={13} />
+                        <span>Показать рассуждения</span>
+                        <ChevronDown
+                          size={14}
+                          className={`gem-thinking-chevron ${isThinkingOpen ? "open" : ""}`}
+                        />
+                      </button>
+                      {isThinkingOpen && (
+                        <div className="gem-thinking-content">
+                          <MarkdownView content={node.thinking} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <MarkdownView content={cleanedMd} />
+
+                  {elicitationGroups.length > 0 && (
+                    <div className="gem-elicitations-stack">
+                      {elicitationGroups.map((group, gIdx) => (
+                        <div key={gIdx} className="gem-elicitations-group">
+                          {group.message && (
+                            <div className="gem-elicitations-msg">
+                              {group.message}
+                            </div>
+                          )}
+                          <div className="gem-elicitations-chips">
+                            {group.items.map((item, iIdx) => {
+                              const chipKey = `${node.id}_${gIdx}_${iIdx}`;
+                              const isCopied = copiedQueryKey === chipKey;
+                              return (
+                                <button
+                                  key={chipKey}
+                                  type="button"
+                                  className="gem-elicitation-chip"
+                                  onClick={() => handleCopyQuery(chipKey, item.query)}
+                                  title={item.query}
+                                >
+                                  {isCopied ? (
+                                    <Check size={14} className="gem-status-ok" />
+                                  ) : (
+                                    <CornerDownRight size={14} />
+                                  )}
+                                  <span>
+                                    {isCopied ? "Скопировано" : item.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {node.attachments.length > 0 && (
+                    <div className="attachments-row">
+                      {node.attachments.map((att) => {
+                        const isImg = att.mime_type.startsWith("image/");
+                        const url = att.relative_path
+                          ? client.mediaUrl(att.relative_path)
+                          : "";
+                        if (isImg && url) {
+                          return (
+                            <button
+                              key={att.id}
+                              type="button"
+                              className="attachment-thumb"
+                              onClick={() => setLightboxUrl(url)}
+                            >
+                              <img src={url} alt={att.filename} loading="lazy" />
+                              <span>{att.filename}</span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <div key={att.id} className="attachment-chip">
+                            <Paperclip size={13} />
+                            <span>{att.filename}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {node.widgets.length > 0 && (
+                    <div className="widgets-stack">
+                      {node.widgets.map((w) => (
+                        <WidgetFrame
+                          key={w.id}
+                          widget={w}
+                          widgetUrl={widgetUrls[w.sha256]}
+                          client={client}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="gem-model-actions">
+                    <button
+                      type="button"
+                      className="gem-action-btn"
+                      onClick={() => handleCopyMessage(node)}
+                      title="Копировать ответ"
+                    >
+                      {copiedId === node.id ? <Check size={15} /> : <Copy size={15} />}
+                    </button>
+
+                    {siblingsCount > 1 && (
+                      <div className="gem-branch-pill">
+                        <button
+                          type="button"
+                          className="gem-icon-btn-xs"
+                          onClick={() =>
+                            shiftBranch(parentKey, siblingIndex, siblingsCount, -1)
+                          }
+                          title="Предыдущий вариант"
+                        >
+                          <ChevronLeft size={13} />
+                        </button>
+                        <span>
+                          {siblingIndex + 1} / {siblingsCount}
+                        </span>
+                        <button
+                          type="button"
+                          className="gem-icon-btn-xs"
+                          onClick={() =>
+                            shiftBranch(parentKey, siblingIndex, siblingsCount, 1)
+                          }
+                          title="Следующий вариант"
+                        >
+                          <ChevronRight size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {onQuickExport && (
+                      <button
+                        type="button"
+                        className="gem-action-btn"
+                        onClick={onQuickExport}
+                        title="Экспорт ветки в Markdown"
+                      >
+                        <Download size={15} />
+                      </button>
+                    )}
+
+                    {node.timestamp && (
+                      <span className="gem-msg-time">
+                        {new Date(node.timestamp).toLocaleTimeString([], {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {lightboxUrl && (
+        <div className="modal-backdrop" onClick={() => setLightboxUrl(null)}>
+          <div className="lightbox-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-btn lightbox-close"
+              onClick={() => setLightboxUrl(null)}
+            >
+              <X size={20} />
+            </button>
+            <img src={lightboxUrl} alt="attachment preview" className="lightbox-img" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

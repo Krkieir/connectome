@@ -1,0 +1,290 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use connectome_core::{
+    ArchiveStore, AttachmentRef, CURRENT_ANNOTATION_SCHEMA, CURRENT_CHAT_SCHEMA, ChatAnnotation,
+    ChatDocument, GeminiIndexMap, MarkdownExportOptions, MessageNode, Provider, Role,
+    collect_branch_nodes, export_chat_to_file, export_chat_to_markdown, parse_batchexecute_response,
+    parse_gemini_chat_list, parse_gemini_fixture_json, parse_gemini_h_nv_q_hb,
+};
+use chrono::{TimeZone, Utc};
+use serde_json::{Value, json};
+
+#[test]
+fn parses_real_gemini_fixture_completely() {
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../extractors/bulk-cdp/fixtures/gemini_caf1a1c29dc3ebad.fixture.json");
+    if !fixture_path.exists() {
+        eprintln!(
+            "Skipping parses_real_gemini_fixture_completely: fixture not found at {}",
+            fixture_path.display()
+        );
+        return;
+    }
+
+    let raw_fixture = fs::read_to_string(&fixture_path).expect("should read fixture file");
+    let doc = parse_gemini_fixture_json(&raw_fixture, &GeminiIndexMap::default())
+        .expect("real Gemini fixture should parse without error");
+
+    assert_eq!(doc.id, "gemini_caf1a1c29dc3ebad");
+    assert_eq!(doc.external_id, "caf1a1c29dc3ebad");
+    assert_eq!(doc.provider, Provider::Gemini);
+    assert_eq!(doc.model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(doc.nodes.len(), 20);
+    assert_eq!(doc.root_ids, vec!["r_03ff19c278322e03".to_string()]);
+    assert_eq!(doc.active_leaf_id.as_deref(), Some("rc_45d9d22e658aa5ff"));
+    assert!(
+        doc.unknown_blocks.is_empty(),
+        "unexpected unknown_blocks: {:?}",
+        doc.unknown_blocks
+    );
+
+    // Verify deterministic content hash
+    let recomputed = doc.compute_content_hash().expect("hash should compute");
+    assert_eq!(doc.content_hash, recomputed);
+
+    // Verify full active branch has 20 alternating User -> Assistant messages
+    let branch = collect_branch_nodes(&doc, None);
+    assert_eq!(branch.len(), 20);
+    for (i, node) in branch.iter().enumerate() {
+        let expected_role = if i % 2 == 0 {
+            Role::User
+        } else {
+            Role::Assistant
+        };
+        assert_eq!(node.role, expected_role, "mismatch at branch index {i}");
+        assert!(!node.content_md.trim().is_empty());
+        if node.role == Role::Assistant {
+            assert!(
+                node.thinking.as_deref().is_some_and(|t| !t.trim().is_empty()),
+                "assistant node {} should have thinking block",
+                node.id
+            );
+        }
+    }
+}
+
+#[test]
+fn parses_branches_multiple_candidates_and_unknown_blocks() {
+    let payload = json!([
+        [
+            [
+                ["c_123", "r_turn2_branch_b"],
+                ["c_123", "r_turn1", "rc_cand_b"],
+                [["Branch B question"]],
+                [
+                    [["rc_leaf_b", ["Branch B answer"], null, null, null]],
+                    null,
+                    null,
+                    "rc_leaf_b"
+                ],
+                [1700000200, 0]
+            ],
+            "unexpected_non_array_turn",
+            [
+                ["c_123", "r_turn1"],
+                ["c_123", "r_root_missing", "rc_missing"],
+                [["Initial question"]],
+                [
+                    [
+                        ["rc_cand_a", ["Answer A"], null, null, null],
+                        ["rc_cand_b", ["Answer B"], null, null, null]
+                    ],
+                    null,
+                    null,
+                    "rc_cand_a"
+                ],
+                [1700000100, 0]
+            ]
+        ]
+    ]);
+
+    let now = Utc.timestamp_opt(1700000000, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("123", Some("Branch Test"), &payload, &GeminiIndexMap::default(), now)
+        .expect("should parse branched payload");
+
+    assert_eq!(doc.title, "Branch Test");
+    assert_eq!(doc.unknown_blocks.len(), 1);
+    assert_eq!(doc.unknown_blocks[0].context, "hNvQHb.turn[1]");
+
+    let turn1_user = doc.nodes.get("r_turn1").expect("turn1 user");
+    assert_eq!(
+        turn1_user.children_ids,
+        vec!["rc_cand_a".to_string(), "rc_cand_b".to_string()]
+    );
+
+    let cand_b = doc.nodes.get("rc_cand_b").expect("cand_b");
+    assert_eq!(cand_b.children_ids, vec!["r_turn2_branch_b".to_string()]);
+
+    let branch_b = collect_branch_nodes(&doc, Some("rc_leaf_b"));
+    let contents: Vec<&str> = branch_b.iter().map(|n| n.content_md.as_str()).collect();
+    assert_eq!(
+        contents,
+        vec!["Initial question", "Answer B", "Branch B question", "Branch B answer"]
+    );
+}
+
+#[test]
+fn supports_custom_index_mapping_and_maziqc_list() {
+    let custom_map = GeminiIndexMap {
+        turns_array_idx: 1,
+        user_block_idx: 5,
+        assistant_block_idx: 6,
+        ..GeminiIndexMap::default()
+    };
+
+    let payload = json!([
+        "ignored_header",
+        [
+            [
+                ["c_abc", "r_1"],
+                ["c_abc", "r_0", "rc_0"],
+                null,
+                null,
+                [1700000000, 0],
+                [["Custom user prompt"]],
+                [
+                    [["rc_1", ["Custom assistant reply"]]],
+                    null,
+                    null,
+                    "rc_1"
+                ]
+            ]
+        ]
+    ]);
+
+    let now = Utc.timestamp_opt(1700000000, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("abc", None, &payload, &custom_map, now).unwrap();
+    assert_eq!(doc.nodes.len(), 2);
+    assert_eq!(doc.nodes["r_1"].content_md, "Custom user prompt");
+    assert_eq!(doc.nodes["rc_1"].content_md, "Custom assistant reply");
+
+    let raw_maziqc = r#")]}'
+
+120
+[["wrb.fr","MaZiqc","[[[\"c_abc\",\"My Saved Chat\",null,[1700000500,0]]]]",null,null,null,"generic"]]"#;
+    let frames = parse_batchexecute_response(raw_maziqc);
+    assert_eq!(frames.len(), 1);
+    let (chats, unk) = parse_gemini_chat_list(&frames[0].payload);
+    assert!(unk.is_empty());
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].external_id, "abc");
+    assert_eq!(chats[0].title, "My Saved Chat");
+}
+
+#[test]
+fn exports_markdown_with_frontmatter_and_copies_media() {
+    let now = Utc.timestamp_opt(1700000000, 0).single().unwrap();
+    let mut nodes = BTreeMap::new();
+    nodes.insert(
+        "u_0".to_string(),
+        MessageNode {
+            id: "u_0".to_string(),
+            parent_id: None,
+            children_ids: vec!["a_0".to_string()],
+            role: Role::User,
+            timestamp: Some(now),
+            thinking: None,
+            content_md: "Draw a diagram".to_string(),
+            attachments: vec![AttachmentRef {
+                id: "att_0".to_string(),
+                sha256: "deadbeef".to_string(),
+                filename: "diagram.png".to_string(),
+                mime_type: "image/png".to_string(),
+                size_bytes: 9,
+                relative_path: "assets/media/deadbeef.png".to_string(),
+            }],
+            widgets: Vec::new(),
+            metadata: Value::Null,
+        },
+    );
+    nodes.insert(
+        "a_0".to_string(),
+        MessageNode {
+            id: "a_0".to_string(),
+            parent_id: Some("u_0".to_string()),
+            children_ids: Vec::new(),
+            role: Role::Assistant,
+            timestamp: Some(now),
+            thinking: Some("Planning the diagram".to_string()),
+            content_md: "Here is the diagram.".to_string(),
+            attachments: Vec::new(),
+            widgets: Vec::new(),
+            metadata: Value::Null,
+        },
+    );
+
+    let mut doc = ChatDocument {
+        schema_version: CURRENT_CHAT_SCHEMA,
+        id: "gemini_export_test".to_string(),
+        external_id: "export_test".to_string(),
+        provider: Provider::Gemini,
+        title: "Export Test".to_string(),
+        model: Some("gemini-4-neon".to_string()),
+        created_at: now,
+        updated_at: now,
+        source_url: Some("https://gemini.google.com/app/export_test".to_string()),
+        content_hash: String::new(),
+        root_ids: vec!["u_0".to_string()],
+        active_leaf_id: Some("a_0".to_string()),
+        nodes,
+        metadata: Value::Null,
+        unknown_blocks: Vec::new(),
+    };
+    doc.refresh_content_hash().unwrap();
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "ai_archive_core_test_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let store = ArchiveStore::new(&temp_root);
+    store.ensure_layout().unwrap();
+
+    // Create a dummy media file in <ARCHIVE_DIR>/assets/media/deadbeef.png
+    let media_path = store.resolve_safe("assets/media/deadbeef.png").unwrap();
+    fs::write(&media_path, b"png-bytes").unwrap();
+
+    let annotation = ChatAnnotation {
+        schema_version: CURRENT_ANNOTATION_SCHEMA,
+        chat_id: doc.id.clone(),
+        custom_title: Some("Custom Export Title".to_string()),
+        tags: vec!["rust".to_string(), "gemini".to_string()],
+        pinned_node_ids: Vec::new(),
+        notes_md: "User annotation note.".to_string(),
+        manual_links: Vec::new(),
+        updated_at: Utc::now(),
+    };
+
+    let md = export_chat_to_markdown(&doc, Some(&annotation), &MarkdownExportOptions::default())
+        .expect("markdown export should succeed");
+    assert!(md.contains("title: \"Custom Export Title\""));
+    assert!(md.contains("  - \"rust\""));
+    assert!(md.contains("<summary>Thinking</summary>"));
+    assert!(md.contains("## Notes\n\nUser annotation note."));
+
+    let export_dir = temp_root.join("obsidian_export");
+    let export_md = export_dir.join("chat.md");
+    let export_media = export_dir.join("media");
+    let copied = export_chat_to_file(
+        &doc,
+        Some(&annotation),
+        &export_md,
+        Some(&store),
+        Some(&export_media),
+        &MarkdownExportOptions {
+            include_thinking: false,
+            ..MarkdownExportOptions::default()
+        },
+    )
+    .expect("file export should succeed");
+
+    assert_eq!(copied.len(), 1);
+    assert!(export_media.join("deadbeef.png").exists());
+    let written = fs::read_to_string(&export_md).unwrap();
+    assert!(!written.contains("<summary>Thinking</summary>"));
+    assert!(written.contains("[diagram.png](media/deadbeef.png)"));
+
+    let _ = fs::remove_dir_all(&temp_root);
+}

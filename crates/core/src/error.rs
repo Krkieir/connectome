@@ -17,4 +17,13 @@ pub enum CoreError {
         found: u32,
         max_supported: u32,
     },
+
+    #[error("HTTP error: {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("Gemini auth error: {0}")]
+    Auth(String),
+
+    #[error("Gemini sync error: {0}")]
+    Sync(String),
 }

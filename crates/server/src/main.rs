@@ -1,3 +1,3 @@
 fn main() {
-    println!("ai-archive-server: implemented in Phase 4");
+    println!("connectome-server: implemented in Phase 4");
 }

@@ -1,0 +1,157 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod state;
+
+use std::fs;
+use tauri::Manager;
+use tauri::http::Response;
+use tracing::warn;
+
+use crate::state::AppState;
+
+fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,connectome_desktop=debug".into()),
+        )
+        .init();
+
+    let app_state = match AppState::init() {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("Failed to initialize AppState: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(app_state)
+        .register_uri_scheme_protocol("archive-media", |ctx, request| {
+            let app_handle = ctx.app_handle();
+            let raw_path = request.uri().path().trim_start_matches('/');
+            let decoded = percent_decode(raw_path);
+
+            if !decoded.starts_with("assets/media/") {
+                return Response::builder()
+                    .status(403)
+                    .body(Vec::new())
+                    .unwrap_or_default();
+            }
+
+            let state = app_handle.state::<AppState>();
+            let store_opt = tauri::async_runtime::block_on(async {
+                state.runtime.read().await.store.clone()
+            });
+
+            let Some(store) = store_opt else {
+                return Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap_or_default();
+            };
+
+            let Ok(file_path) = store.resolve_safe(&decoded) else {
+                return Response::builder()
+                    .status(403)
+                    .body(Vec::new())
+                    .unwrap_or_default();
+            };
+
+            let Ok(bytes) = fs::read(&file_path) else {
+                return Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap_or_default();
+            };
+
+            Response::builder()
+                .status(200)
+                .header("Content-Type", guess_media_mime(&decoded))
+                .header("X-Content-Type-Options", "nosniff")
+                .body(bytes)
+                .unwrap_or_default()
+        })
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<AppState>();
+                let saved_dir = state.runtime.read().await.archive_dir.clone();
+                if let Some(dir) = saved_dir
+                    && dir.exists()
+                    && let Err(err) = state.activate_archive(dir, &handle).await
+                {
+                    warn!("Failed to auto-activate saved archive_dir: {err}");
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_config,
+            commands::set_archive_dir,
+            commands::rebuild_index,
+            commands::import_gemini_fixture,
+            commands::list_chats,
+            commands::search_archive,
+            commands::get_chat,
+            commands::save_annotation,
+            commands::list_tags,
+            commands::export_chat_markdown,
+            commands::get_widget_source,
+            commands::get_graph,
+            commands::rebuild_graph,
+            commands::open_gemini_login,
+            commands::check_gemini_auth,
+            commands::set_gemini_manual_cookies,
+            commands::logout_gemini,
+            commands::start_gemini_sync,
+            commands::cancel_gemini_sync,
+            commands::toggle_pin_chat,
+        ])
+        .run(tauri::generate_context!())
+        .unwrap_or_else(|err| {
+            eprintln!("error while running tauri application: {err}");
+            std::process::exit(1);
+        });
+}
+
+fn guess_media_mime(path: &str) -> &'static str {
+    let ext = path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex_str, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
