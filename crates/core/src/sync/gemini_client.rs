@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use chrono::Utc;
-use reqwest::header::{CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGENT};
+use reqwest::header::{
+    CONTENT_TYPE, COOKIE, HeaderMap, HeaderValue, LOCATION, ORIGIN, REFERER, USER_AGENT,
+};
+use reqwest::redirect::Policy;
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -114,7 +117,24 @@ fn url_encode_component(input: &str) -> String {
 
 pub struct GeminiSyncClient {
     http: reqwest::Client,
+    http_media: reqwest::Client,
+    google_cookies: String,
     req_counter: std::sync::atomic::AtomicU64,
+}
+
+fn filter_google_media_cookies(cookie_header: &str) -> String {
+    cookie_header
+        .split(';')
+        .map(str::trim)
+        .filter(|part| {
+            !part.is_empty()
+                && !part.starts_with("OSID=")
+                && !part.starts_with("__Secure-OSID=")
+                && !part.starts_with("_ga=")
+                && !part.starts_with("_ga_")
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 impl GeminiSyncClient {
@@ -138,8 +158,24 @@ impl GeminiSyncClient {
             .timeout(Duration::from_secs(30))
             .build()?;
 
+        let mut media_headers = HeaderMap::new();
+        media_headers.insert(USER_AGENT, HeaderValue::from_static(CHROME_USER_AGENT));
+        media_headers.insert(
+            REFERER,
+            HeaderValue::from_static("https://gemini.google.com/"),
+        );
+        let http_media = reqwest::Client::builder()
+            .default_headers(media_headers)
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        let google_cookies = filter_google_media_cookies(cookie_header);
+
         Ok(Self {
             http,
+            http_media,
+            google_cookies,
             req_counter: std::sync::atomic::AtomicU64::new(100_000),
         })
     }
@@ -320,23 +356,63 @@ impl GeminiSyncClient {
     }
 
     pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
-        let resp = self.http.get(url).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(CoreError::Sync(format!(
-                "Ошибка скачивания вложения {url}: HTTP {status}"
-            )));
+        let mut current_url = url.to_string();
+
+        for _ in 0..6 {
+            let parsed = reqwest::Url::parse(&current_url)
+                .map_err(|e| CoreError::Sync(format!("Некорректный URL вложения {current_url}: {e}")))?;
+
+            let mut req = self.http_media.get(parsed.clone());
+            if let Some(host) = parsed.host_str()
+                && (host == "google.com" || host.ends_with(".google.com"))
+                && !self.google_cookies.is_empty()
+                && let Ok(val) = HeaderValue::from_str(&self.google_cookies)
+            {
+                req = req.header(COOKIE, val);
+            }
+
+            let resp = req.send().await?;
+            let status = resp.status();
+            if status.is_redirection()
+                && let Some(loc) = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok())
+            {
+                current_url = parsed
+                    .join(loc)
+                    .map_err(|e| {
+                        CoreError::Sync(format!(
+                            "Некорректный редирект вложения {current_url} -> {loc}: {e}"
+                        ))
+                    })?
+                    .to_string();
+                continue;
+            }
+
+            if !status.is_success() {
+                return Err(CoreError::Sync(format!(
+                    "Ошибка скачивания вложения {url}: HTTP {status}"
+                )));
+            }
+
+            let mime = resp
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(';').next())
+                .unwrap_or("application/octet-stream")
+                .trim()
+                .to_string();
+            if mime == "application/protobuf" || mime == "application/x-protobuf" {
+                return Err(CoreError::Sync(format!(
+                    "Внутренний protobuf-объект пропущен: {url}"
+                )));
+            }
+            let bytes = resp.bytes().await?.to_vec();
+            return Ok((bytes, mime));
         }
-        let mime = resp
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(';').next())
-            .unwrap_or("application/octet-stream")
-            .trim()
-            .to_string();
-        let bytes = resp.bytes().await?.to_vec();
-        Ok((bytes, mime))
+
+        Err(CoreError::Sync(format!(
+            "Слишком много редиректов при скачивании вложения {url}"
+        )))
     }
 
     async fn post_batchexecute(

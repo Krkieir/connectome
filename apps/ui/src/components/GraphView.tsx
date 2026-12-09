@@ -3,37 +3,37 @@ import Graph from "graphology";
 import { circular } from "graphology-layout";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
-import { Filter, LocateFixed, RefreshCw, Search } from "lucide-react";
+import { LocateFixed, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GraphData, GraphNode } from "../api/types";
 
 type ColorMode = "provider" | "tag" | "cluster";
 
 const PALETTE = [
-  "#60a5fa",
-  "#a78bfa",
-  "#34d399",
+  "#a8c7fa",
+  "#c58af9",
+  "#81c995",
+  "#f28b82",
+  "#fdd663",
+  "#7fcfff",
   "#f472b6",
-  "#fbbf24",
-  "#38bdf8",
-  "#fb7185",
-  "#2dd4bf",
-  "#c084fc",
-  "#f97316",
+  "#fa903e",
+  "#34d399",
+  "#8ab4f8",
 ];
 
 function providerColor(provider: string): string {
   switch (provider.toLowerCase()) {
     case "gemini":
-      return "#4285f4";
+      return "#a8c7fa";
     case "chatgpt":
-      return "#10a37f";
+      return "#81c995";
     case "claude":
-      return "#d97757";
+      return "#fa903e";
     case "deepseek":
-      return "#818cf8";
+      return "#c58af9";
     default:
-      return "#94a3b8";
+      return "#8e918f";
   }
 }
 
@@ -95,15 +95,20 @@ export function GraphView({
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Obsidian-style Graph Settings
   const [showSemantic, setShowSemantic] = useState(true);
   const [showTag, setShowTag] = useState(true);
   const [showManual, setShowManual] = useState(true);
   const [minWeight, setMinWeight] = useState(0);
+  const [nodeScale, setNodeScale] = useState(1.0);
+  const [edgeScale, setEdgeScale] = useState(1.0);
+  const [labelThreshold, setLabelThreshold] = useState(6);
+  const [repulsion, setRepulsion] = useState(12);
   const [providerFilter, setProviderFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [colorMode, setColorMode] = useState<ColorMode>("provider");
   const [nodeSearch, setNodeSearch] = useState("");
-  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
@@ -135,7 +140,7 @@ export function GraphView({
     return [...set].sort();
   }, [rawData]);
 
-  // Build graphology instance + Sigma WebGL renderer
+  // Build graphology instance + Sigma WebGL renderer (with Obsidian-like node dragging)
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !rawData) return;
@@ -176,20 +181,20 @@ export function GraphView({
 
     for (const n of filteredNodes) {
       const deg = degreeMap.get(n.chat_id) ?? 0;
-      const size = Math.max(
-        5,
-        Math.min(22, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.4 + deg * 0.5),
+      const baseSize = Math.max(
+        4.5,
+        Math.min(20, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.3 + deg * 0.45),
       );
       let color = providerColor(n.provider);
       if (colorMode === "tag") {
-        color = n.tags[0] ? hashColor(n.tags[0]) : "#64748b";
+        color = n.tags[0] ? hashColor(n.tags[0]) : "#8e918f";
       } else if (colorMode === "cluster") {
         color = PALETTE[(clusterMap.get(n.chat_id) ?? 0) % PALETTE.length];
       }
 
       graph.addNode(n.chat_id, {
         label: n.custom_title ?? n.title,
-        size,
+        size: baseSize * nodeScale,
         color,
         x: 0,
         y: 0,
@@ -197,28 +202,36 @@ export function GraphView({
       });
     }
 
+    const isLight =
+      document.documentElement.getAttribute("data-theme") === "light";
+
     for (const e of filteredEdges) {
       if (graph.hasEdge(e.source_chat_id, e.target_chat_id)) continue;
       const edgeColor =
         e.edge_type === "manual"
-          ? "#a8c7fa"
+          ? isLight
+            ? "rgba(11, 87, 208, 0.72)"
+            : "rgba(168, 199, 250, 0.72)"
           : e.edge_type === "tag"
-            ? "#34d399"
-            : "rgba(148, 163, 184, 0.42)";
-      const size =
+            ? isLight
+              ? "rgba(24, 128, 56, 0.52)"
+              : "rgba(129, 201, 149, 0.50)"
+            : isLight
+              ? "rgba(68, 71, 70, 0.22)"
+              : "rgba(142, 145, 143, 0.25)";
+      const baseEdgeSize =
         e.edge_type === "manual"
           ? 2.2
           : e.edge_type === "tag"
             ? 1.4
-            : Math.max(0.6, Math.min(3, e.weight * 3));
+            : Math.max(0.6, Math.min(2.8, e.weight * 2.8));
       graph.addEdge(e.source_chat_id, e.target_chat_id, {
         color: edgeColor,
-        size,
+        size: baseEdgeSize * edgeScale,
         edgeType: e.edge_type,
       });
     }
 
-    // Safe layout handling 0, 1, 2+ nodes without NaN
     if (graph.order === 1) {
       const onlyId = graph.nodes()[0];
       graph.setNodeAttribute(onlyId, "x", 0);
@@ -230,12 +243,11 @@ export function GraphView({
           iterations: Math.min(120, 40 + graph.order),
           settings: {
             gravity: 1,
-            scalingRatio: 12,
+            scalingRatio: repulsion,
             barnesHutOptimize: graph.order > 100,
           },
         });
       }
-      // Guard against any non-finite coordinates
       graph.forEachNode((id, attrs) => {
         if (!Number.isFinite(attrs.x) || !Number.isFinite(attrs.y)) {
           graph.setNodeAttribute(id, "x", Math.random() * 10);
@@ -246,8 +258,6 @@ export function GraphView({
 
     graphRef.current = graph;
 
-    const isLight =
-      document.documentElement.getAttribute("data-theme") === "light";
     const renderer = new Sigma(graph, container, {
       nodeReducer: (node, data) => {
         const res = {
@@ -260,31 +270,76 @@ export function GraphView({
             res.highlighted = node === hovered;
             res.zIndex = 2;
           } else {
-            res.color = "rgba(100, 116, 139, 0.22)";
+            res.color = isLight
+              ? "rgba(116, 119, 117, 0.22)"
+              : "rgba(142, 145, 143, 0.16)";
             res.label = "";
           }
         } else if (selectedChatId && node === selectedChatId) {
           res.highlighted = true;
-          res.color = "#facc15";
+          res.color = "#fdd663";
           res.zIndex = 2;
+        } else if ((data.size ?? 0) < labelThreshold) {
+          res.label = "";
         }
         return res;
       },
       edgeReducer: (edge, data) => {
         const res = { ...data };
         const hovered = hoveredIdRef.current;
-        if (hovered && !graph.hasExtremity(edge, hovered)) {
-          res.color = "rgba(100, 116, 139, 0.06)";
+        if (hovered) {
+          if (graph.hasExtremity(edge, hovered)) {
+            res.color = isLight ? "#0b57d0" : "#a8c7fa";
+            res.zIndex = 2;
+          } else {
+            res.color = "rgba(142, 145, 143, 0.05)";
+          }
         }
         return res;
       },
     });
+
+    // Obsidian-like node dragging
+    let draggedNode: string | null = null;
+    let isDragging = false;
+    let movedDuringDrag = false;
+
+    renderer.on("downNode", (e) => {
+      isDragging = true;
+      movedDuringDrag = false;
+      draggedNode = e.node;
+      renderer.getCamera().enabled = false;
+    });
+
+    const mouseCaptor = renderer.getMouseCaptor();
+    mouseCaptor.on("mousemovebody", (e) => {
+      if (!isDragging || !draggedNode) return;
+      movedDuringDrag = true;
+      const pos = renderer.viewportToGraph(e);
+      graph.setNodeAttribute(draggedNode, "x", pos.x);
+      graph.setNodeAttribute(draggedNode, "y", pos.y);
+      e.preventSigmaDefault();
+      e.original.preventDefault();
+      e.original.stopPropagation();
+    });
+
+    const stopDrag = () => {
+      if (isDragging) {
+        isDragging = false;
+        draggedNode = null;
+        renderer.getCamera().enabled = true;
+      }
+    };
+
+    mouseCaptor.on("mouseup", stopDrag);
+    renderer.on("upNode", stopDrag);
 
     renderer.on("enterNode", ({ node }) => {
       hoveredIdRef.current = node;
       hoveredNeighborsRef.current = new Set(graph.neighbors(node));
       const raw = graph.getNodeAttribute(node, "raw") as GraphNode | undefined;
       setHoveredNode(raw ?? null);
+      container.style.cursor = "grab";
       renderer.refresh();
     });
 
@@ -292,10 +347,15 @@ export function GraphView({
       hoveredIdRef.current = null;
       hoveredNeighborsRef.current = new Set();
       setHoveredNode(null);
+      container.style.cursor = "default";
       renderer.refresh();
     });
 
     renderer.on("clickNode", ({ node }) => {
+      if (movedDuringDrag) {
+        movedDuringDrag = false;
+        return;
+      }
       onSelectChat(node);
     });
 
@@ -312,6 +372,10 @@ export function GraphView({
     showTag,
     showManual,
     minWeight,
+    nodeScale,
+    edgeScale,
+    labelThreshold,
+    repulsion,
     providerFilter,
     tagFilter,
     colorMode,
@@ -366,14 +430,18 @@ export function GraphView({
 
   return (
     <div className="gem-graph-stage">
-      <div className="gem-graph-toolbar">
-        <div className="gem-graph-toolbar-top">
+      <div className="gem-graph-canvas-wrap">
+        <div className="gem-graph-ambient" aria-hidden="true" />
+        <div ref={containerRef} className="gem-graph-canvas" />
+
+        {/* Floating Gemini M3 Top-Left Search & Actions Pill */}
+        <div className="gem-graph-floating-bar">
           <div className="gem-graph-search">
-            <Search size={14} />
+            <Search size={15} />
             <input
               type="text"
               value={nodeSearch}
-              placeholder="Найти узел и сфокусироваться..."
+              placeholder="Найти узел (Enter)..."
               onChange={(e) => setNodeSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleFocusNodeSearch();
@@ -381,118 +449,201 @@ export function GraphView({
             />
           </div>
 
-          <div className="gem-graph-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setFiltersOpen((o) => !o)}
-            >
-              <Filter size={14} />
-              <span className="hide-sm">Фильтры</span>
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleResetCamera}
-              title="Сбросить камеру"
-            >
-              <LocateFixed size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={handleRebuildGraph}
-              disabled={rebuilding}
-            >
-              <RefreshCw size={14} className={rebuilding ? "spin" : ""} />
-              <span>{rebuilding ? "Расчёт..." : "Пересчитать граф"}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            className="gem-icon-btn"
+            onClick={handleResetCamera}
+            title="Сбросить камеру"
+          >
+            <LocateFixed size={17} />
+          </button>
+
+          <button
+            type="button"
+            className={`gem-icon-btn ${settingsOpen ? "active" : ""}`}
+            onClick={() => setSettingsOpen((o) => !o)}
+            title="Настройки графа (как в Obsidian)"
+          >
+            <SlidersHorizontal size={17} />
+          </button>
+
+          <button
+            type="button"
+            className="gem-graph-rebuild-pill"
+            onClick={handleRebuildGraph}
+            disabled={rebuilding}
+            title="Пересчитать граф связей"
+          >
+            <RefreshCw size={14} className={rebuilding ? "spin" : ""} />
+            <span className="hide-sm">
+              {rebuilding ? "Расчёт..." : "Пересчитать"}
+            </span>
+          </button>
         </div>
 
-        {filtersOpen && (
-          <div className="gem-graph-filters">
-            <div className="gem-graph-checks">
-              <label>
+        {/* Obsidian-style Floating Settings Panel */}
+        {settingsOpen && (
+          <div className="gem-graph-settings-panel">
+            <div className="gem-graph-settings-head">
+              <span>Настройки графа</span>
+              <button
+                type="button"
+                className="gem-icon-btn-xs"
+                onClick={() => setSettingsOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="gem-graph-settings-section">
+              <div className="gem-graph-settings-label">Отображение</div>
+
+              <label className="gem-graph-slider-col">
+                <div className="gem-slider-head">
+                  <span>Размер точек</span>
+                  <span>{nodeScale.toFixed(1)}x</span>
+                </div>
                 <input
-                  type="checkbox"
-                  checked={showSemantic}
-                  onChange={(e) => setShowSemantic(e.target.checked)}
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.1}
+                  value={nodeScale}
+                  onChange={(e) => setNodeScale(Number(e.target.value))}
                 />
-                <span>Semantic</span>
               </label>
-              <label>
+
+              <label className="gem-graph-slider-col">
+                <div className="gem-slider-head">
+                  <span>Толщина линий</span>
+                  <span>{edgeScale.toFixed(1)}x</span>
+                </div>
                 <input
-                  type="checkbox"
-                  checked={showTag}
-                  onChange={(e) => setShowTag(e.target.checked)}
+                  type="range"
+                  min={0.3}
+                  max={3.0}
+                  step={0.1}
+                  value={edgeScale}
+                  onChange={(e) => setEdgeScale(Number(e.target.value))}
                 />
-                <span>Tag</span>
               </label>
-              <label>
+
+              <label className="gem-graph-slider-col">
+                <div className="gem-slider-head">
+                  <span>Порог названий</span>
+                  <span>{labelThreshold}</span>
+                </div>
                 <input
-                  type="checkbox"
-                  checked={showManual}
-                  onChange={(e) => setShowManual(e.target.checked)}
+                  type="range"
+                  min={0}
+                  max={18}
+                  step={1}
+                  value={labelThreshold}
+                  onChange={(e) => setLabelThreshold(Number(e.target.value))}
                 />
-                <span>Manual</span>
+              </label>
+
+              <label className="gem-graph-slider-col">
+                <div className="gem-slider-head">
+                  <span>Разброс (физика)</span>
+                  <span>{repulsion}</span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={36}
+                  step={2}
+                  value={repulsion}
+                  onChange={(e) => setRepulsion(Number(e.target.value))}
+                />
               </label>
             </div>
 
-            <label className="gem-graph-slider">
-              <span>Порог: {minWeight.toFixed(2)}</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={minWeight}
-                onChange={(e) => setMinWeight(Number(e.target.value))}
-              />
-            </label>
+            <div className="gem-graph-settings-section">
+              <div className="gem-graph-settings-label">Связи и фильтры</div>
+              <div className="gem-graph-checks">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showSemantic}
+                    onChange={(e) => setShowSemantic(e.target.checked)}
+                  />
+                  <span>Semantic</span>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showTag}
+                    onChange={(e) => setShowTag(e.target.checked)}
+                  />
+                  <span>Tag</span>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={showManual}
+                    onChange={(e) => setShowManual(e.target.checked)}
+                  />
+                  <span>Manual</span>
+                </label>
+              </div>
 
-            <select
-              className="gem-chip-select"
-              value={colorMode}
-              onChange={(e) => setColorMode(e.target.value as ColorMode)}
-            >
-              <option value="provider">Цвет: Провайдер</option>
-              <option value="tag">Цвет: Тег</option>
-              <option value="cluster">Цвет: Кластер</option>
-            </select>
+              <label className="gem-graph-slider-col">
+                <div className="gem-slider-head">
+                  <span>Мин. вес связи</span>
+                  <span>{minWeight.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={minWeight}
+                  onChange={(e) => setMinWeight(Number(e.target.value))}
+                />
+              </label>
 
-            <select
-              className="gem-chip-select"
-              value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
-            >
-              <option value="">Провайдер: Все</option>
-              <option value="gemini">Gemini</option>
-              <option value="chatgpt">ChatGPT</option>
-              <option value="claude">Claude</option>
-              <option value="deepseek">DeepSeek</option>
-            </select>
+              <select
+                className="gem-chip-select"
+                value={colorMode}
+                onChange={(e) => setColorMode(e.target.value as ColorMode)}
+              >
+                <option value="provider">Цвет: Провайдер</option>
+                <option value="tag">Цвет: Тег</option>
+                <option value="cluster">Цвет: Кластер</option>
+              </select>
 
-            <select
-              className="gem-chip-select"
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-            >
-              <option value="">Тег: Все</option>
-              {availableTags.map((t) => (
-                <option key={t} value={t}>
-                  #{t}
-                </option>
-              ))}
-            </select>
+              <select
+                className="gem-chip-select"
+                value={providerFilter}
+                onChange={(e) => setProviderFilter(e.target.value)}
+              >
+                <option value="">Провайдер: Все</option>
+                <option value="gemini">Gemini</option>
+                <option value="chatgpt">ChatGPT</option>
+                <option value="claude">Claude</option>
+                <option value="deepseek">DeepSeek</option>
+              </select>
+
+              <select
+                className="gem-chip-select"
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+              >
+                <option value="">Тег: Все</option>
+                {availableTags.map((t) => (
+                  <option key={t} value={t}>
+                    #{t}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
         )}
-      </div>
 
-      {error && <div className="error-banner">{error}</div>}
-
-      <div className="gem-graph-canvas-wrap">
-        <div ref={containerRef} className="gem-graph-canvas" />
+        {error && (
+          <div className="gem-graph-error">{error}</div>
+        )}
 
         {loading && (
           <div className="gem-graph-overlay">Загрузка графа...</div>

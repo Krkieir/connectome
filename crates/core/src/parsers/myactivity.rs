@@ -275,22 +275,49 @@ pub fn myactivity_entry_to_chat_document(entry: &MyActivityEntry) -> Result<Chat
 
     let mut nodes = BTreeMap::new();
     let user_id = "u_0".to_string();
-    let has_response = !entry.response_md.trim().is_empty() || !entry.media_urls.is_empty();
-    let assistant_id = "a_0".to_string();
+    let mut user_attachments = Vec::new();
+    let mut assistant_attachments = Vec::new();
+    for (i, url) in entry.media_urls.iter().enumerate() {
+        let filename = url
+            .split(['?', '&'])
+            .find_map(|part| part.strip_prefix("filename="))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("attachment_{i}"));
+        let lower = filename.to_ascii_lowercase();
+        let mime_type = if lower.ends_with(".png") {
+            "image/png"
+        } else if lower.ends_with(".webp") {
+            "image/webp"
+        } else if lower.ends_with(".gif") {
+            "image/gif"
+        } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            "image/jpeg"
+        } else if lower.ends_with(".pdf") {
+            "application/pdf"
+        } else {
+            "application/octet-stream"
+        }
+        .to_string();
 
-    let attachments: Vec<AttachmentRef> = entry
-        .media_urls
-        .iter()
-        .enumerate()
-        .map(|(i, url)| AttachmentRef {
+        let att = AttachmentRef {
             id: format!("myact_att_{i}"),
             sha256: String::new(),
-            filename: format!("attachment_{i}"),
-            mime_type: "application/octet-stream".to_string(),
+            filename,
+            mime_type,
             size_bytes: 0,
             relative_path: url.clone(),
-        })
-        .collect();
+        };
+        if url.contains("contribution.usercontent.google.com") {
+            user_attachments.push(att);
+        } else {
+            assistant_attachments.push(att);
+        }
+    }
+
+    let has_response = !entry.response_md.trim().is_empty() || !assistant_attachments.is_empty();
+    let assistant_id = "a_0".to_string();
 
     nodes.insert(
         user_id.clone(),
@@ -306,7 +333,7 @@ pub fn myactivity_entry_to_chat_document(entry: &MyActivityEntry) -> Result<Chat
             timestamp: Some(entry.timestamp),
             thinking: None,
             content_md: entry.prompt.clone(),
-            attachments: Vec::new(),
+            attachments: user_attachments,
             widgets: Vec::new(),
             metadata: Value::Null,
         },
@@ -323,7 +350,7 @@ pub fn myactivity_entry_to_chat_document(entry: &MyActivityEntry) -> Result<Chat
                 timestamp: Some(entry.timestamp),
                 thinking: None,
                 content_md: entry.response_md.clone(),
-                attachments,
+                attachments: assistant_attachments,
                 widgets: Vec::new(),
                 metadata: Value::Null,
             },

@@ -51,12 +51,17 @@ impl AppState {
 
         let db = IndexDb::open(local_cache_dir.join("cache.sqlite")).map_err(|e| e.to_string())?;
         let state_file = load_state_file(&local_cache_dir);
+        let initial_store = state_file
+            .archive_dir
+            .as_ref()
+            .filter(|dir| dir.exists())
+            .map(ArchiveStore::new);
 
         Ok(Self {
             runtime: RwLock::new(AppRuntime {
                 local_cache_dir,
                 archive_dir: state_file.archive_dir,
-                store: None,
+                store: initial_store,
                 db,
                 widget_server: None,
                 watcher: None,
@@ -103,17 +108,6 @@ impl AppState {
             },
         )?;
 
-        let db_sync = db.clone();
-        let store_sync = store.clone();
-        tokio::task::spawn_blocking(move || -> Result<(), String> {
-            sync_from_archive(&db_sync, &store_sync).map_err(|e| e.to_string())?;
-            rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default())
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-
         let widget_server = WidgetServer::start(store.clone())
             .await
             .map_err(|e| e.to_string())?;
@@ -133,11 +127,38 @@ impl AppState {
         {
             let mut rt = self.runtime.write().await;
             rt.archive_dir = Some(dir);
-            rt.store = Some(store);
+            rt.store = Some(store.clone());
             rt.widget_server = Some(widget_server);
             rt.watcher = Some(watcher);
             rt.watcher_forwarder = Some(forwarder);
         }
+
+        // Run incremental archive sync & graph rebuild in the background so startup is instant
+        let db_sync = db.clone();
+        let store_sync = store;
+        let app_for_sync = app_handle.clone();
+        tokio::spawn(async move {
+            let res = tokio::task::spawn_blocking(move || -> Result<Vec<String>, String> {
+                let report = sync_from_archive(&db_sync, &store_sync).map_err(|e| e.to_string())?;
+                rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default())
+                    .map_err(|e| e.to_string())?;
+                Ok(report.added_or_updated_chats)
+            })
+            .await;
+
+            if let Ok(Ok(updated)) = res
+                && !updated.is_empty()
+            {
+                let _ = app_for_sync.emit(
+                    "archive-updated",
+                    connectome_index::IndexUpdateEvent {
+                        updated_chat_ids: updated,
+                        removed_chat_ids: Vec::new(),
+                        updated_annotation_chat_ids: Vec::new(),
+                    },
+                );
+            }
+        });
 
         self.get_config().await
     }

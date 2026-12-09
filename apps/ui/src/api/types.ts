@@ -172,6 +172,15 @@ export interface GeminiAuthStatus {
   has_webview_cookies: boolean;
 }
 
+export interface GoogleAccountSummary {
+  id: string;
+  label: string;
+  source: string;
+  has_myactivity: boolean;
+  is_active: boolean;
+  updated_at: string;
+}
+
 export interface GeminiSyncProgress {
   phase: string;
   current: number;

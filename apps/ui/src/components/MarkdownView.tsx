@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from "react";
+import { Children, isValidElement, useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import mermaid from "mermaid";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
 
 let mermaidInitialized = false;
 
@@ -113,6 +113,86 @@ function CodeBlock({
   );
 }
 
+function GemTable({ children }: { children: React.ReactNode }) {
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyTable = async () => {
+    const el = tableRef.current;
+    if (!el) return;
+    const rows = Array.from(el.querySelectorAll("tr")).map((tr) =>
+      Array.from(tr.querySelectorAll("th, td"))
+        .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())
+        .join("\t"),
+    );
+    try {
+      await navigator.clipboard.writeText(rows.join("\n"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  return (
+    <div className="gem-table-card">
+      <div className="gem-table-wrap">
+        <table ref={tableRef}>{children}</table>
+      </div>
+      <div className="gem-table-footer">
+        <button
+          type="button"
+          className="gem-table-copy-btn"
+          onClick={handleCopyTable}
+          title="Копировать таблицу"
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          <span>{copied ? "Скопировано" : "Копировать таблицу"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CollapsibleList({
+  ordered,
+  children,
+}: {
+  ordered: boolean;
+  children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const items = Children.toArray(children).filter(
+    (child) => isValidElement(child) || (typeof child === "string" && child.trim().length > 0),
+  );
+  const shouldCollapse = items.length > 8;
+  const shown = shouldCollapse && !expanded ? items.slice(0, 6) : items;
+  const hiddenCount = items.length - 6;
+
+  return (
+    <div className="gem-list-wrap">
+      {ordered ? <ol>{shown}</ol> : <ul>{shown}</ul>}
+      {shouldCollapse && (
+        <button
+          type="button"
+          className="gem-list-expand-btn"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <ChevronDown
+            size={14}
+            className={`gem-thinking-chevron ${expanded ? "open" : ""}`}
+          />
+          <span>
+            {expanded
+              ? "Свернуть список"
+              : `Показать ещё ${hiddenCount} ${hiddenCount === 1 ? "пункт" : hiddenCount < 5 ? "пункта" : "пунктов"}`}
+          </span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function MarkdownView({ content }: { content: string }) {
   return (
     <div className="markdown-body">
@@ -124,11 +204,13 @@ export function MarkdownView({ content }: { content: string }) {
             return <>{children}</>;
           },
           table({ children }) {
-            return (
-              <div className="gem-table-wrap">
-                <table>{children}</table>
-              </div>
-            );
+            return <GemTable>{children}</GemTable>;
+          },
+          ul({ children }) {
+            return <CollapsibleList ordered={false}>{children}</CollapsibleList>;
+          },
+          ol({ children }) {
+            return <CollapsibleList ordered>{children}</CollapsibleList>;
           },
           code({ className, children, ...props }) {
             const isBlock = Boolean(className) || String(children).includes("\n");

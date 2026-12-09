@@ -15,11 +15,11 @@ export function GeminiSparkle({
       >
         <span className="gem-spark-spinner-ring" />
         <img
-          src="/spark.svg"
+          src="/connectome-mark.png"
           width={size}
           height={size}
           alt=""
-          className="gemini-sparkle-icon gem-spark-spinner-icon"
+          className="gemini-sparkle-icon gem-spark-spinner-icon connectome-mark-img"
         />
       </span>
     );
@@ -27,12 +27,12 @@ export function GeminiSparkle({
 
   return (
     <img
-      src="/spark.svg"
+      src="/connectome-mark.png"
       width={size}
       height={size}
       alt=""
       aria-hidden="true"
-      className="gemini-sparkle-icon"
+      className="gemini-sparkle-icon connectome-mark-img"
     />
   );
 }

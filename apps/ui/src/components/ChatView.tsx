@@ -51,6 +51,7 @@ export function ChatView({
 }) {
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -58,6 +59,7 @@ export function ChatView({
   useEffect(() => {
     setBranchChoices({});
     setExpandedThinking({});
+    setExpandedUserMsgs({});
   }, [chat.id]);
 
   const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
@@ -142,10 +144,37 @@ export function ChatView({
           const isThinkingOpen = Boolean(expandedThinking[node.id]);
 
           if (node.role === "user") {
+            const isLongPrompt =
+              node.content_md.length > 360 || node.content_md.split("\n").length > 6;
+            const isUserExpanded = Boolean(expandedUserMsgs[node.id]);
+
             return (
               <div key={node.id} className="gem-turn gem-turn-user">
-                <div className="gem-user-bubble">
-                  <MarkdownView content={node.content_md} />
+                <div
+                  className={`gem-user-bubble ${isLongPrompt ? "collapsible" : ""} ${isLongPrompt && !isUserExpanded ? "collapsed" : ""}`}
+                >
+                  <div className="gem-user-bubble-inner">
+                    <MarkdownView content={node.content_md} />
+                  </div>
+                  {isLongPrompt && (
+                    <button
+                      type="button"
+                      className="gem-user-expand-btn"
+                      onClick={() =>
+                        setExpandedUserMsgs((prev) => ({
+                          ...prev,
+                          [node.id]: !isUserExpanded,
+                        }))
+                      }
+                      title={isUserExpanded ? "Свернуть" : "Развернуть"}
+                    >
+                      <ChevronDown
+                        size={14}
+                        className={`gem-thinking-chevron ${isUserExpanded ? "open" : ""}`}
+                      />
+                      <span>{isUserExpanded ? "Свернуть" : "Развернуть"}</span>
+                    </button>
+                  )}
                   {node.attachments.length > 0 && (
                     <div className="attachments-row">
                       {node.attachments.map((att) => {
@@ -207,8 +236,17 @@ export function ChatView({
             );
           }
 
-          const { cleanedMd, groups: elicitationGroups } = extractElicitations(
+          const {
+            segments,
+            groups: elicitationGroups,
+            inlineAttachmentIds,
+          } = extractElicitations(
             node.content_md,
+            node.attachments,
+            (rel) => client.mediaUrl(rel),
+          );
+          const remainingAttachments = node.attachments.filter(
+            (att) => !inlineAttachmentIds.includes(att.id),
           );
 
           const handleCopyQuery = async (key: string, query: string) => {
@@ -259,7 +297,84 @@ export function ChatView({
                     </div>
                   )}
 
-                  <MarkdownView content={cleanedMd} />
+                  {segments.map((seg, sIdx) => {
+                    if (seg.type === "markdown") {
+                      return <MarkdownView key={sIdx} content={seg.content} />;
+                    }
+                    if (seg.type === "steps") {
+                      return (
+                        <div key={sIdx} className="gem-steps-card">
+                          {seg.items.map((step, stIdx) => (
+                            <div key={stIdx} className="gem-step-row">
+                              <div className="gem-step-rail">
+                                <span className="gem-step-num">{stIdx + 1}</span>
+                                {stIdx < seg.items.length - 1 && (
+                                  <span className="gem-step-line" />
+                                )}
+                              </div>
+                              <div className="gem-step-content">
+                                <div className="gem-step-head">
+                                  <span className="gem-step-title">{step.title}</span>
+                                  {step.subtitle && (
+                                    <span className="gem-step-subtitle">
+                                      {step.subtitle}
+                                    </span>
+                                  )}
+                                </div>
+                                {step.bodyMd && (
+                                  <div className="gem-step-body">
+                                    <MarkdownView content={step.bodyMd} />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+                    if (seg.type === "timeline") {
+                      return (
+                        <div key={sIdx} className="gem-timeline-card">
+                          {seg.items.map((ev, eIdx) => (
+                            <div key={eIdx} className="gem-timeline-row">
+                              <div className="gem-step-rail">
+                                <span className="gem-timeline-dot" />
+                                {eIdx < seg.items.length - 1 && (
+                                  <span className="gem-step-line" />
+                                )}
+                              </div>
+                              <div className="gem-step-content">
+                                <div className="gem-step-head">
+                                  {ev.time && (
+                                    <span className="gem-step-subtitle">{ev.time}</span>
+                                  )}
+                                  {ev.title && (
+                                    <span className="gem-step-title">{ev.title}</span>
+                                  )}
+                                </div>
+                                {ev.bodyMd && (
+                                  <div className="gem-step-body">
+                                    <MarkdownView content={ev.bodyMd} />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={sIdx}
+                        className={`gem-callout gem-callout-${seg.item.kind}`}
+                      >
+                        {seg.item.title && (
+                          <div className="gem-callout-title">{seg.item.title}</div>
+                        )}
+                        <MarkdownView content={seg.item.bodyMd} />
+                      </div>
+                    );
+                  })}
 
                   {elicitationGroups.length > 0 && (
                     <div className="gem-elicitations-stack">
@@ -299,9 +414,9 @@ export function ChatView({
                     </div>
                   )}
 
-                  {node.attachments.length > 0 && (
+                  {remainingAttachments.length > 0 && (
                     <div className="attachments-row">
-                      {node.attachments.map((att) => {
+                      {remainingAttachments.map((att) => {
                         const isImg = att.mime_type.startsWith("image/");
                         const url = att.relative_path
                           ? client.mediaUrl(att.relative_path)

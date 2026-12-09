@@ -9,6 +9,7 @@ import type {
   GeminiAuthStatus,
   GeminiSyncProgress,
   GetChatResponse,
+  GoogleAccountSummary,
   GraphData,
   IndexUpdateEvent,
   SearchHit,
@@ -42,8 +43,19 @@ export interface ApiClient {
   mediaUrl(relativePath: string): string;
   onArchiveUpdated(handler: (event: IndexUpdateEvent) => void): Promise<() => void>;
   getGeminiAuthStatus(): Promise<GeminiAuthStatus>;
-  openGeminiLogin(): Promise<void>;
-  setGeminiManualCookies(cookieHeader: string): Promise<GeminiAuthStatus>;
+  openGeminiLogin(accountId?: string): Promise<void>;
+  setGeminiManualCookies(
+    cookieHeader: string,
+    label?: string,
+    newAccount?: boolean,
+  ): Promise<GeminiAuthStatus>;
+  listGoogleAccounts(): Promise<GoogleAccountSummary[]>;
+  switchGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]>;
+  removeGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]>;
+  renameGoogleAccount(
+    accountId: string,
+    label: string,
+  ): Promise<GoogleAccountSummary[]>;
   logoutGemini(): Promise<void>;
   startGeminiSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
   startMyActivitySync(): Promise<GeminiSyncProgress>;
@@ -173,13 +185,41 @@ export class TauriApiClient implements ApiClient {
     return invoke<GeminiAuthStatus>("check_gemini_auth");
   }
 
-  openGeminiLogin(): Promise<void> {
-    return invoke<void>("open_gemini_login");
+  openGeminiLogin(accountId?: string): Promise<void> {
+    return invoke<void>("open_gemini_login", { accountId: accountId ?? null });
   }
 
-  setGeminiManualCookies(cookieHeader: string): Promise<GeminiAuthStatus> {
+  setGeminiManualCookies(
+    cookieHeader: string,
+    label?: string,
+    newAccount?: boolean,
+  ): Promise<GeminiAuthStatus> {
     return invoke<GeminiAuthStatus>("set_gemini_manual_cookies", {
       cookieHeader,
+      label: label ?? null,
+      newAccount: newAccount ?? false,
+    });
+  }
+
+  listGoogleAccounts(): Promise<GoogleAccountSummary[]> {
+    return invoke<GoogleAccountSummary[]>("list_google_accounts");
+  }
+
+  switchGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]> {
+    return invoke<GoogleAccountSummary[]>("switch_google_account", { accountId });
+  }
+
+  removeGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]> {
+    return invoke<GoogleAccountSummary[]>("remove_google_account", { accountId });
+  }
+
+  renameGoogleAccount(
+    accountId: string,
+    label: string,
+  ): Promise<GoogleAccountSummary[]> {
+    return invoke<GoogleAccountSummary[]>("rename_google_account", {
+      accountId,
+      label,
     });
   }
 
@@ -441,17 +481,62 @@ export class HttpApiClient implements ApiClient {
     return this.request<GeminiAuthStatus>("/api/v1/sync/gemini/auth");
   }
 
-  openGeminiLogin(): Promise<void> {
+  openGeminiLogin(_accountId?: string): Promise<void> {
     return Promise.reject(
       new Error("Вход через встроенное окно доступен только в десктопном приложении. Вставьте cookie вручную в Настройках."),
     );
   }
 
-  setGeminiManualCookies(cookieHeader: string): Promise<GeminiAuthStatus> {
+  setGeminiManualCookies(
+    cookieHeader: string,
+    label?: string,
+    newAccount?: boolean,
+  ): Promise<GeminiAuthStatus> {
     return this.request<GeminiAuthStatus>("/api/v1/sync/gemini/cookies", {
       method: "POST",
-      body: JSON.stringify({ cookie_header: cookieHeader }),
+      body: JSON.stringify({
+        cookie_header: cookieHeader,
+        label: label ?? null,
+        new_account: newAccount ?? false,
+      }),
     });
+  }
+
+  listGoogleAccounts(): Promise<GoogleAccountSummary[]> {
+    return this.request<GoogleAccountSummary[]>("/api/v1/sync/gemini/accounts");
+  }
+
+  switchGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]> {
+    return this.request<GoogleAccountSummary[]>(
+      "/api/v1/sync/gemini/accounts/switch",
+      {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId }),
+      },
+    );
+  }
+
+  removeGoogleAccount(accountId: string): Promise<GoogleAccountSummary[]> {
+    return this.request<GoogleAccountSummary[]>(
+      "/api/v1/sync/gemini/accounts/remove",
+      {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId }),
+      },
+    );
+  }
+
+  renameGoogleAccount(
+    accountId: string,
+    label: string,
+  ): Promise<GoogleAccountSummary[]> {
+    return this.request<GoogleAccountSummary[]>(
+      "/api/v1/sync/gemini/accounts/rename",
+      {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId, label }),
+      },
+    );
   }
 
   logoutGemini(): Promise<void> {

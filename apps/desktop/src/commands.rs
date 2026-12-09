@@ -427,6 +427,33 @@ pub struct GeminiSessionFile {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleAccountRecord {
+    pub id: String,
+    pub label: String,
+    pub source: String,
+    pub cookie_header: String,
+    #[serde(default)]
+    pub myactivity_cookie_header: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GoogleAccountsStore {
+    pub active_account_id: Option<String>,
+    pub accounts: Vec<GoogleAccountRecord>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GoogleAccountSummary {
+    pub id: String,
+    pub label: String,
+    pub source: String,
+    pub has_myactivity: bool,
+    pub is_active: bool,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct GeminiAuthStatus {
     pub authenticated: bool,
@@ -447,30 +474,64 @@ pub struct GeminiSyncProgress {
 }
 
 #[tauri::command]
-pub async fn open_gemini_login(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn open_gemini_login(
+    account_id: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let store = load_google_accounts(&local_cache_dir);
+
+    let (target_id, target_label) = match account_id.as_deref() {
+        Some("new") => {
+            let mut next_num = store.accounts.len() + 1;
+            let mut candidate = format!("acc_{next_num}");
+            while store.accounts.iter().any(|a| a.id == candidate) {
+                next_num += 1;
+                candidate = format!("acc_{next_num}");
+            }
+            (candidate, format!("Аккаунт {next_num}"))
+        }
+        Some(existing) if !existing.trim().is_empty() => {
+            let lbl = store
+                .accounts
+                .iter()
+                .find(|a| a.id == existing)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| "Аккаунт Google".to_string());
+            (existing.to_string(), lbl)
+        }
+        _ => {
+            if let Some(active) = store.active_account_id.as_ref() {
+                let lbl = store
+                    .accounts
+                    .iter()
+                    .find(|a| &a.id == active)
+                    .map(|a| a.label.clone())
+                    .unwrap_or_else(|| "Аккаунт 1".to_string());
+                (active.clone(), lbl)
+            } else {
+                ("acc_1".to_string(), "Аккаунт 1".to_string())
+            }
+        }
+    };
+
     if let Some(win) = app.get_webview_window("gemini-login") {
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
+        let _ = win.close();
     }
 
-    let profile_dir = state
-        .runtime
-        .read()
-        .await
-        .local_cache_dir
-        .join("profiles/gemini");
+    let profile_dir = account_profile_dir(&local_cache_dir, &target_id);
     fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
 
     let url = "https://gemini.google.com/app"
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
 
-    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let app_for_close = app.clone();
+    let win_title = format!("Вход в Google Gemini — {target_label}");
 
     let win = WebviewWindowBuilder::new(&app, "gemini-login", WebviewUrl::External(url))
-        .title("Вход в Google Gemini")
+        .title(&win_title)
         .data_directory(profile_dir)
         .user_agent(CHROME_USER_AGENT)
         .inner_size(1024.0, 760.0)
@@ -496,7 +557,14 @@ pub async fn open_gemini_login(app: AppHandle, state: State<'_, AppState>) -> Re
                     .map(|(k, v)| format!("{k}={v}"))
                     .collect::<Vec<_>>()
                     .join("; ");
-                let _ = save_gemini_session_file(&local_cache_dir, &header, "webview");
+                let _ = upsert_google_account_cookies(
+                    &local_cache_dir,
+                    &target_id,
+                    Some(&target_label),
+                    &header,
+                    "webview",
+                    true,
+                );
                 let _ = app_for_close.emit("gemini-auth-updated", true);
             }
         }
@@ -599,10 +667,154 @@ fn collect_myactivity_cookies_from_window(win: &tauri::WebviewWindow) -> Option<
     Some(header)
 }
 
+fn account_profile_dir(local_cache_dir: &std::path::Path, account_id: &str) -> PathBuf {
+    if account_id == "acc_1" && local_cache_dir.join("profiles/gemini").exists() {
+        return local_cache_dir.join("profiles/gemini");
+    }
+    local_cache_dir.join(format!("profiles/google_{account_id}"))
+}
+
+fn load_google_accounts(local_cache_dir: &std::path::Path) -> GoogleAccountsStore {
+    let path = local_cache_dir.join("google_accounts.json");
+    if let Ok(bytes) = fs::read(&path)
+        && let Ok(store) = serde_json::from_slice::<GoogleAccountsStore>(&bytes)
+    {
+        return store;
+    }
+
+    // Migrate legacy single-session files if present
+    let mut store = GoogleAccountsStore::default();
+    if let Some(legacy) = load_gemini_session_file(local_cache_dir) {
+        let myact = load_myactivity_session_file(local_cache_dir).map(|m| m.cookie_header);
+        store.accounts.push(GoogleAccountRecord {
+            id: "acc_1".to_string(),
+            label: "Аккаунт 1".to_string(),
+            source: legacy.source,
+            cookie_header: legacy.cookie_header,
+            myactivity_cookie_header: myact,
+            updated_at: legacy.updated_at,
+        });
+        store.active_account_id = Some("acc_1".to_string());
+        let _ = save_google_accounts(local_cache_dir, &store);
+    }
+    store
+}
+
+fn save_google_accounts(
+    local_cache_dir: &std::path::Path,
+    store: &GoogleAccountsStore,
+) -> Result<(), String> {
+    let path = local_cache_dir.join("google_accounts.json");
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+
+    if let Some(active) = store
+        .active_account_id
+        .as_ref()
+        .and_then(|id| store.accounts.iter().find(|a| &a.id == id))
+    {
+        let _ = save_gemini_session_file(local_cache_dir, &active.cookie_header, &active.source);
+        if let Some(ref myact) = active.myactivity_cookie_header {
+            let _ = save_myactivity_session_file(local_cache_dir, myact, &active.source);
+        } else {
+            let _ = fs::remove_file(local_cache_dir.join("myactivity_session.json"));
+        }
+    } else {
+        let _ = fs::remove_file(local_cache_dir.join("gemini_session.json"));
+        let _ = fs::remove_file(local_cache_dir.join("myactivity_session.json"));
+    }
+    Ok(())
+}
+
+fn summarize_google_accounts(store: &GoogleAccountsStore) -> Vec<GoogleAccountSummary> {
+    store
+        .accounts
+        .iter()
+        .map(|a| GoogleAccountSummary {
+            id: a.id.clone(),
+            label: a.label.clone(),
+            source: a.source.clone(),
+            has_myactivity: a
+                .myactivity_cookie_header
+                .as_deref()
+                .is_some_and(|s| s.contains("OSID=")),
+            is_active: store.active_account_id.as_deref() == Some(a.id.as_str()),
+            updated_at: a.updated_at.clone(),
+        })
+        .collect()
+}
+
+fn upsert_google_account_cookies(
+    local_cache_dir: &std::path::Path,
+    account_id: &str,
+    label_opt: Option<&str>,
+    cookie_header: &str,
+    source: &str,
+    set_active: bool,
+) -> Result<(), String> {
+    let mut store = load_google_accounts(local_cache_dir);
+    let now = Utc::now().to_rfc3339();
+    if let Some(acc) = store.accounts.iter_mut().find(|a| a.id == account_id) {
+        acc.cookie_header = cookie_header.to_string();
+        acc.source = source.to_string();
+        acc.updated_at = now;
+        if let Some(lbl) = label_opt
+            && !lbl.trim().is_empty()
+        {
+            acc.label = lbl.trim().to_string();
+        }
+    } else {
+        let idx = store.accounts.len() + 1;
+        store.accounts.push(GoogleAccountRecord {
+            id: account_id.to_string(),
+            label: label_opt
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| format!("Аккаунт {idx}")),
+            source: source.to_string(),
+            cookie_header: cookie_header.to_string(),
+            myactivity_cookie_header: None,
+            updated_at: now,
+        });
+    }
+    if set_active || store.active_account_id.is_none() {
+        store.active_account_id = Some(account_id.to_string());
+    }
+    save_google_accounts(local_cache_dir, &store)
+}
+
+fn set_active_account_myactivity_cookies(
+    local_cache_dir: &std::path::Path,
+    myactivity_header: &str,
+) -> Result<(), String> {
+    let mut store = load_google_accounts(local_cache_dir);
+    if let Some(active_id) = store.active_account_id.clone()
+        && let Some(acc) = store.accounts.iter_mut().find(|a| a.id == active_id)
+    {
+        acc.myactivity_cookie_header = Some(myactivity_header.to_string());
+        acc.updated_at = Utc::now().to_rfc3339();
+        return save_google_accounts(local_cache_dir, &store);
+    }
+    save_myactivity_session_file(local_cache_dir, myactivity_header, "webview")
+}
+
 async fn ensure_myactivity_cookies(
     app: &AppHandle,
     local_cache_dir: &std::path::Path,
 ) -> Result<String, String> {
+    let store = load_google_accounts(local_cache_dir);
+    let active_id = store
+        .active_account_id
+        .clone()
+        .unwrap_or_else(|| "acc_1".to_string());
+
+    if let Some(active) = store.accounts.iter().find(|a| a.id == active_id)
+        && let Some(ref saved_myact) = active.myactivity_cookie_header
+        && saved_myact.contains("OSID=")
+    {
+        return Ok(saved_myact.clone());
+    }
     if let Some(saved) = load_myactivity_session_file(local_cache_dir)
         && saved.cookie_header.contains("OSID=")
     {
@@ -612,11 +824,11 @@ async fn ensure_myactivity_cookies(
     if let Some(win) = app.get_webview_window("gemini-login")
         && let Some(header) = collect_myactivity_cookies_from_window(&win)
     {
-        let _ = save_myactivity_session_file(local_cache_dir, &header, "webview");
+        let _ = set_active_account_myactivity_cookies(local_cache_dir, &header);
         return Ok(header);
     }
 
-    let profile_dir = local_cache_dir.join("profiles/gemini");
+    let profile_dir = account_profile_dir(local_cache_dir, &active_id);
     fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
     let url = "https://myactivity.google.com/product/gemini?hl=ru"
         .parse::<tauri::Url>()
@@ -641,11 +853,11 @@ async fn ensure_myactivity_cookies(
             return Err("Окно входа в MyActivity закрыто".to_string());
         }
         if let Some(header) = collect_myactivity_cookies_from_window(&win) {
-            let _ = save_myactivity_session_file(local_cache_dir, &header, "webview");
+            let _ = set_active_account_myactivity_cookies(local_cache_dir, &header);
             let _ = win.close();
             return Ok(header);
         }
-        if !shown && step >= 10 {
+        if !shown && step >= 6 {
             let _ = win.show();
             let _ = win.set_focus();
             shown = true;
@@ -693,6 +905,8 @@ pub async fn check_gemini_auth(
 #[tauri::command]
 pub async fn set_gemini_manual_cookies(
     cookie_header: String,
+    label: Option<String>,
+    new_account: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<GeminiAuthStatus, String> {
     let trimmed = cookie_header.trim();
@@ -700,12 +914,101 @@ pub async fn set_gemini_manual_cookies(
         return Err("В строке Cookie отсутствует обязательный __Secure-1PSID".to_string());
     }
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    save_gemini_session_file(&local_cache_dir, trimmed, "manual")?;
+    let store = load_google_accounts(&local_cache_dir);
+    let target_id = if new_account.unwrap_or(false) || store.active_account_id.is_none() {
+        let mut next_num = store.accounts.len() + 1;
+        let mut candidate = format!("acc_{next_num}");
+        while store.accounts.iter().any(|a| a.id == candidate) {
+            next_num += 1;
+            candidate = format!("acc_{next_num}");
+        }
+        candidate
+    } else {
+        store
+            .active_account_id
+            .clone()
+            .unwrap_or_else(|| "acc_1".to_string())
+    };
+    upsert_google_account_cookies(
+        &local_cache_dir,
+        &target_id,
+        label.as_deref(),
+        trimmed,
+        "manual",
+        true,
+    )?;
     Ok(GeminiAuthStatus {
         authenticated: true,
         source: Some("manual".to_string()),
         has_webview_cookies: false,
     })
+}
+
+#[tauri::command]
+pub async fn list_google_accounts(
+    state: State<'_, AppState>,
+) -> Result<Vec<GoogleAccountSummary>, String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let store = load_google_accounts(&local_cache_dir);
+    Ok(summarize_google_accounts(&store))
+}
+
+#[tauri::command]
+pub async fn switch_google_account(
+    account_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<GoogleAccountSummary>, String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let mut store = load_google_accounts(&local_cache_dir);
+    if !store.accounts.iter().any(|a| a.id == account_id) {
+        return Err(format!("Аккаунт {account_id} не найден"));
+    }
+    store.active_account_id = Some(account_id);
+    save_google_accounts(&local_cache_dir, &store)?;
+    let _ = app.emit("gemini-auth-updated", true);
+    Ok(summarize_google_accounts(&store))
+}
+
+#[tauri::command]
+pub async fn remove_google_account(
+    account_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<GoogleAccountSummary>, String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let mut store = load_google_accounts(&local_cache_dir);
+    store.accounts.retain(|a| a.id != account_id);
+    if store.active_account_id.as_deref() == Some(account_id.as_str()) {
+        store.active_account_id = store.accounts.first().map(|a| a.id.clone());
+    }
+    save_google_accounts(&local_cache_dir, &store)?;
+    let prof = local_cache_dir.join(format!("profiles/google_{account_id}"));
+    if prof.exists() {
+        let _ = fs::remove_dir_all(prof);
+    }
+    let _ = app.emit("gemini-auth-updated", true);
+    Ok(summarize_google_accounts(&store))
+}
+
+#[tauri::command]
+pub async fn rename_google_account(
+    account_id: String,
+    label: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<GoogleAccountSummary>, String> {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return Err("Название аккаунта не может быть пустым".to_string());
+    }
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let mut store = load_google_accounts(&local_cache_dir);
+    let Some(acc) = store.accounts.iter_mut().find(|a| a.id == account_id) else {
+        return Err(format!("Аккаунт {account_id} не найден"));
+    };
+    acc.label = trimmed.to_string();
+    save_google_accounts(&local_cache_dir, &store)?;
+    Ok(summarize_google_accounts(&store))
 }
 
 #[tauri::command]
@@ -719,6 +1022,12 @@ pub async fn logout_gemini(app: AppHandle, state: State<'_, AppState>) -> Result
         let _ = win.close();
     }
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let mut store = load_google_accounts(&local_cache_dir);
+    if let Some(active_id) = store.active_account_id.take() {
+        store.accounts.retain(|a| a.id != active_id);
+        store.active_account_id = store.accounts.first().map(|a| a.id.clone());
+        let _ = save_google_accounts(&local_cache_dir, &store);
+    }
     for name in ["gemini_session.json", "myactivity_session.json"] {
         let session_path = local_cache_dir.join(name);
         if session_path.exists() {
@@ -815,7 +1124,9 @@ pub async fn start_gemini_sync(
         return Err("Не выполнена авторизация в Gemini".to_string());
     };
 
-    let client = GeminiSyncClient::new(&cookie_header).map_err(|e| e.to_string())?;
+    let client = std::sync::Arc::new(
+        GeminiSyncClient::new(&cookie_header).map_err(|e| e.to_string())?,
+    );
     let emit_progress = |p: &GeminiSyncProgress| {
         let _ = app.emit("gemini-sync-progress", p);
     };
@@ -831,7 +1142,7 @@ pub async fn start_gemini_sync(
         last_error: None,
     });
 
-    let tokens = client.fetch_session_tokens().await.map_err(|e| e.to_string())?;
+    let tokens = std::sync::Arc::new(client.fetch_session_tokens().await.map_err(|e| e.to_string())?);
 
     emit_progress(&GeminiSyncProgress {
         phase: "listing".to_string(),
@@ -860,7 +1171,7 @@ pub async fn start_gemini_sync(
         .await
         .map_err(|e| e.to_string())?;
     let total = summaries.len();
-    let index_map = GeminiIndexMap::default();
+    let index_map = std::sync::Arc::new(GeminiIndexMap::default());
     let existing_markers = if full_resync {
         HashMap::new()
     } else {
@@ -869,26 +1180,13 @@ pub async fn start_gemini_sync(
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
-    let mut consecutive_errors = 0usize;
     let mut last_error: Option<String> = None;
     let mut updated_ids = Vec::new();
+    let mut known_chat_ids: std::collections::HashSet<String> =
+        existing_markers.keys().cloned().collect();
 
+    let mut to_fetch = Vec::new();
     for (idx, summary) in summaries.iter().enumerate() {
-        if state.sync_cancel.load(Ordering::Relaxed) {
-            let cancelled = GeminiSyncProgress {
-                phase: "cancelled".to_string(),
-                current: idx,
-                total,
-                chat_title: Some(summary.title.clone()),
-                imported,
-                skipped,
-                errors,
-                last_error: last_error.clone(),
-            };
-            emit_progress(&cancelled);
-            return Ok(cancelled);
-        }
-
         let chat_id = format!("gemini_{}", summary.external_id);
         if !full_resync
             && let Some((existing_updated_str, existing_pinned)) = existing_markers.get(&chat_id)
@@ -898,42 +1196,81 @@ pub async fn start_gemini_sync(
         {
             if summary.is_pinned && !*existing_pinned {
                 let _ = db.set_chat_pinned(&chat_id, true);
-                updated_ids.push(chat_id.clone());
+                updated_ids.push(chat_id);
             }
             skipped += 1;
-            if skipped.is_multiple_of(25) || idx + 1 == total {
-                emit_progress(&GeminiSyncProgress {
-                    phase: "syncing".to_string(),
-                    current: idx + 1,
-                    total,
-                    chat_title: Some(summary.title.clone()),
-                    imported,
-                    skipped,
-                    errors,
-                    last_error: last_error.clone(),
-                });
-            }
             continue;
         }
+        to_fetch.push((idx, summary.clone()));
+    }
 
-        match client
-            .fetch_chat(&tokens, &summary.external_id, Some(&summary.title), &index_map)
-            .await
-        {
-            Ok(mut doc) => {
-                // Download any remote HTTP(S) attachments into assets/media/
+    if skipped > 0 {
+        emit_progress(&GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: skipped,
+            total,
+            chat_title: Some("Пропуск актуальных чатов...".to_string()),
+            imported,
+            skipped,
+            errors,
+            last_error: None,
+        });
+    }
+
+    const CONCURRENCY: usize = 5;
+    let mut auth_aborted = false;
+    for chunk in to_fetch.chunks(CONCURRENCY) {
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            let cancelled = GeminiSyncProgress {
+                phase: "cancelled".to_string(),
+                current: skipped + imported + errors,
+                total,
+                chat_title: None,
+                imported,
+                skipped,
+                errors,
+                last_error: last_error.clone(),
+            };
+            emit_progress(&cancelled);
+            return Ok(cancelled);
+        }
+
+        let mut join_set = tokio::task::JoinSet::new();
+        for (_, summary) in chunk {
+            let client_c = client.clone();
+            let tokens_c = tokens.clone();
+            let index_map_c = index_map.clone();
+            let store_c = store.clone();
+            let summary_c = summary.clone();
+            join_set.spawn(async move {
+                let chat_id = format!("gemini_{}", summary_c.external_id);
+                let mut doc = client_c
+                    .fetch_chat(
+                        &tokens_c,
+                        &summary_c.external_id,
+                        Some(&summary_c.title),
+                        &index_map_c,
+                    )
+                    .await
+                    .map_err(|e| (summary_c.title.clone(), e))?;
+
                 for node in doc.nodes.values_mut() {
                     for att in &mut node.attachments {
                         if att.relative_path.starts_with("http://")
                             || att.relative_path.starts_with("https://")
                         {
                             let remote_url = att.relative_path.clone();
-                            if let Ok((bytes, mime)) = client.download_attachment(&remote_url).await
+                            if let Ok((bytes, mime)) =
+                                client_c.download_attachment(&remote_url).await
                             {
                                 let sha = hex::encode(Sha256::digest(&bytes));
-                                let ext = mime.split('/').nth(1).unwrap_or("bin");
+                                let ext = mime
+                                    .split('/')
+                                    .nth(1)
+                                    .and_then(|s| s.split('+').next())
+                                    .unwrap_or("bin");
                                 let rel = format!("assets/media/{sha}.{ext}");
-                                if let Ok(dest) = store.resolve_safe(&rel) {
+                                if let Ok(dest) = store_c.resolve_safe(&rel) {
                                     if !dest.exists() {
                                         let _ = write_atomic(&dest, &bytes);
                                     }
@@ -947,7 +1284,7 @@ pub async fn start_gemini_sync(
                     }
                 }
 
-                if summary.is_pinned {
+                if summary_c.is_pinned {
                     let mut meta = doc.metadata.as_object().cloned().unwrap_or_default();
                     meta.insert("gemini_pinned".to_string(), serde_json::Value::Bool(true));
                     doc.metadata = serde_json::Value::Object(meta);
@@ -956,40 +1293,283 @@ pub async fn start_gemini_sync(
                 if let Err(err) = doc.refresh_content_hash() {
                     warn!(chat_id, "Failed to hash chat: {err}");
                 }
-                if let Err(err) = store.write_chat(&doc) {
-                    warn!(chat_id, "Failed to write chat: {err}");
-                    errors += 1;
-                    last_error = Some(err.to_string());
-                } else {
+                store_c
+                    .write_chat(&doc)
+                    .map_err(|e| (summary_c.title.clone(), e))?;
+                Ok::<(String, String), (String, connectome_core::CoreError)>((
+                    chat_id,
+                    summary_c.title,
+                ))
+            });
+        }
+
+        let mut last_title: Option<String> = None;
+        while let Some(res) = join_set.join_next().await {
+            match res {
+                Ok(Ok((chat_id, title))) => {
                     imported += 1;
-                    consecutive_errors = 0;
+                    known_chat_ids.insert(chat_id.clone());
                     updated_ids.push(chat_id);
+                    last_title = Some(title);
                 }
-            }
-            Err(err) => {
-                warn!(external_id = %summary.external_id, "Failed to fetch chat: {err}");
-                errors += 1;
-                consecutive_errors += 1;
-                last_error = Some(err.to_string());
-                if matches!(err, connectome_core::CoreError::Auth(_)) {
-                    break;
+                Ok(Err((title, err))) => {
+                    errors += 1;
+                    last_title = Some(title);
+                    last_error = Some(err.to_string());
+                    if matches!(err, connectome_core::CoreError::Auth(_)) {
+                        auth_aborted = true;
+                    }
+                }
+                Err(join_err) => {
+                    errors += 1;
+                    last_error = Some(join_err.to_string());
                 }
             }
         }
 
         emit_progress(&GeminiSyncProgress {
             phase: "syncing".to_string(),
-            current: idx + 1,
+            current: (skipped + imported + errors).min(total),
             total,
-            chat_title: Some(summary.title.clone()),
+            chat_title: last_title,
             imported,
             skipped,
             errors,
             last_error: last_error.clone(),
         });
 
-        let delay_ms = if consecutive_errors > 0 { 2000 } else { 650 };
-        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        if auth_aborted {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+
+    // Phase 2 (integrated): deep history via MyActivity (for >900 chats and media)
+    if !state.sync_cancel.load(Ordering::Relaxed) && !auth_aborted {
+        emit_progress(&GeminiSyncProgress {
+            phase: "myactivity".to_string(),
+            current: imported + skipped,
+            total,
+            chat_title: Some("Проверка глубокой истории (MyActivity)...".to_string()),
+            imported,
+            skipped,
+            errors,
+            last_error: last_error.clone(),
+        });
+
+        match ensure_myactivity_cookies(&app, &local_cache_dir).await {
+            Ok(myact_cookie) => {
+                if let Ok(mut myact_client) = MyActivityClient::new(&myact_cookie) {
+                    let mut cursor: Option<String> = None;
+                    let mut seen_cursors = std::collections::HashSet::new();
+                    let mut attempted_gemini_ids = std::collections::HashSet::new();
+                    let mut failed_gemini_ids = std::collections::HashSet::new();
+
+                    for _page in 0..200 {
+                        if state.sync_cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let (entries, next_cursor) =
+                            match myact_client.fetch_page(cursor.as_deref()).await {
+                                Ok(res) => res,
+                                Err(connectome_core::CoreError::Auth(msg)) => {
+                                    warn!("MyActivity auth expired during unified sync: {msg}");
+                                    let _ = fs::remove_file(
+                                        local_cache_dir.join("myactivity_session.json"),
+                                    );
+                                    break;
+                                }
+                                Err(err) => {
+                                    warn!("MyActivity page error during unified sync: {err}");
+                                    break;
+                                }
+                            };
+                        if entries.is_empty() {
+                            break;
+                        }
+
+                        // Parallelize missing Gemini full-chat fetches in batches of 5
+                        let mut missing_gemini: Vec<(String, String)> = Vec::new();
+                        let mut fallback_entries = Vec::new();
+
+                        for entry in entries {
+                            if let Some(ref cid) = entry.gemini_chat_id {
+                                let full_doc_id = format!("gemini_{cid}");
+                                if !full_resync && known_chat_ids.contains(&full_doc_id) {
+                                    skipped += 1;
+                                    continue;
+                                }
+                                if attempted_gemini_ids.insert(cid.clone()) {
+                                    missing_gemini.push((cid.clone(), entry.title.clone()));
+                                } else if !failed_gemini_ids.contains(cid) {
+                                    skipped += 1;
+                                    continue;
+                                }
+                                fallback_entries.push(entry);
+                            } else {
+                                fallback_entries.push(entry);
+                            }
+                        }
+
+                        for chunk in missing_gemini.chunks(CONCURRENCY) {
+                            if state.sync_cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let mut join_set = tokio::task::JoinSet::new();
+                            for (cid, title) in chunk {
+                                let client_c = client.clone();
+                                let tokens_c = tokens.clone();
+                                let index_map_c = index_map.clone();
+                                let store_c = store.clone();
+                                let cid_c = cid.clone();
+                                let title_c = title.clone();
+                                join_set.spawn(async move {
+                                    let mut full_doc = client_c
+                                        .fetch_chat(
+                                            &tokens_c,
+                                            &cid_c,
+                                            Some(&title_c),
+                                            &index_map_c,
+                                        )
+                                        .await
+                                        .map_err(|e| (cid_c.clone(), e.to_string()))?;
+
+                                    for node in full_doc.nodes.values_mut() {
+                                        for att in &mut node.attachments {
+                                            if att.relative_path.starts_with("http://")
+                                                || att.relative_path.starts_with("https://")
+                                            {
+                                                let url = att.relative_path.clone();
+                                                if let Ok((bytes, mime)) =
+                                                    client_c.download_attachment(&url).await
+                                                {
+                                                    let sha = hex::encode(Sha256::digest(&bytes));
+                                                    let ext = mime
+                                                        .split('/')
+                                                        .nth(1)
+                                                        .and_then(|s| s.split('+').next())
+                                                        .unwrap_or("bin");
+                                                    let rel = format!("assets/media/{sha}.{ext}");
+                                                    if let Ok(dest) = store_c.resolve_safe(&rel) {
+                                                        if !dest.exists() {
+                                                            let _ = write_atomic(&dest, &bytes);
+                                                        }
+                                                        att.sha256 = sha;
+                                                        att.mime_type = mime;
+                                                        att.size_bytes = bytes.len() as u64;
+                                                        att.relative_path = rel;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    let _ = full_doc.refresh_content_hash();
+                                    store_c
+                                        .write_chat(&full_doc)
+                                        .map_err(|e| (cid_c.clone(), e.to_string()))?;
+                                    Ok::<(String, String), (String, String)>((
+                                        cid_c,
+                                        full_doc.id,
+                                    ))
+                                });
+                            }
+
+                            while let Some(res) = join_set.join_next().await {
+                                match res {
+                                    Ok(Ok((_cid, full_id))) => {
+                                        imported += 1;
+                                        known_chat_ids.insert(full_id.clone());
+                                        updated_ids.push(full_id);
+                                    }
+                                    Ok(Err((cid, _err))) => {
+                                        failed_gemini_ids.insert(cid);
+                                    }
+                                    Err(_) => {}
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+
+                        // Fallback to MyActivity card only for entries whose gemini_chat_id was absent or failed
+                        for entry in fallback_entries {
+                            if state.sync_cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            if let Some(ref cid) = entry.gemini_chat_id
+                                && !failed_gemini_ids.contains(cid)
+                            {
+                                continue;
+                            }
+                            let Ok(mut doc) = myactivity_entry_to_chat_document(&entry) else {
+                                errors += 1;
+                                continue;
+                            };
+                            if !full_resync && known_chat_ids.contains(&doc.id) {
+                                skipped += 1;
+                                continue;
+                            }
+                            for node in doc.nodes.values_mut() {
+                                for att in &mut node.attachments {
+                                    if att.relative_path.starts_with("http://")
+                                        || att.relative_path.starts_with("https://")
+                                    {
+                                        let url = att.relative_path.clone();
+                                        if let Ok((bytes, mime)) =
+                                            myact_client.download_media(&url).await
+                                        {
+                                            let sha = hex::encode(Sha256::digest(&bytes));
+                                            let ext = mime
+                                                .split('/')
+                                                .nth(1)
+                                                .and_then(|s| s.split('+').next())
+                                                .unwrap_or("bin");
+                                            let rel = format!("assets/media/{sha}.{ext}");
+                                            if let Ok(dest) = store.resolve_safe(&rel) {
+                                                if !dest.exists() {
+                                                    let _ = write_atomic(&dest, &bytes);
+                                                }
+                                                att.sha256 = sha;
+                                                att.mime_type = mime;
+                                                att.size_bytes = bytes.len() as u64;
+                                                att.relative_path = rel;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let _ = doc.refresh_content_hash();
+                            if store.write_chat(&doc).is_ok() {
+                                imported += 1;
+                                known_chat_ids.insert(doc.id.clone());
+                                updated_ids.push(doc.id);
+                            } else {
+                                errors += 1;
+                            }
+                        }
+
+                        emit_progress(&GeminiSyncProgress {
+                            phase: "myactivity".to_string(),
+                            current: imported + skipped,
+                            total: imported + skipped + errors,
+                            chat_title: Some("Глубокая история (MyActivity)".to_string()),
+                            imported,
+                            skipped,
+                            errors,
+                            last_error: last_error.clone(),
+                        });
+
+                        match next_cursor {
+                            Some(c) if seen_cursors.insert(c.clone()) => cursor = Some(c),
+                            _ => break,
+                        }
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
+                }
+            }
+            Err(err) => {
+                warn!("Skipping MyActivity phase (auth unavailable): {err}");
+            }
+        }
     }
 
     tokio::task::spawn_blocking(move || -> Result<(), String> {

@@ -413,7 +413,7 @@ pub fn parse_gemini_h_nv_q_hb(
 
         let mut turn_anchor = resolved_parent.clone();
 
-        if let Some(user_text) = &pt.user_text {
+        if pt.user_text.is_some() || !pt.user_attachments.is_empty() {
             let user_id = pt.turn_id.clone();
             let node = MessageNode {
                 id: user_id.clone(),
@@ -422,7 +422,7 @@ pub fn parse_gemini_h_nv_q_hb(
                 role: Role::User,
                 timestamp: pt.user_timestamp,
                 thinking: None,
-                content_md: user_text.clone(),
+                content_md: pt.user_text.clone().unwrap_or_default(),
                 attachments: pt.user_attachments.clone(),
                 widgets: Vec::new(),
                 metadata: Value::Null,
@@ -710,8 +710,15 @@ fn parse_user_block(
 
     let text = arr
         .get(index_map.user_content_sub_idx)
-        .and_then(extract_first_nonempty_string)
-        .or_else(|| extract_first_nonempty_string(val.unwrap_or(&Value::Null)));
+        .and_then(|sub| match sub {
+            Value::Array(items) => items
+                .first()
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(ToString::to_string),
+            Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+            _ => None,
+        });
 
     let mut attachments = Vec::new();
     if let Some(att_arr) = arr
@@ -731,21 +738,44 @@ fn parse_user_block(
         }
     }
 
+    // In live Gemini hNvQHb, user images also appear inside user[0][4] as [null, 1, filename, "https://lh3.googleusercontent.com/gg/..."]
+    let mut seen_urls: HashSet<String> = attachments
+        .iter()
+        .filter(|a| !a.relative_path.is_empty())
+        .map(|a| a.relative_path.clone())
+        .collect();
+    if let Some(v) = arr.first() {
+        collect_gemini_media_attachments(
+            v,
+            &format!("uatt_{turn_idx}"),
+            &mut attachments,
+            &mut seen_urls,
+        );
+    }
+
     (text, attachments)
 }
 
 fn try_parse_attachment(val: &Value, turn_idx: usize, att_idx: usize) -> Option<AttachmentRef> {
     let arr = val.as_array()?;
+    let url = arr
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|s| is_gemini_media_url(s))
+        .map(ToString::to_string)
+        .unwrap_or_default();
     let filename = arr
         .iter()
-        .find_map(|v| v.as_str())
+        .filter_map(Value::as_str)
+        .find(|s| !s.starts_with("http://") && !s.starts_with("https://"))
+        .or_else(|| arr.iter().find_map(Value::as_str))
         .map(ToString::to_string)?;
     let mime_type = arr
         .iter()
-        .filter_map(|v| v.as_str())
-        .find(|s| s.contains('/'))
-        .unwrap_or("application/octet-stream")
-        .to_string();
+        .filter_map(Value::as_str)
+        .find(|s| s.contains('/') && !s.starts_with("http"))
+        .map(ToString::to_string)
+        .unwrap_or_else(|| guess_mime_from_filename(&filename, &url));
 
     Some(AttachmentRef {
         id: format!("att_{turn_idx}_{att_idx}"),
@@ -753,8 +783,166 @@ fn try_parse_attachment(val: &Value, turn_idx: usize, att_idx: usize) -> Option<
         filename,
         mime_type,
         size_bytes: 0,
-        relative_path: String::new(),
+        relative_path: url,
     })
+}
+
+fn is_gemini_media_url(s: &str) -> bool {
+    (s.starts_with("https://lh3.googleusercontent.com/")
+        || s.starts_with("https://contribution.usercontent.google.com/download?c=")
+        || s.starts_with("https://encrypted-tbn0.gstatic.com/images?"))
+        && !s.ends_with("=s72-p")
+        && !s.ends_with("=s64")
+}
+
+fn collect_image_agent_entries(
+    media_slot: &Value,
+    out: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+) {
+    let Some(entries) = media_slot
+        .as_array()
+        .and_then(|arr| arr.get(1))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+
+    for entry in entries {
+        let Some(fields) = entry.as_array() else {
+            continue;
+        };
+        let tag = fields
+            .get(7)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("http://googleusercontent.com/"))
+            .filter(|s| s.starts_with("image_agent_tag_") || s.starts_with("lmdx_image/"));
+
+        let thumb_url = fields
+            .get(3)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .or_else(|| {
+                fields
+                    .first()
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+            });
+
+        if let (Some(tag_id), Some(url)) = (tag, thumb_url)
+            && (url.starts_with("https://") || url.starts_with("http://"))
+            && seen_urls.insert(url.to_string())
+        {
+            out.push(AttachmentRef {
+                id: tag_id.to_string(),
+                sha256: String::new(),
+                filename: format!("{tag_id}.jpg"),
+                mime_type: "image/jpeg".to_string(),
+                size_bytes: 0,
+                relative_path: url.to_string(),
+            });
+        }
+    }
+}
+
+fn guess_mime_from_filename(filename: &str, url: &str) -> String {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".png") {
+        "image/png".to_string()
+    } else if lower.ends_with(".webp") {
+        "image/webp".to_string()
+    } else if lower.ends_with(".gif") {
+        "image/gif".to_string()
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg".to_string()
+    } else if lower.ends_with(".pdf") {
+        "application/pdf".to_string()
+    } else if url.contains("googleusercontent.com") {
+        "image/jpeg".to_string()
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+fn collect_gemini_media_attachments(
+    val: &Value,
+    id_prefix: &str,
+    out: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+) {
+    match val {
+        Value::Array(arr) => {
+            if let Some(url) = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|s| is_gemini_media_url(s))
+            {
+                if seen_urls.insert(url.to_string()) {
+                    let idx = out.len();
+                    let filename = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .find(|s| {
+                            !s.starts_with("http://")
+                                && !s.starts_with("https://")
+                                && s.contains('.')
+                                && s.len() <= 120
+                        })
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("image_{idx}.jpg"));
+                    let mime_type = guess_mime_from_filename(&filename, url);
+                    out.push(AttachmentRef {
+                        id: format!("{id_prefix}_{idx}"),
+                        sha256: String::new(),
+                        filename,
+                        mime_type,
+                        size_bytes: 0,
+                        relative_path: url.to_string(),
+                    });
+                }
+                return;
+            }
+            for child in arr {
+                if child.is_array() {
+                    collect_gemini_media_attachments(child, id_prefix, out, seen_urls);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_gemini_media_attachments(v, id_prefix, out, seen_urls);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn clean_gemini_internal_markers(md: &str) -> String {
+    let mut kept = Vec::new();
+    for line in md.lines() {
+        let trimmed = line.trim();
+        let is_marker = trimmed.starts_with("http://googleusercontent.com/")
+            && (trimmed.contains("/image_generation_content/")
+                || trimmed.contains("/immersive_entry_chip/")
+                || trimmed.contains("/image_collection/")
+                || trimmed.contains("/map_content/")
+                || trimmed.contains("/youtube_content/")
+                || trimmed.contains("/deep_research_confirmation_content/")
+                || trimmed.contains("/generated_music_content/")
+                || trimmed.contains("/generated_video_content/"));
+        if !is_marker {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
 }
 
 #[allow(clippy::type_complexity)]
@@ -831,24 +1019,41 @@ fn parse_assistant_block(
             .and_then(extract_first_nonempty_string)
             .or_else(|| extract_first_nonempty_string(cand_val));
 
-        let Some(content_md) = content_md else {
+        let Some(raw_content_md) = content_md else {
             unknown_blocks.push(UnknownBlock {
                 context: format!("hNvQHb.turn[{turn_idx}].candidate[{c_idx}].empty"),
                 raw: cand_val.clone(),
             });
             continue;
         };
+        let cleaned_md = clean_gemini_internal_markers(&raw_content_md);
 
         let thinking = cand
             .get(index_map.cand_thinking_idx)
             .and_then(extract_thinking_text);
 
+        let mut cand_attachments = Vec::new();
+        let mut seen_urls = HashSet::new();
+        if let Some(media_slot) = cand.get(12) {
+            collect_image_agent_entries(media_slot, &mut cand_attachments, &mut seen_urls);
+            collect_gemini_media_attachments(
+                media_slot,
+                &format!("matt_{turn_idx}_{c_idx}"),
+                &mut cand_attachments,
+                &mut seen_urls,
+            );
+        }
+
         candidates.push(ParsedCandidate {
             id: cand_id,
-            content_md,
+            content_md: if cleaned_md.is_empty() && !cand_attachments.is_empty() {
+                raw_content_md
+            } else {
+                cleaned_md
+            },
             thinking,
             timestamp: assistant_ts,
-            attachments: Vec::new(),
+            attachments: cand_attachments,
             widgets: Vec::new(),
         });
     }
