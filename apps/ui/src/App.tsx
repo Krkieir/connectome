@@ -14,7 +14,12 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { createApiClient } from "./api/client";
+import {
+  AUTH_REQUIRED_EVENT,
+  createApiClient,
+  getStoredApiToken,
+  setStoredApiToken,
+} from "./api/client";
 import type {
   AppConfig,
   ChatAnnotation,
@@ -80,6 +85,39 @@ export function App() {
   const [graphRefreshSignal, setGraphRefreshSignal] = useState(0);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [authPromptOpen, setAuthPromptOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState(() => getStoredApiToken());
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onAuthRequired = () => setAuthPromptOpen(true);
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, []);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    if (t) {
+      touchStartRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    const t = e.changedTouches[0];
+    touchStartRef.current = null;
+    if (!start || !t || window.innerWidth > 900) return;
+
+    const dx = t.clientX - start.x;
+    const dy = Math.abs(t.clientY - start.y);
+    if (dy > 60) return;
+
+    if (dx > 64 && start.x < 48 && !mobileSidebarOpen) {
+      setMobileSidebarOpen(true);
+    } else if (dx < -64 && mobileSidebarOpen) {
+      setMobileSidebarOpen(false);
+    }
+  };
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -318,7 +356,11 @@ export function App() {
     : "Connectome";
 
   return (
-    <div className="gem-shell">
+    <div
+      className="gem-shell"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       {mobileSidebarOpen && (
         <div
           className="gem-scrim"
@@ -834,6 +876,48 @@ export function App() {
           }}
           onFixtureImported={handleFixtureImported}
         />
+      )}
+
+      {authPromptOpen && (
+        <div className="gem-modal-backdrop" role="dialog" aria-modal="true">
+          <div className="gem-modal" style={{ maxWidth: 420 }}>
+            <div className="gem-modal-header">
+              <h2>Требуется токен доступа</h2>
+              <button
+                type="button"
+                className="gem-icon-btn"
+                onClick={() => setAuthPromptOpen(false)}
+                title="Закрыть"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="gem-empty-hint" style={{ marginBottom: 12 }}>
+              Введите Bearer-токен сервера (`CONNECTOME_TOKEN` или из `config.json`).
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setStoredApiToken(tokenInput);
+                setAuthPromptOpen(false);
+                void refreshLists();
+              }}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              <input
+                type="password"
+                className="gem-input"
+                placeholder="Bearer token..."
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="gem-new-pill" style={{ justifyContent: "center" }}>
+                Сохранить и подключиться
+              </button>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

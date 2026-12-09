@@ -1,0 +1,148 @@
+pub mod assets;
+pub mod auth;
+pub mod config;
+pub mod routes;
+pub mod state;
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use axum::middleware;
+use axum::routing::{get, post, put};
+use axum::Router;
+use connectome_core::ArchiveStore;
+use connectome_index::{
+    ArchiveWatcher, GraphConfig, IndexDb, IndexError, rebuild_graph_edges, sync_from_archive,
+};
+use connectome_widgets::WidgetServer;
+use tokio::sync::{broadcast, RwLock};
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::assets::serve_spa;
+use crate::auth::require_auth;
+use crate::config::load_or_init_config;
+use crate::routes::{api, sync};
+use crate::state::{AppState, ServerEvent, ServerRuntime};
+
+#[derive(Debug, Clone)]
+pub struct ServerInitOptions {
+    pub archive_dir: Option<PathBuf>,
+    pub local_cache_dir: PathBuf,
+    pub env_token: Option<String>,
+    pub no_auth: bool,
+}
+
+pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexError> {
+    let persisted = load_or_init_config(
+        &opts.local_cache_dir,
+        opts.archive_dir.as_deref(),
+        opts.env_token.as_deref(),
+        opts.no_auth,
+    )?;
+
+    let db_path = opts.local_cache_dir.join("cache.sqlite");
+    let db = Arc::new(IndexDb::open(&db_path)?);
+    let (events_tx, _) = broadcast::channel::<ServerEvent>(128);
+
+    let mut store_opt = None;
+    let mut widget_opt = None;
+    let mut watcher_opt = None;
+
+    if let Some(ref archive_dir) = persisted.archive_dir {
+        let store = ArchiveStore::new(archive_dir);
+        store.ensure_layout()?;
+
+        let db_sync = db.clone();
+        let store_sync = store.clone();
+        tokio::task::spawn_blocking(move || {
+            sync_from_archive(&db_sync, &store_sync)?;
+            rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default())?;
+            Ok::<(), IndexError>(())
+        })
+        .await
+        .map_err(|e| IndexError::Io(std::io::Error::other(e.to_string())))??;
+
+        widget_opt = WidgetServer::start(store.clone()).await.ok();
+
+        if let Ok(watcher_db) = IndexDb::open(&db_path)
+            && let Ok(w) = ArchiveWatcher::start(watcher_db, store.clone())
+        {
+            let mut rx = w.subscribe();
+            let tx = events_tx.clone();
+            tokio::spawn(async move {
+                while let Ok(evt) = rx.recv().await {
+                    let _ = tx.send(ServerEvent::ArchiveUpdated(evt));
+                }
+            });
+            watcher_opt = Some(w);
+        }
+
+        store_opt = Some(store);
+    }
+
+    let auth_token = if persisted.auth_enabled && !opts.no_auth {
+        persisted.bearer_token
+    } else {
+        None
+    };
+
+    let runtime = ServerRuntime {
+        local_cache_dir: opts.local_cache_dir,
+        archive_dir: persisted.archive_dir,
+        store: store_opt,
+        db,
+        widget_server: widget_opt,
+        watcher: watcher_opt,
+    };
+
+    Ok(AppState {
+        runtime: Arc::new(RwLock::new(runtime)),
+        events_tx,
+        sync_in_progress: Arc::new(AtomicBool::new(false)),
+        sync_cancel: Arc::new(AtomicBool::new(false)),
+        last_sync_progress: Arc::new(RwLock::new(None)),
+        auth_token,
+        http_client: reqwest::Client::new(),
+    })
+}
+
+pub fn build_router(state: AppState) -> Router {
+    let protected_api = Router::new()
+        .route("/config", get(api::get_config).post(api::set_config))
+        .route("/config/archive-dir", post(api::set_config))
+        .route("/index/rebuild", post(api::rebuild_index))
+        .route("/chats", get(api::list_chats))
+        .route("/search", post(api::search_chats_post))
+        .route("/chats/{id}", get(api::get_chat))
+        .route("/chats/{id}/annotation", post(api::save_annotation))
+        .route("/chats/{id}/pin", post(api::toggle_pin_chat))
+        .route("/annotations/{id}", put(api::save_annotation))
+        .route("/tags", get(api::list_tags))
+        .route("/graph", get(api::get_graph_route))
+        .route("/graph/rebuild", post(api::rebuild_graph_route))
+        .route("/media/{*path}", get(api::serve_media))
+        .route("/widgets/{sha256}", get(api::proxy_widget))
+        .route("/widgets/{sha256}/source", get(api::get_widget_source))
+        .route("/sync/gemini", post(sync::start_gemini_sync))
+        .route("/sync/gemini/cancel", post(sync::cancel_gemini_sync))
+        .route("/sync/gemini/auth", get(sync::get_gemini_auth))
+        .route("/sync/gemini/cookies", post(sync::set_gemini_cookies))
+        .route("/sync/gemini/logout", post(sync::logout_gemini))
+        .route("/sync/myactivity", post(sync::start_myactivity_sync))
+        .route("/sync/status", get(sync::get_sync_status))
+        .route("/events", get(api::sse_events))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
+    let api_router = Router::new()
+        .route("/status", get(api::get_status))
+        .merge(protected_api);
+
+    Router::new()
+        .nest("/api/v1", api_router)
+        .fallback(serve_spa)
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

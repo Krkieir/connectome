@@ -41,8 +41,11 @@ export function GeminiSyncWidget({
     client
       .onSyncProgress((p) => {
         setProgress(p);
-        if (p.phase === "done" || p.phase === "cancelled") {
+        if (p.phase === "done" || p.phase === "cancelled" || p.phase === "error") {
           setSyncing(false);
+        }
+        if (p.last_error) {
+          setError(p.last_error);
         }
       })
       .then((fn) => {
@@ -56,9 +59,18 @@ export function GeminiSyncWidget({
 
   const handleOpenLogin = async () => {
     setError(null);
+    if (
+      typeof window !== "undefined" &&
+      !("__TAURI_INTERNALS__" in window) &&
+      !("__TAURI__" in window)
+    ) {
+      setShowManual(true);
+      return;
+    }
     try {
       await client.openGeminiLogin();
     } catch (err) {
+      setShowManual(true);
       setError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -96,6 +108,20 @@ export function GeminiSyncWidget({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleStartMyActivity = async () => {
+    setError(null);
+    setSyncing(true);
+    setProgress(null);
+    try {
+      const result = await client.startMyActivitySync();
+      setProgress(result);
+      onSyncFinished?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
       setSyncing(false);
     }
   };
@@ -184,6 +210,17 @@ export function GeminiSyncWidget({
               <RefreshCw size={14} className={syncing ? "spin" : ""} />
               <span>{syncing ? "Синхронизация..." : "Синхронизировать чаты"}</span>
             </button>
+            {!compact && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleStartMyActivity}
+                disabled={syncing || !archiveReady}
+                title="Догрузить старую историю (>900) с myactivity.google.com"
+              >
+                <span>MyActivity</span>
+              </button>
+            )}
             {syncing && (
               <button
                 type="button"

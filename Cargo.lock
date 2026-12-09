@@ -495,6 +495,7 @@ dependencies = [
 name = "connectome-mcp"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "connectome-core",
  "connectome-index",
  "serde",
@@ -502,6 +503,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -509,15 +511,22 @@ name = "connectome-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "connectome-core",
  "connectome-index",
  "connectome-mcp",
  "connectome-widgets",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "reqwest 0.12.28",
  "rust-embed",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "tower-http",
  "tracing",
  "tracing-subscriber",

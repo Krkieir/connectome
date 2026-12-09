@@ -46,6 +46,7 @@ export interface ApiClient {
   setGeminiManualCookies(cookieHeader: string): Promise<GeminiAuthStatus>;
   logoutGemini(): Promise<void>;
   startGeminiSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  startMyActivitySync(): Promise<GeminiSyncProgress>;
   cancelGeminiSync(): Promise<void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
@@ -190,6 +191,12 @@ export class TauriApiClient implements ApiClient {
     return invoke<GeminiSyncProgress>("start_gemini_sync", { fullResync });
   }
 
+  startMyActivitySync(): Promise<GeminiSyncProgress> {
+    return Promise.reject(
+      new Error("Импорт из MyActivity доступен в серверном веб-режиме (connectome-server)"),
+    );
+  }
+
   cancelGeminiSync(): Promise<void> {
     return invoke<void>("cancel_gemini_sync");
   }
@@ -211,25 +218,104 @@ export class TauriApiClient implements ApiClient {
   }
 }
 
+export const API_TOKEN_STORAGE_KEY = "connectome_api_token";
+export const AUTH_REQUIRED_EVENT = "connectome-auth-required";
+
+export function getStoredApiToken(): string {
+  if (typeof window === "undefined") return "";
+  return window.localStorage.getItem(API_TOKEN_STORAGE_KEY) ?? "";
+}
+
+export function setStoredApiToken(token: string): void {
+  if (typeof window === "undefined") return;
+  const trimmed = token.trim();
+  if (trimmed) {
+    window.localStorage.setItem(API_TOKEN_STORAGE_KEY, trimmed);
+  } else {
+    window.localStorage.removeItem(API_TOKEN_STORAGE_KEY);
+  }
+}
+
 /**
- * Stub HTTP client for Phase 4 (`crates/server` headless web mode / mobile PWA).
+ * HTTP/SSE client for `crates/server` (headless web mode & mobile PWA).
  */
 export class HttpApiClient implements ApiClient {
   private readonly baseUrl: string;
+  private eventSource: EventSource | null = null;
+  private eventSourceToken = "";
+  private archiveListeners = new Set<(event: IndexUpdateEvent) => void>();
+  private syncListeners = new Set<(progress: GeminiSyncProgress) => void>();
 
   constructor(baseUrl = "") {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const token = getStoredApiToken();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
     const resp = await fetch(`${this.baseUrl}${path}`, {
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
       ...init,
+      headers,
     });
+
+    if (resp.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+    }
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
     }
     return (await resp.json()) as T;
+  }
+
+  private ensureEventSource(): void {
+    if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+    const token = getStoredApiToken();
+    if (this.eventSource && this.eventSourceToken === token) {
+      return;
+    }
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
+
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    const es = new EventSource(`${this.baseUrl}/api/v1/events${qs}`);
+    es.addEventListener("archive-updated", (e: MessageEvent) => {
+      try {
+        const payload = JSON.parse(e.data) as IndexUpdateEvent;
+        this.archiveListeners.forEach((cb) => cb(payload));
+      } catch {
+        // ignore malformed SSE payload
+      }
+    });
+    es.addEventListener("gemini-sync-progress", (e: MessageEvent) => {
+      try {
+        const payload = JSON.parse(e.data) as GeminiSyncProgress;
+        this.syncListeners.forEach((cb) => cb(payload));
+      } catch {
+        // ignore malformed SSE payload
+      }
+    });
+    this.eventSource = es;
+    this.eventSourceToken = token;
+  }
+
+  private cleanupEventSourceIfIdle(): void {
+    if (
+      this.archiveListeners.size === 0 &&
+      this.syncListeners.size === 0 &&
+      this.eventSource
+    ) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
   }
 
   getAppConfig(): Promise<AppConfig> {
@@ -237,9 +323,9 @@ export class HttpApiClient implements ApiClient {
   }
 
   setArchiveDir(path: string): Promise<AppConfig> {
-    return this.request<AppConfig>("/api/v1/config/archive-dir", {
+    return this.request<AppConfig>("/api/v1/config", {
       method: "POST",
-      body: JSON.stringify({ path }),
+      body: JSON.stringify({ archive_dir: path }),
     });
   }
 
@@ -275,9 +361,9 @@ export class HttpApiClient implements ApiClient {
 
   saveAnnotation(annotation: ChatAnnotation): Promise<ChatAnnotation> {
     return this.request<ChatAnnotation>(
-      `/api/v1/annotations/${encodeURIComponent(annotation.chat_id)}`,
+      `/api/v1/chats/${encodeURIComponent(annotation.chat_id)}/annotation`,
       {
-        method: "PUT",
+        method: "POST",
         body: JSON.stringify(annotation),
       },
     );
@@ -287,10 +373,25 @@ export class HttpApiClient implements ApiClient {
     return this.request<TagCount[]>("/api/v1/tags");
   }
 
-  exportChatMarkdown(): Promise<string[]> {
-    return Promise.reject(
-      new Error("Server-side file save dialog is unavailable in web mode"),
-    );
+  async exportChatMarkdown(
+    chatId: string,
+    _targetPath: string,
+    _branchLeafId: string | null = null,
+    _includeThinking = true,
+  ): Promise<string[]> {
+    const res = await this.getChat(chatId);
+    const lines = [`# ${res.annotation?.custom_title ?? res.chat.title}`, ""];
+    for (const node of Object.values(res.chat.nodes)) {
+      lines.push(`## ${node.role.toUpperCase()}`, "", node.content_md, "");
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${chatId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    return [`${chatId}.md`];
   }
 
   getWidgetSource(sha256: string): Promise<string> {
@@ -316,58 +417,90 @@ export class HttpApiClient implements ApiClient {
     return null;
   }
 
-  async pickSaveFile(): Promise<string | null> {
-    return null;
+  async pickSaveFile(defaultName: string): Promise<string | null> {
+    return defaultName;
   }
 
   mediaUrl(relativePath: string): string {
     const clean = relativePath.replace(/^\/+/, "");
-    return `${this.baseUrl}/api/v1/media/${encodeURI(clean)}`;
+    const token = getStoredApiToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${this.baseUrl}/api/v1/media/${encodeURI(clean)}${qs}`;
   }
 
-  async onArchiveUpdated(): Promise<() => void> {
-    return () => {};
+  async onArchiveUpdated(
+    handler: (event: IndexUpdateEvent) => void,
+  ): Promise<() => void> {
+    this.archiveListeners.add(handler);
+    this.ensureEventSource();
+    return () => {
+      this.archiveListeners.delete(handler);
+      this.cleanupEventSourceIfIdle();
+    };
   }
 
   getGeminiAuthStatus(): Promise<GeminiAuthStatus> {
-    return Promise.resolve({
-      authenticated: false,
-      source: null,
-      has_webview_cookies: false,
-    });
+    return this.request<GeminiAuthStatus>("/api/v1/sync/gemini/auth");
   }
 
   openGeminiLogin(): Promise<void> {
-    return Promise.reject(new Error("WebView login is only available in desktop mode"));
+    return Promise.reject(
+      new Error("Вход через встроенное окно доступен только в десктопном приложении. Вставьте cookie вручную в Настройках."),
+    );
   }
 
-  setGeminiManualCookies(): Promise<GeminiAuthStatus> {
-    return Promise.reject(new Error("Not implemented in web mode"));
+  setGeminiManualCookies(cookieHeader: string): Promise<GeminiAuthStatus> {
+    return this.request<GeminiAuthStatus>("/api/v1/sync/gemini/cookies", {
+      method: "POST",
+      body: JSON.stringify({ cookie_header: cookieHeader }),
+    });
   }
 
   logoutGemini(): Promise<void> {
-    return Promise.resolve();
+    return this.request<void>("/api/v1/sync/gemini/logout", { method: "POST" });
   }
 
-  startGeminiSync(): Promise<GeminiSyncProgress> {
-    return Promise.reject(new Error("Not implemented in web mode"));
+  startGeminiSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/gemini", {
+      method: "POST",
+      body: JSON.stringify({ full_resync: fullResync }),
+    });
+  }
+
+  startMyActivitySync(): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/myactivity", {
+      method: "POST",
+    });
   }
 
   cancelGeminiSync(): Promise<void> {
-    return Promise.resolve();
+    return this.request<void>("/api/v1/sync/gemini/cancel", { method: "POST" });
   }
 
-  togglePinChat(): Promise<void> {
-    return Promise.resolve();
+  async togglePinChat(chatId: string, pinned: boolean): Promise<void> {
+    await this.request(`/api/v1/chats/${encodeURIComponent(chatId)}/pin`, {
+      method: "POST",
+      body: JSON.stringify({ pinned }),
+    });
   }
 
-  async onSyncProgress(): Promise<() => void> {
-    return () => {};
+  async onSyncProgress(
+    handler: (progress: GeminiSyncProgress) => void,
+  ): Promise<() => void> {
+    this.syncListeners.add(handler);
+    this.ensureEventSource();
+    return () => {
+      this.syncListeners.delete(handler);
+      this.cleanupEventSourceIfIdle();
+    };
   }
 }
 
 export function createApiClient(): ApiClient {
-  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+  if (
+    typeof window !== "undefined" &&
+    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
+  ) {
     return new TauriApiClient();
   }
   return new HttpApiClient();

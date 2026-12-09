@@ -176,21 +176,46 @@ impl GeminiSyncClient {
     where
         F: FnMut(usize),
     {
+        self.list_chats_from_cursor(tokens, None, |_, _, _| {}, &mut on_progress)
+            .await
+    }
+
+    pub async fn list_chats_from_cursor<F, C>(
+        &self,
+        tokens: &GeminiSessionTokens,
+        start_cursor: Option<String>,
+        mut on_cursor: C,
+        mut on_progress: F,
+    ) -> Result<Vec<GeminiChatSummary>, CoreError>
+    where
+        C: FnMut(Option<&str>, usize, usize),
+        F: FnMut(usize),
+    {
         let mut all_chats = Vec::new();
         let mut seen_ids = HashSet::new();
-        let mut cursor: Option<String> = None;
+        let mut cursor: Option<String> = start_cursor;
 
         let mut seen_cursors = HashSet::new();
+        if let Some(ref c) = cursor {
+            seen_cursors.insert(c.clone());
+        }
 
         for page in 0..500 {
-            let payload = match &cursor {
-                Some(c) => json!([100, c, [0, null, 1]]),
-                None => json!([100, null, [0, null, 1]]),
-            };
-
             let mut frames = Vec::new();
             let mut page_backoff_ms = 1200u64;
+            let page_sizes: &[u64] = if page == 0 && cursor.is_none() {
+                &[100, 20, 13, 5]
+            } else {
+                &[100, 20, 10, 5]
+            };
+
             for attempt in 0..4 {
+                let page_size = page_sizes[attempt.min(page_sizes.len() - 1)];
+                let payload = match &cursor {
+                    Some(c) => json!([page_size, c, [0, null, 1]]),
+                    None => json!([page_size, null, [0, null, 1]]),
+                };
+
                 let raw_text = self.post_batchexecute("MaZiqc", &payload, tokens).await?;
                 let parsed = parse_batchexecute_response(&raw_text);
                 let has_valid = parsed
@@ -198,29 +223,30 @@ impl GeminiSyncClient {
                     .any(|f| f.rpc_id == "MaZiqc" && !f.payload.is_null());
 
                 if has_valid {
+                    tracing::debug!(
+                        page,
+                        page_size,
+                        attempt,
+                        raw_len = raw_text.len(),
+                        frames = parsed.len(),
+                        "MaZiqc page fetched"
+                    );
                     frames = parsed;
                     break;
                 }
 
-                if page == 0 && attempt == 0 {
-                    let fallback_payload = json!([13, null, [0, null, 1]]);
-                    if let Ok(fb_raw) = self
-                        .post_batchexecute("MaZiqc", &fallback_payload, tokens)
-                        .await
-                    {
-                        let fb_parsed = parse_batchexecute_response(&fb_raw);
-                        if fb_parsed
-                            .iter()
-                            .any(|f| f.rpc_id == "MaZiqc" && !f.payload.is_null())
-                        {
-                            frames = fb_parsed;
-                            break;
-                        }
-                    }
-                }
+                let raw_preview: String = raw_text.chars().take(400).collect();
+                warn!(
+                    page,
+                    page_size,
+                    attempt,
+                    raw_len = raw_text.len(),
+                    frames = parsed.len(),
+                    raw_preview = %raw_preview.replace('\n', " "),
+                    "MaZiqc returned null/empty payload"
+                );
 
                 if attempt < 3 {
-                    warn!(page, attempt, "MaZiqc returned null/empty payload, retrying");
                     tokio::time::sleep(Duration::from_millis(page_backoff_ms)).await;
                     page_backoff_ms *= 2;
                 }
@@ -247,6 +273,15 @@ impl GeminiSyncClient {
                 }
             }
 
+            tracing::debug!(
+                page,
+                found_in_page,
+                total_listed = all_chats.len(),
+                has_next_cursor = page_next_cursor.is_some(),
+                "MaZiqc page parsed"
+            );
+
+            on_cursor(page_next_cursor.as_deref(), all_chats.len(), found_in_page);
             on_progress(all_chats.len());
 
             match page_next_cursor {

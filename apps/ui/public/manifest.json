@@ -1,0 +1,17 @@
+{
+  "name": "Connectome — AI Chat Knowledge Archive",
+  "short_name": "Connectome",
+  "description": "Offline-first AI chat archive, FTS5 search, and WebGL knowledge graph",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0e1117",
+  "theme_color": "#0e1117",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
