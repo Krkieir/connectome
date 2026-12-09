@@ -1,62 +1,57 @@
 # Handoff: Текущий статус проекта (`Connectome` / `aichatparse`)
 
-Этот файл предназначен для бесшовного продолжения разработки в новом чате на ПК.
+Этот файл предназначен для бесшовного продолжения разработки в новом чате на ПК или Android.
 Полная спецификация проекта находится в [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ---
 
 ## Текущий прогресс по фазам
 
-- **Фаза 0 (Проектирование и скелет):** ✅ Выполнена (с учётом принятых правок ниже).
-- **Фаза 1 (`extractors/bulk-cdp`):** ✅ Выполнена и проверена (`npm run typecheck`, `npm run build`, `npm test` — 3/3 теста пройдены).
-- **Фаза 2 (Ядро Rust: `crates/core`, `crates/widgets`, `crates/index`):** ⏭️ **Следующий шаг** (на базе реальной фикстуры Gemini, снятой на ПК).
-
-> **Примечание:** Фаза 0 и Фаза 1 разрабатывались на Android, где не был установлен `cargo`/`rustc`, поэтому Rust-крейты написаны, но ещё не компилировались через `cargo check` / `cargo test`.
-
----
-
-## Принятые архитектурные правки к Фазе 0 (обязательно сохранять)
-
-1. **Детерминизм JSON (`crates/core`):**
-   - В `ChatDocument` используется `BTreeMap<NodeId, MessageNode>` (вместо `HashMap`) для детерминированной сериализации ключей.
-   - `content_hash` считается функцией `ChatDocument::compute_content_hash()` по каноническому представлению чата **без** полей `content_hash` и `updated_at`.
-   - Разделены `id` (`<provider>_<external_id>`) и `external_id: String`.
-   - В `ChatDocument` и `MessageNode` добавлено `#[serde(default, skip_serializing_if = "Value::is_null")] pub metadata: Value`.
-   - В `WidgetRef` поле `kind` строго типизировано как `enum WidgetKind { Html, Svg, Canvas, Other }`.
-   - В `ArchiveStore` добавлена валидация `validate_relative_path()` против path traversal (`..`, абсолютные пути, `\`, `\0`).
-
-2. **Схема `cache.sqlite` (`crates/index/schema.sql`):**
-   - Используются две external-content FTS5 таблицы: `messages_fts` (`content='messages', content_rowid='id'`) и `chats_fts` (`content='chats', content_rowid='rowid'`) с триггерами `AFTER INSERT/DELETE/UPDATE` для O(1)-обновления.
-   - Токенизатор: `tokenize = 'unicode61 remove_diacritics 0'` (чтобы не склеивать `й` и `и`). Нормализация `ё -> е` должна выполняться на стороне Rust при индексации и поиске.
-   - В `chats` добавлены `message_count`, `attachment_count`, `widget_count`; в `messages` — `is_active_branch INTEGER NOT NULL DEFAULT 1`.
-   - В `graph_edges` для неориентированных рёбер (`semantic`, `tag`) действует ограничение `CHECK (edge_type NOT IN ('semantic', 'tag') OR source_chat_id < target_chat_id)`.
-
-3. **Рендер виджетов (`crates/widgets`):**
-   - Виджет-сервер всегда работает на **отдельном HTTP-origin** (отдельный порт и в десктопе, и в `crates/server`).
-   - В UI для `<iframe>` используется `sandbox="allow-scripts allow-same-origin"` (чтобы `'self'` в CSP не ломался об opaque `null` origin и подгружал `/vendor/...`) в связке с жёстким `connect-src 'none'`.
+- **Фаза 0 (Проектирование и скелет):** ✅ Выполнена (с учётом детерминизма `BTreeMap`, `external_id`, `WidgetKind`, разделения `messages_fts` / `chats_fts` с `remove_diacritics 0` и `sandbox="allow-scripts allow-same-origin"`).
+- **Фаза 1 (`extractors/bulk-cdp`):** ✅ Выполнена и проверена (`npm run typecheck`, `npm run build`, `npm test`).
+- **Фаза 2 (`crates/core`, `crates/widgets`, `crates/index`):** ✅ Выполнена и покрыта интеграционными тестами.
+- **Фаза 3 (`apps/ui`, `apps/desktop`):** ✅ Выполнена (React + TypeScript + Sigma.js WebGL-граф + Tauri v2).
+- **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена и закоммичена (`fdfc639`).
+- **Фаза 5 (Расширения — опционально):** ⏭️ Векторный поиск (`fastembed-rs` + `sqlite-vec`), расширение браузера, адаптеры ChatGPT/Claude/DeepSeek.
 
 ---
 
-## Что уже реализовано в репозитории
+## Что реализовано в Фазе 4 и последних доработках
 
-- `Cargo.toml` — Rust workspace (`crates/core`, `crates/widgets`, `crates/index`, `crates/mcp`, `crates/server`).
-- `crates/core/src/` — доменные структуры (`Manifest`, `ChatDocument`, `MessageNode`, `ChatAnnotation`), `CoreError`, `write_atomic`, `ArchiveStore`.
-- `crates/index/schema.sql` — полная схема `cache.sqlite` + stub в `crates/index/src/lib.rs`.
-- `crates/widgets/src/lib.rs`, `crates/mcp/src/lib.rs`, `crates/server/src/main.rs` — каркасы крейтов.
-- `extractors/bulk-cdp/` — сборщик на TypeScript + Playwright (CDP):
-  - `src/adapters/gemini.ts` (`MaZiqc` / `hNvQHb` + DOM fallback для Canvas/SVG + скачивание медиа).
-  - `src/utils/batchexecute.ts` (парсер `)]}'` + `wrb.fr` с `unknown_blocks`).
-  - `src/utils/io.ts` (`writeAtomic`, `computeCanonicalChatHash`, `compressZstd`, `withBackoff`).
-  - `src/index.ts` (инкрементальный синк, чекпоинты, `.raw.json.zst`, `--save-fixture <chat_id>`).
+1. **Headless HTTP/SSE/PWA сервер (`crates/server`):**
+   - Bearer-авторизация (`CONNECTOME_TOKEN` или автогенерация в `<cache_dir>/config.json`, флаг `--no-auth`, поддержка `?token=` для `EventSource`, `<img>`, `<iframe>`).
+   - Вшитый фронтенд `apps/ui/dist` через `rust-embed` с SPA-фолбэком и кэшированием.
+   - REST API `/api/v1/*` (`/status`, `/config`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/tags`, `/graph`, `/graph/rebuild`, `/media/{*path}`, `/widgets/{sha256}`, `/sync/gemini`, `/sync/myactivity`, `/events` SSE).
+   - Подробное файловое логирование в `<cache_dir>/connectome-server.log` (через `TeeWriter` в `crates/server/src/main.rs`).
+   - Пауза `ArchiveWatcher` на время синхронизации (`SyncResetGuard`) и скачивание удалённых вложений в `assets/media/<sha256>.<ext>`.
+
+2. **MCP-сервер (`crates/mcp`):**
+   - Stdio JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`) с логированием строго в `stderr` и таймаутом 30с.
+   - Инструменты: `search_chats`, `read_chat`, `list_tags`, `get_related_chats`.
+
+3. **Фронтенд и PWA (`apps/ui`):**
+   - Оживлён `HttpApiClient` (автовыбор вне Tauri, Bearer-токен из `localStorage`, модалка ввода токена при `401`, подписка на `/api/v1/events` через `EventSource`).
+   - Добавлен PWA-манифест (`public/manifest.json`, `public/icon.svg`) и тач-свайпы для бокового меню на мобильных устройствах.
+
+4. **Исследование лимита Gemini `MaZiqc` (~900 чатов) и MyActivity:**
+   - В живом API Gemini (`MaZiqc`) на глубине >900 чатов сервер Google превышает внутренний 10-секундный таймаут (`["di", 10090]`) и возвращает `BardErrorInfo(1096)`.
+   - Добавлен fallback размера страницы (`100 -> 20 -> 10 -> 5`) в `crates/core/src/sync/gemini_client.rs` и автосброс застрявшего курсора `gemini_list_cursor.json`.
+   - Добавлен задел под парсинг `myactivity.google.com/product/gemini` и `MyActivity.json` (`crates/core/src/parsers/myactivity.rs`, `crates/core/src/sync/myactivity_client.rs`) со скачиванием медиа и кнопкой **«MyActivity»** в UI.
 
 ---
 
-## Инструкция для продолжения (Фаза 2)
+## Статус тестов
 
-1. Убедись, что снятая фикстура Gemini лежит в `extractors/bulk-cdp/fixtures/` (или в `crates/core/tests/fixtures/`).
-2. Сначала прогони `cargo check --workspace` и исправь возможные мелкие расхождения версий крейтов (включая `edition = "2024"` / `rusqlite`).
-3. Переходи к **Фазе 2**:
-   - `crates/core`: парсер Gemini (`parsers/gemini.rs`) с конфигурируемым маппингом индексов и юнит-тестами на реальной фикстуре, а также экспортёр в Markdown (`export/markdown.rs`).
-   - `crates/widgets`: Vendor Harvester, HTML-рерайтер (`lol_html`), изолированный Axum-сервер виджетов.
-   - `crates/index`: SQLite-обёртка над `schema.sql`, нормализация `ё -> е`, инкрементальная синхронизация, `notify` watcher (debounce 500ms), расчёт графа (`rayon`, TF-IDF/BM25 + `manual_links` + теги), трейт `EmbeddingEngine`.
-4. После Фазы 2 остановись и дождись подтверждения перед Фазой 3 (согласно [ARCHITECTURE.md](./ARCHITECTURE.md)).
+- `apps/ui`: `tsc --noEmit` и `vite build` — ✅ пройдены.
+- `cargo test --workspace --exclude connectome-desktop` — ✅ все 17 тестов пройдены (`connectome-core`: 9, `connectome-index`: 4, `connectome-mcp`: 1, `connectome-server`: 1, `connectome-widgets`: 2).
+- `connectome-desktop`: сборка требует иконку `apps/desktop/icons/icon.png` (в репозитории сейчас только `icon.ico`).
+
+---
+
+## Следующий шаг (ближайшая задача)
+
+1. **Отреверсить реальный `myactivity.google.com/product/gemini` через Chrome CDP (`--remote-debugging-port=9222`):**
+   - Подключиться к открытой авторизованной вкладке `https://myactivity.google.com/product/gemini`.
+   - Снять точный формат `AF_initDataCallback` и сетевых RPC (`batchexecute` при подгрузке/скролле и открытии деталей карточки), включая ссылки на медиафайлы.
+   - Уточнить эвристику `parse_myactivity_html` и пагинацию в `MyActivityClient` под реальные данные, а также проверить работу с кукой `OSID`.
+2. После этого — опционально переходить к **Фазе 5** (`fastembed-rs` + `sqlite-vec`, расширение браузера, новые провайдеры).
