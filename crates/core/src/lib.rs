@@ -17,8 +17,9 @@ pub use model::{
 pub use parsers::{
     BatchExecuteFrame, GeminiChatSummary, GeminiDomFallback, GeminiFixture, GeminiIndexMap,
     GeminiRawCapture, MyActivityEntry, myactivity_entries_to_chat_documents,
-    parse_batchexecute_response, parse_gemini_chat_list, parse_gemini_fixture_json,
-    parse_gemini_h_nv_q_hb, parse_myactivity_html, parse_myactivity_json,
+    myactivity_entry_to_chat_document, parse_batchexecute_response, parse_gemini_chat_list,
+    parse_gemini_fixture_json, parse_gemini_h_nv_q_hb, parse_myactivity_ds4_value,
+    parse_myactivity_html, parse_myactivity_json,
 };
 pub use storage::{ArchiveStore, validate_relative_path, write_atomic};
 pub use sync::{

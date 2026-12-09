@@ -107,6 +107,7 @@ fn main() {
             commands::set_gemini_manual_cookies,
             commands::logout_gemini,
             commands::start_gemini_sync,
+            commands::start_myactivity_sync,
             commands::cancel_gemini_sync,
             commands::toggle_pin_chat,
         ])

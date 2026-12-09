@@ -192,9 +192,7 @@ export class TauriApiClient implements ApiClient {
   }
 
   startMyActivitySync(): Promise<GeminiSyncProgress> {
-    return Promise.reject(
-      new Error("Импорт из MyActivity доступен в серверном веб-режиме (connectome-server)"),
-    );
+    return invoke<GeminiSyncProgress>("start_myactivity_sync");
   }
 
   cancelGeminiSync(): Promise<void> {

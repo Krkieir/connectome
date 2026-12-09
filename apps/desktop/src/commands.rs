@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use connectome_core::{
     ArchiveStore, CHROME_USER_AGENT, ChatAnnotation, ChatDocument, GeminiIndexMap,
-    GeminiSyncClient, MarkdownExportOptions, WidgetKind, WidgetRef, export_chat_to_file,
-    parse_gemini_fixture_json, write_atomic,
+    GeminiSyncClient, MarkdownExportOptions, MyActivityClient, WidgetKind, WidgetRef,
+    export_chat_to_file, myactivity_entry_to_chat_document, parse_gemini_fixture_json,
+    write_atomic,
 };
 use connectome_index::{
     ChatSummaryItem, GraphConfig, GraphData, IndexUpdateEvent, SearchHit, SearchQuery, SyncReport,
@@ -551,6 +552,111 @@ fn save_gemini_session_file(
     write_atomic(&path, &bytes).map_err(|e| e.to_string())
 }
 
+fn load_myactivity_session_file(local_cache_dir: &std::path::Path) -> Option<GeminiSessionFile> {
+    let path = local_cache_dir.join("myactivity_session.json");
+    let bytes = fs::read(&path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_myactivity_session_file(
+    local_cache_dir: &std::path::Path,
+    cookie_header: &str,
+    source: &str,
+) -> Result<(), String> {
+    let path = local_cache_dir.join("myactivity_session.json");
+    let data = GeminiSessionFile {
+        cookie_header: cookie_header.to_string(),
+        source: source.to_string(),
+        updated_at: Utc::now().to_rfc3339(),
+    };
+    let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    write_atomic(&path, &bytes).map_err(|e| e.to_string())
+}
+
+fn collect_myactivity_cookies_from_window(win: &tauri::WebviewWindow) -> Option<String> {
+    let myactivity_url = "https://myactivity.google.com".parse::<tauri::Url>().ok()?;
+    let myact_cookies = win.cookies_for_url(myactivity_url).ok()?;
+    if !myact_cookies.iter().any(|c| c.name() == "OSID") {
+        return None;
+    }
+
+    let mut jar: BTreeMap<String, String> = BTreeMap::new();
+    for domain_url in ["https://google.com", "https://myactivity.google.com"] {
+        if let Ok(parsed) = domain_url.parse::<tauri::Url>()
+            && let Ok(cookies) = win.cookies_for_url(parsed)
+        {
+            for c in cookies {
+                jar.insert(c.name().to_string(), c.value().to_string());
+            }
+        }
+    }
+
+    let header = jar
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(header)
+}
+
+async fn ensure_myactivity_cookies(
+    app: &AppHandle,
+    local_cache_dir: &std::path::Path,
+) -> Result<String, String> {
+    if let Some(saved) = load_myactivity_session_file(local_cache_dir)
+        && saved.cookie_header.contains("OSID=")
+    {
+        return Ok(saved.cookie_header);
+    }
+
+    if let Some(win) = app.get_webview_window("gemini-login")
+        && let Some(header) = collect_myactivity_cookies_from_window(&win)
+    {
+        let _ = save_myactivity_session_file(local_cache_dir, &header, "webview");
+        return Ok(header);
+    }
+
+    let profile_dir = local_cache_dir.join("profiles/gemini");
+    fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+    let url = "https://myactivity.google.com/product/gemini?hl=ru"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let win = if let Some(existing) = app.get_webview_window("myactivity-auth") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(app, "myactivity-auth", WebviewUrl::External(url))
+            .title("Вход в Google MyActivity (для истории Gemini)")
+            .data_directory(profile_dir)
+            .user_agent(CHROME_USER_AGENT)
+            .inner_size(1024.0, 760.0)
+            .visible(false)
+            .build()
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut shown = false;
+    for step in 0..300 {
+        if app.get_webview_window("myactivity-auth").is_none() {
+            return Err("Окно входа в MyActivity закрыто".to_string());
+        }
+        if let Some(header) = collect_myactivity_cookies_from_window(&win) {
+            let _ = save_myactivity_session_file(local_cache_dir, &header, "webview");
+            let _ = win.close();
+            return Ok(header);
+        }
+        if !shown && step >= 10 {
+            let _ = win.show();
+            let _ = win.set_focus();
+            shown = true;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+
+    let _ = win.close();
+    Err("Таймаут ожидания авторизации на myactivity.google.com".to_string())
+}
+
 #[tauri::command]
 pub async fn check_gemini_auth(
     app: AppHandle,
@@ -608,10 +714,16 @@ pub async fn logout_gemini(app: AppHandle, state: State<'_, AppState>) -> Result
         let _ = win.clear_all_browsing_data();
         let _ = win.close();
     }
+    if let Some(win) = app.get_webview_window("myactivity-auth") {
+        let _ = win.clear_all_browsing_data();
+        let _ = win.close();
+    }
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    let session_path = local_cache_dir.join("gemini_session.json");
-    if session_path.exists() {
-        let _ = fs::remove_file(session_path);
+    for name in ["gemini_session.json", "myactivity_session.json"] {
+        let session_path = local_cache_dir.join(name);
+        if session_path.exists() {
+            let _ = fs::remove_file(session_path);
+        }
     }
     Ok(())
 }
@@ -908,6 +1020,303 @@ pub async fn start_gemini_sync(
         skipped,
         errors,
         last_error,
+    };
+    emit_progress(&done);
+    Ok(done)
+}
+
+#[tauri::command]
+pub async fn start_myactivity_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<GeminiSyncProgress, String> {
+    if state
+        .sync_in_progress
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        return Err("Синхронизация уже выполняется".to_string());
+    }
+    let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    state.sync_cancel.store(false, Ordering::Release);
+
+    let (local_cache_dir, db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Папка архива не выбрана".to_string())?;
+        (rt.local_cache_dir.clone(), rt.db.clone(), store)
+    };
+
+    struct WatcherUnpause<'a>(&'a AppState);
+    impl Drop for WatcherUnpause<'_> {
+        fn drop(&mut self) {
+            if let Ok(rt) = self.0.runtime.try_read()
+                && let Some(w) = &rt.watcher
+            {
+                w.set_paused(false);
+            }
+        }
+    }
+    let _watcher_unpause = WatcherUnpause(&state);
+
+    let emit_progress = |p: &GeminiSyncProgress| {
+        let _ = app.emit("gemini-sync-progress", p);
+    };
+
+    emit_progress(&GeminiSyncProgress {
+        phase: "myactivity".to_string(),
+        current: 0,
+        total: 0,
+        chat_title: Some("Авторизация на myactivity.google.com...".to_string()),
+        imported: 0,
+        skipped: 0,
+        errors: 0,
+        last_error: None,
+    });
+
+    let cookie_header = ensure_myactivity_cookies(&app, &local_cache_dir).await?;
+
+    emit_progress(&GeminiSyncProgress {
+        phase: "myactivity".to_string(),
+        current: 0,
+        total: 0,
+        chat_title: Some("Загрузка с myactivity.google.com/product/gemini...".to_string()),
+        imported: 0,
+        skipped: 0,
+        errors: 0,
+        last_error: None,
+    });
+
+    let mut client = MyActivityClient::new(&cookie_header).map_err(|e| e.to_string())?;
+    let gemini_cookie_opt = extract_cookies_from_webview(&app)
+        .or_else(|| load_gemini_session_file(&local_cache_dir).map(|s| s.cookie_header));
+    let gemini_ctx = match gemini_cookie_opt
+        .as_deref()
+        .and_then(|c| GeminiSyncClient::new(c).ok())
+    {
+        Some(g_client) => match g_client.fetch_session_tokens().await {
+            Ok(g_tokens) => Some((g_client, g_tokens)),
+            Err(err) => {
+                warn!("Gemini session tokens unavailable for hybrid MyActivity sync: {err}");
+                None
+            }
+        },
+        None => None,
+    };
+
+    let mut cursor: Option<String> = None;
+    let mut seen_cursors = std::collections::HashSet::new();
+    let mut attempted_gemini_ids = std::collections::HashSet::new();
+    let mut failed_gemini_ids = std::collections::HashSet::new();
+    let existing_markers = db.get_chat_sync_markers().unwrap_or_default();
+
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = 0usize;
+    let mut updated_ids = Vec::new();
+    let mut total_seen = 0usize;
+
+    for _page in 0..200 {
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let (entries, next_cursor) = match client.fetch_page(cursor.as_deref()).await {
+            Ok(res) => res,
+            Err(connectome_core::CoreError::Auth(msg)) => {
+                let _ = fs::remove_file(local_cache_dir.join("myactivity_session.json"));
+                return Err(msg);
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if entries.is_empty() {
+            break;
+        }
+
+        total_seen += entries.len();
+
+        for entry in entries {
+            if state.sync_cancel.load(Ordering::Relaxed) {
+                break;
+            }
+
+            if let Some(ref cid) = entry.gemini_chat_id {
+                let full_doc_id = format!("gemini_{cid}");
+                if existing_markers.contains_key(&full_doc_id) {
+                    skipped += 1;
+                    continue;
+                }
+                if !attempted_gemini_ids.insert(cid.clone()) {
+                    if !failed_gemini_ids.contains(cid) {
+                        skipped += 1;
+                        continue;
+                    }
+                } else if let Some((ref g_client, ref g_tokens)) = gemini_ctx {
+                    match g_client
+                        .fetch_chat(
+                            g_tokens,
+                            cid,
+                            Some(&entry.title),
+                            &GeminiIndexMap::default(),
+                        )
+                        .await
+                    {
+                        Ok(mut full_doc) => {
+                            for node in full_doc.nodes.values_mut() {
+                                for att in &mut node.attachments {
+                                    if att.relative_path.starts_with("http://")
+                                        || att.relative_path.starts_with("https://")
+                                    {
+                                        let url = att.relative_path.clone();
+                                        if let Ok((bytes, mime)) =
+                                            g_client.download_attachment(&url).await
+                                        {
+                                            let sha = hex::encode(Sha256::digest(&bytes));
+                                            let ext = mime
+                                                .split('/')
+                                                .nth(1)
+                                                .and_then(|s| s.split('+').next())
+                                                .unwrap_or("bin");
+                                            let rel = format!("assets/media/{sha}.{ext}");
+                                            if let Ok(dest) = store.resolve_safe(&rel) {
+                                                if !dest.exists() {
+                                                    let _ = write_atomic(&dest, &bytes);
+                                                }
+                                                att.sha256 = sha;
+                                                att.mime_type = mime;
+                                                att.size_bytes = bytes.len() as u64;
+                                                att.relative_path = rel;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let _ = full_doc.refresh_content_hash();
+                            if let Err(err) = store.write_chat(&full_doc) {
+                                errors += 1;
+                                warn!(chat_id = %full_doc.id, "Failed writing Gemini chat from MyActivity: {err}");
+                            } else {
+                                imported += 1;
+                                updated_ids.push(full_doc.id);
+                            }
+                            tokio::time::sleep(Duration::from_millis(450)).await;
+                            continue;
+                        }
+                        Err(err) => {
+                            warn!(
+                                chat_id = %cid,
+                                "Gemini hNvQHb unavailable, falling back to MyActivity card: {err}"
+                            );
+                            failed_gemini_ids.insert(cid.clone());
+                        }
+                    }
+                }
+            }
+
+            let mut doc = match myactivity_entry_to_chat_document(&entry) {
+                Ok(d) => d,
+                Err(err) => {
+                    errors += 1;
+                    warn!("Failed converting MyActivity entry: {err}");
+                    continue;
+                }
+            };
+            if existing_markers.contains_key(&doc.id) {
+                skipped += 1;
+                continue;
+            }
+
+            for node in doc.nodes.values_mut() {
+                for att in &mut node.attachments {
+                    if att.relative_path.starts_with("http://")
+                        || att.relative_path.starts_with("https://")
+                    {
+                        let url = att.relative_path.clone();
+                        if let Ok((bytes, mime)) = client.download_media(&url).await {
+                            let sha = hex::encode(Sha256::digest(&bytes));
+                            let ext = mime
+                                .split('/')
+                                .nth(1)
+                                .and_then(|s| s.split('+').next())
+                                .unwrap_or("bin");
+                            let rel = format!("assets/media/{sha}.{ext}");
+                            if let Ok(dest) = store.resolve_safe(&rel) {
+                                if !dest.exists() {
+                                    let _ = write_atomic(&dest, &bytes);
+                                }
+                                att.sha256 = sha;
+                                att.mime_type = mime;
+                                att.size_bytes = bytes.len() as u64;
+                                att.relative_path = rel;
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = doc.refresh_content_hash();
+
+            if let Err(err) = store.write_chat(&doc) {
+                errors += 1;
+                warn!(chat_id = %doc.id, "Failed writing MyActivity chat: {err}");
+            } else {
+                imported += 1;
+                updated_ids.push(doc.id);
+            }
+        }
+
+        emit_progress(&GeminiSyncProgress {
+            phase: "myactivity".to_string(),
+            current: imported + skipped,
+            total: total_seen,
+            chat_title: Some("Импорт из myactivity.google.com".to_string()),
+            imported,
+            skipped,
+            errors,
+            last_error: None,
+        });
+
+        match next_cursor {
+            Some(c) if seen_cursors.insert(c.clone()) => cursor = Some(c),
+            _ => break,
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+
+    if !updated_ids.is_empty() {
+        let db_sync = db.clone();
+        let store_sync = store.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            sync_from_archive(&db_sync, &store_sync).map_err(|e| e.to_string())?;
+            rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default())
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let _ = app.emit(
+            "archive-updated",
+            IndexUpdateEvent {
+                updated_chat_ids: updated_ids,
+                removed_chat_ids: Vec::new(),
+                updated_annotation_chat_ids: Vec::new(),
+            },
+        );
+    }
+
+    let done = GeminiSyncProgress {
+        phase: "done".to_string(),
+        current: total_seen,
+        total: total_seen,
+        chat_title: None,
+        imported,
+        skipped,
+        errors,
+        last_error: None,
     };
     emit_progress(&done);
     Ok(done)

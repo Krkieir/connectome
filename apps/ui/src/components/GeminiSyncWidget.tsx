@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, KeyRound, LogIn, LogOut, RefreshCw, Square } from "lucide-react";
+import { GeminiSparkle } from "./GeminiSparkle";
 import type { ApiClient } from "../api/client";
 import type { GeminiAuthStatus, GeminiSyncProgress } from "../api/types";
 
@@ -142,7 +143,10 @@ export function GeminiSyncWidget({
   return (
     <div className={`gemini-sync-card ${compact ? "compact" : ""}`}>
       <div className="gemini-sync-header">
-        <span className="gemini-sync-title">Google Gemini</span>
+        <span className="gemini-sync-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <GeminiSparkle size={18} spinning={syncing} />
+          <span>Google Gemini</span>
+        </span>
         {auth?.authenticated ? (
           <span className="auth-badge ok">
             <CheckCircle2 size={12} />

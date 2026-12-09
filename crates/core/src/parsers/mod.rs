@@ -7,6 +7,6 @@ pub use gemini::{
     parse_gemini_fixture_json, parse_gemini_h_nv_q_hb,
 };
 pub use myactivity::{
-    MyActivityEntry, myactivity_entries_to_chat_documents, parse_myactivity_html,
-    parse_myactivity_json,
+    MyActivityEntry, myactivity_entries_to_chat_documents, myactivity_entry_to_chat_document,
+    parse_myactivity_ds4_value, parse_myactivity_html, parse_myactivity_json,
 };

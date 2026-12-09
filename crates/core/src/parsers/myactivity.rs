@@ -15,6 +15,7 @@ pub struct MyActivityEntry {
     pub response_md: String,
     pub timestamp: DateTime<Utc>,
     pub media_urls: Vec<String>,
+    pub gemini_chat_id: Option<String>,
 }
 
 /// Parses `myactivity.google.com/product/gemini` HTML page (`AF_initDataCallback` JSON blobs)
@@ -26,9 +27,14 @@ pub fn parse_myactivity_html(html: &str) -> (Vec<MyActivityEntry>, Option<String
 
     for data_str in extract_af_init_data_blobs(html) {
         if let Ok(val) = serde_json::from_str::<Value>(&data_str) {
-            collect_entries_from_value(&val, &mut entries, &mut seen_keys);
+            let (ds4_entries, ds4_cursor) = parse_myactivity_ds4_value_with_seen(&val, &mut seen_keys);
+            if !ds4_entries.is_empty() {
+                entries.extend(ds4_entries);
+            } else {
+                collect_entries_from_value(&val, &mut entries, &mut seen_keys);
+            }
             if next_cursor.is_none() {
-                next_cursor = find_pagination_cursor(&val);
+                next_cursor = ds4_cursor.or_else(|| find_pagination_cursor(&val));
             }
         }
     }
@@ -48,6 +54,147 @@ pub fn parse_myactivity_html(html: &str) -> (Vec<MyActivityEntry>, Option<String
     }
 
     (entries, next_cursor)
+}
+
+/// Parses the JSON payload of `ds:4` / `y3VFHd` `batchexecute` response:
+/// `[ [ item0, item1, ... ], next_cursor_token ]`.
+pub fn parse_myactivity_ds4_value(val: &Value) -> (Vec<MyActivityEntry>, Option<String>) {
+    let mut seen_keys = HashSet::new();
+    parse_myactivity_ds4_value_with_seen(val, &mut seen_keys)
+}
+
+fn parse_myactivity_ds4_value_with_seen(
+    val: &Value,
+    seen_keys: &mut HashSet<String>,
+) -> (Vec<MyActivityEntry>, Option<String>) {
+    let mut entries = Vec::new();
+    let Some(root) = val.as_array() else {
+        return (entries, None);
+    };
+
+    let next_cursor = root
+        .get(1)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    if let Some(items) = root.first().and_then(Value::as_array) {
+        for item in items {
+            if let Some(entry) = parse_ds4_item(item) {
+                let dedup_key = format!("{}:{}", entry.timestamp.timestamp_micros(), entry.prompt);
+                if seen_keys.insert(dedup_key) {
+                    entries.push(entry);
+                }
+            }
+        }
+    }
+
+    (entries, next_cursor)
+}
+
+fn parse_ds4_item(item: &Value) -> Option<MyActivityEntry> {
+    let arr = item.as_array()?;
+    if arr.len() < 10 {
+        return None;
+    }
+
+    let ts_raw = arr.get(4)?.as_i64()?;
+    let timestamp = if ts_raw > 1_600_000_000_000_000 {
+        DateTime::from_timestamp_micros(ts_raw)?
+    } else if ts_raw > 1_600_000_000_000 {
+        DateTime::from_timestamp_millis(ts_raw)?
+    } else {
+        return None;
+    };
+
+    let prompt_arr = arr.get(9)?.as_array()?;
+    let prompt = prompt_arr.first()?.as_str()?.trim();
+    if prompt.is_empty() || prompt == "Предыдущий отзыв удален." {
+        return None;
+    }
+
+    let response_html = arr
+        .get(34)
+        .and_then(|v| v.get(0))
+        .and_then(|v| v.get(0))
+        .and_then(|v| v.get(1))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut response_md = strip_basic_html(response_html);
+
+    // If response HTML is empty, check item[32] summary lines (e.g. "1 сгенерированное изображение.")
+    if response_md.is_empty()
+        && let Some(summary_lines) = arr.get(32).and_then(Value::as_array)
+    {
+        let mut parts = Vec::new();
+        for line in summary_lines {
+            if let Some(line_arr) = line.as_array()
+                && line_arr.first().is_some_and(Value::is_null)
+                && let Some(text) = line_arr.get(1).and_then(Value::as_str)
+            {
+                let t = text.trim();
+                if !t.is_empty() {
+                    parts.push(t.to_string());
+                }
+            }
+        }
+        if !parts.is_empty() {
+            response_md = parts.join("\n");
+        }
+    }
+
+    let mut media_urls = Vec::new();
+    // Primary source: item[35] contains full-resolution download URLs (`contribution.usercontent.google.com/download?...`)
+    if let Some(media_list) = arr.get(35).and_then(Value::as_array) {
+        for m in media_list {
+            if let Some(url) = m.get(1).and_then(Value::as_str)
+                && url.starts_with("https://")
+                && !media_urls.contains(&url.to_string())
+            {
+                media_urls.push(url.to_string());
+            }
+        }
+    }
+    // Fallback: item[32] attachment links or item[17][1] full download URL (skipping item[17][0] =s72-p thumbnail)
+    if media_urls.is_empty() {
+        if let Some(summary_lines) = arr.get(32).and_then(Value::as_array) {
+            for line in summary_lines {
+                if let Some(url) = line.get(3).and_then(Value::as_str)
+                    && url.starts_with("https://")
+                    && !media_urls.contains(&url.to_string())
+                {
+                    media_urls.push(url.to_string());
+                }
+            }
+        }
+        if let Some(url) = arr.get(17).and_then(|v| v.get(1)).and_then(Value::as_str)
+            && url.starts_with("https://")
+            && !media_urls.contains(&url.to_string())
+        {
+            media_urls.push(url.to_string());
+        }
+    }
+
+    let gemini_chat_id = arr
+        .get(25)
+        .and_then(Value::as_array)
+        .and_then(|links| {
+            links.iter().find_map(|link| {
+                link.get(0)
+                    .and_then(Value::as_str)
+                    .and_then(extract_gemini_chat_id)
+            })
+        });
+
+    Some(MyActivityEntry {
+        title: prompt.chars().take(120).collect(),
+        prompt: prompt.to_string(),
+        response_md,
+        timestamp,
+        media_urls,
+        gemini_chat_id,
+    })
 }
 
 /// Parses Google Takeout `MyActivity.json` array into `MyActivityEntry` records.
@@ -89,6 +236,10 @@ pub fn parse_myactivity_json(raw: &[u8]) -> Result<Vec<MyActivityEntry>, CoreErr
 
         let mut media_urls = Vec::new();
         collect_media_urls(&item, &mut media_urls);
+        let gemini_chat_id = item
+            .get("titleUrl")
+            .and_then(Value::as_str)
+            .and_then(extract_gemini_chat_id);
 
         entries.push(MyActivityEntry {
             title: prompt.clone(),
@@ -96,6 +247,7 @@ pub fn parse_myactivity_json(raw: &[u8]) -> Result<Vec<MyActivityEntry>, CoreErr
             response_md: response_parts.join("\n\n"),
             timestamp,
             media_urls,
+            gemini_chat_id,
         });
     }
     Ok(entries)
@@ -106,103 +258,132 @@ pub fn myactivity_entries_to_chat_documents(
     entries: &[MyActivityEntry],
 ) -> Result<Vec<ChatDocument>, CoreError> {
     let mut docs = Vec::with_capacity(entries.len());
-
     for entry in entries {
-        let mut key_hasher = Sha256::new();
-        key_hasher.update(entry.timestamp.to_rfc3339().as_bytes());
-        key_hasher.update(b"|");
-        key_hasher.update(entry.prompt.as_bytes());
-        let short_id = hex::encode(&key_hasher.finalize()[..8]);
-        let external_id = format!("myactivity_{short_id}");
+        docs.push(myactivity_entry_to_chat_document(entry)?);
+    }
+    Ok(docs)
+}
 
-        let mut nodes = BTreeMap::new();
-        let user_id = "u_0".to_string();
-        let has_response = !entry.response_md.trim().is_empty() || !entry.media_urls.is_empty();
-        let assistant_id = "a_0".to_string();
+/// Converts a single `MyActivityEntry` into a deterministic `ChatDocument`.
+pub fn myactivity_entry_to_chat_document(entry: &MyActivityEntry) -> Result<ChatDocument, CoreError> {
+    let mut key_hasher = Sha256::new();
+    key_hasher.update(entry.timestamp.to_rfc3339().as_bytes());
+    key_hasher.update(b"|");
+    key_hasher.update(entry.prompt.as_bytes());
+    let short_id = hex::encode(&key_hasher.finalize()[..8]);
+    let external_id = format!("myactivity_{short_id}");
 
-        let attachments: Vec<AttachmentRef> = entry
-            .media_urls
-            .iter()
-            .enumerate()
-            .map(|(i, url)| AttachmentRef {
-                id: format!("myact_att_{i}"),
-                sha256: String::new(),
-                filename: format!("attachment_{i}"),
-                mime_type: "application/octet-stream".to_string(),
-                size_bytes: 0,
-                relative_path: url.clone(),
-            })
-            .collect();
+    let mut nodes = BTreeMap::new();
+    let user_id = "u_0".to_string();
+    let has_response = !entry.response_md.trim().is_empty() || !entry.media_urls.is_empty();
+    let assistant_id = "a_0".to_string();
 
+    let attachments: Vec<AttachmentRef> = entry
+        .media_urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| AttachmentRef {
+            id: format!("myact_att_{i}"),
+            sha256: String::new(),
+            filename: format!("attachment_{i}"),
+            mime_type: "application/octet-stream".to_string(),
+            size_bytes: 0,
+            relative_path: url.clone(),
+        })
+        .collect();
+
+    nodes.insert(
+        user_id.clone(),
+        MessageNode {
+            id: user_id.clone(),
+            parent_id: None,
+            children_ids: if has_response {
+                vec![assistant_id.clone()]
+            } else {
+                Vec::new()
+            },
+            role: Role::User,
+            timestamp: Some(entry.timestamp),
+            thinking: None,
+            content_md: entry.prompt.clone(),
+            attachments: Vec::new(),
+            widgets: Vec::new(),
+            metadata: Value::Null,
+        },
+    );
+
+    let leaf_id = if has_response {
         nodes.insert(
-            user_id.clone(),
+            assistant_id.clone(),
             MessageNode {
-                id: user_id.clone(),
-                parent_id: None,
-                children_ids: if has_response {
-                    vec![assistant_id.clone()]
-                } else {
-                    Vec::new()
-                },
-                role: Role::User,
+                id: assistant_id.clone(),
+                parent_id: Some(user_id.clone()),
+                children_ids: Vec::new(),
+                role: Role::Assistant,
                 timestamp: Some(entry.timestamp),
                 thinking: None,
-                content_md: entry.prompt.clone(),
-                attachments: Vec::new(),
+                content_md: entry.response_md.clone(),
+                attachments,
                 widgets: Vec::new(),
                 metadata: Value::Null,
             },
         );
+        assistant_id
+    } else {
+        user_id.clone()
+    };
 
-        let leaf_id = if has_response {
-            nodes.insert(
-                assistant_id.clone(),
-                MessageNode {
-                    id: assistant_id.clone(),
-                    parent_id: Some(user_id.clone()),
-                    children_ids: Vec::new(),
-                    role: Role::Assistant,
-                    timestamp: Some(entry.timestamp),
-                    thinking: None,
-                    content_md: entry.response_md.clone(),
-                    attachments,
-                    widgets: Vec::new(),
-                    metadata: Value::Null,
-                },
-            );
-            assistant_id
-        } else {
-            user_id.clone()
-        };
+    let title = if entry.title.trim().is_empty() {
+        "Gemini MyActivity".to_string()
+    } else {
+        entry.title.chars().take(120).collect()
+    };
 
-        let title = if entry.title.trim().is_empty() {
-            "Gemini MyActivity".to_string()
-        } else {
-            entry.title.chars().take(120).collect()
-        };
+    let source_url = entry
+        .gemini_chat_id
+        .as_ref()
+        .map(|cid| format!("https://gemini.google.com/app/{cid}"))
+        .unwrap_or_else(|| "https://myactivity.google.com/product/gemini".to_string());
+    let metadata = match &entry.gemini_chat_id {
+        Some(cid) => json!({ "source": "myactivity", "gemini_chat_id": cid }),
+        None => json!({ "source": "myactivity" }),
+    };
 
-        let mut doc = ChatDocument {
-            schema_version: CURRENT_CHAT_SCHEMA,
-            id: format!("gemini_{external_id}"),
-            external_id,
-            provider: Provider::Gemini,
-            title,
-            model: None,
-            created_at: entry.timestamp,
-            updated_at: entry.timestamp,
-            source_url: Some("https://myactivity.google.com/product/gemini".to_string()),
-            content_hash: String::new(),
-            root_ids: vec![user_id],
-            active_leaf_id: Some(leaf_id),
-            nodes,
-            metadata: json!({ "source": "myactivity" }),
-            unknown_blocks: Vec::new(),
-        };
-        doc.refresh_content_hash()?;
-        docs.push(doc);
+    let mut doc = ChatDocument {
+        schema_version: CURRENT_CHAT_SCHEMA,
+        id: format!("gemini_{external_id}"),
+        external_id,
+        provider: Provider::Gemini,
+        title,
+        model: None,
+        created_at: entry.timestamp,
+        updated_at: entry.timestamp,
+        source_url: Some(source_url),
+        content_hash: String::new(),
+        root_ids: vec![user_id],
+        active_leaf_id: Some(leaf_id),
+        nodes,
+        metadata,
+        unknown_blocks: Vec::new(),
+    };
+    doc.refresh_content_hash()?;
+    Ok(doc)
+}
+
+fn extract_gemini_chat_id(url: &str) -> Option<String> {
+    let idx = url.find("gemini.google.com/app/")?;
+    let rest = &url[idx + "gemini.google.com/app/".len()..];
+    let seg = rest.split(['?', '#', '/']).next()?.trim();
+    let clean = seg.strip_prefix("c_").unwrap_or(seg);
+    if clean.len() >= 8
+        && clean
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Some(clean.to_string())
+    } else {
+        None
     }
-
-    Ok(docs)
 }
 
 fn extract_af_init_data_blobs(html: &str) -> Vec<String> {
@@ -213,10 +394,10 @@ fn extract_af_init_data_blobs(html: &str) -> Vec<String> {
         let rest = &html[block_start..];
         if let Some(data_pos) = rest.find("data:") {
             let after_data = rest[data_pos + 5..].trim_start();
-            if after_data.starts_with('[') || after_data.starts_with('{') {
-                if let Some(end_idx) = find_balanced_json_end(after_data) {
-                    blobs.push(after_data[..=end_idx].to_string());
-                }
+            if (after_data.starts_with('[') || after_data.starts_with('{'))
+                && let Some(end_idx) = find_balanced_json_end(after_data)
+            {
+                blobs.push(after_data[..=end_idx].to_string());
             }
         }
         search_from = block_start + 20;
@@ -297,6 +478,7 @@ fn collect_entries_from_value(
                     response_md,
                     timestamp: ts,
                     media_urls,
+                    gemini_chat_id: None,
                 });
                 return;
             }
@@ -375,16 +557,29 @@ fn collect_media_urls(val: &Value, out: &mut Vec<String>) {
 
 fn find_pagination_cursor(val: &Value) -> Option<String> {
     match val {
-        Value::String(s) if s.starts_with("Ch") && s.len() >= 16 => Some(s.clone()),
+        Value::String(s) if (s.starts_with("AODP23Y") || s.starts_with("Ch")) && s.len() >= 16 => {
+            Some(s.clone())
+        }
         Value::Array(arr) => arr.iter().find_map(find_pagination_cursor),
         _ => None,
     }
 }
 
 fn strip_basic_html(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
+    let normalized = input
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n")
+        .replace("</p>", "\n\n")
+        .replace("</li>", "\n")
+        .replace("<li>", "- ")
+        .replace("</h3>", "\n\n")
+        .replace("</h2>", "\n\n")
+        .replace("<hr>", "\n---\n");
+
+    let mut out = String::with_capacity(normalized.len());
     let mut in_tag = false;
-    for ch in input.chars() {
+    for ch in normalized.chars() {
         match ch {
             '<' => in_tag = true,
             '>' => in_tag = false,
@@ -397,6 +592,45 @@ fn strip_basic_html(input: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
+        .replace("&#39;", "'")
         .trim()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_real_ds4_payload_with_cursor_and_media() {
+        let html = r#"
+<script>AF_initDataCallback({key: 'ds:4', hash: '9', data:[[
+  [null,null,null,[70],1796815004967617,"AODP23YAAAAgItem1",null,["Приложения Gemini",null,"//www.gstatic.com/myactivity/producticons/gemini.png"],null,["А теперь по животным",null,"Отправлен запрос"],null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,[["https://gemini.google.com/app/fdbed63955b2ef8d","https://gemini.google.com/app/fdbed63955b2ef8d","https://fonts.gstatic.com/link.svg"]],null,[[11,"История Gemini"]],[[70,"Приложения Gemini"]],null,null,null,null,null,[[[null,"<p>Ответ про животных</p>\n"]]]],
+  [null,null,null,[70],1796812717743808,"AODP23YAAAAgItem2",null,["Приложения Gemini",null,"//www.gstatic.com/myactivity/producticons/gemini.png"],null,["Сделай",null,"Отправлен запрос"],null,null,null,null,null,null,null,["https://lh3.googleusercontent.com/gg/thumb=s72-p","https://contribution.usercontent.google.com/download?c=1&filename=1000169043.jpg",72,72,1],null,null,null,null,null,null,null,[["https://gemini.google.com/app/ade7d30de62010a0"]],null,[[11,"История Gemini"]],[[70,"Приложения Gemini"]],null,null,null,[[null,"1 сгенерированное изображение."]],null,[[[null,"<p></p>\n"]]],[["watermarked.jpg","https://contribution.usercontent.google.com/download?c=resp&filename=watermarked.jpg",3,["/blob",12345],"https://lh3.googleusercontent.com/gg/thumb2=s72-p","image/png"]]],
+  [null,null,null,[70],1796811267015509,"AODP23YAAAAgDeleted",null,["Приложения Gemini",null,"//www.gstatic.com/myactivity/producticons/gemini.png"],null,["Предыдущий отзыв удален."],null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,[[11,"История Gemini"]],[[70,"Приложения Gemini"]]]
+],"AODP23YAAACYCursorToken12345"], sideChannel: {}});</script>
+"#;
+
+        let (entries, cursor) = parse_myactivity_html(html);
+        assert_eq!(cursor.as_deref(), Some("AODP23YAAACYCursorToken12345"));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].prompt, "А теперь по животным");
+        assert_eq!(entries[0].response_md, "Ответ про животных");
+        assert_eq!(
+            entries[0].gemini_chat_id.as_deref(),
+            Some("fdbed63955b2ef8d")
+        );
+        assert!(entries[0].media_urls.is_empty());
+
+        assert_eq!(entries[1].prompt, "Сделай");
+        assert_eq!(entries[1].response_md, "1 сгенерированное изображение.");
+        assert_eq!(
+            entries[1].gemini_chat_id.as_deref(),
+            Some("ade7d30de62010a0")
+        );
+        assert_eq!(
+            entries[1].media_urls,
+            vec!["https://contribution.usercontent.google.com/download?c=resp&filename=watermarked.jpg"]
+        );
+    }
 }

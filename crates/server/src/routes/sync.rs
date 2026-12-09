@@ -7,7 +7,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use connectome_core::{
-    GeminiIndexMap, GeminiSyncClient, MyActivityClient, myactivity_entries_to_chat_documents,
+    GeminiIndexMap, GeminiSyncClient, MyActivityClient, myactivity_entry_to_chat_document,
     write_atomic,
 };
 use connectome_index::{GraphConfig, rebuild_graph_edges, sync_from_archive};
@@ -581,8 +581,20 @@ async fn run_myactivity_sync_task(
     cookie_header: &str,
 ) -> Result<(), String> {
     let mut client = MyActivityClient::new(cookie_header).map_err(|e| e.to_string())?;
+    let gemini_ctx = match GeminiSyncClient::new(cookie_header) {
+        Ok(g_client) => match g_client.fetch_session_tokens().await {
+            Ok(g_tokens) => Some((g_client, g_tokens)),
+            Err(err) => {
+                tracing::warn!("Gemini session tokens unavailable for hybrid MyActivity sync: {err}");
+                None
+            }
+        },
+        Err(_) => None,
+    };
     let mut cursor: Option<String> = None;
     let mut seen_cursors = std::collections::HashSet::new();
+    let mut attempted_gemini_ids = std::collections::HashSet::new();
+    let mut failed_gemini_ids = std::collections::HashSet::new();
     let existing_markers = db.get_chat_sync_markers().unwrap_or_default();
 
     let mut imported = 0usize;
@@ -603,13 +615,93 @@ async fn run_myactivity_sync_task(
             break;
         }
 
-        let docs = myactivity_entries_to_chat_documents(&entries).map_err(|e| e.to_string())?;
-        total_seen += docs.len();
+        total_seen += entries.len();
 
-        for mut doc in docs {
+        for entry in entries {
             if state.sync_cancel.load(Ordering::Relaxed) {
                 break;
             }
+
+            if let Some(ref cid) = entry.gemini_chat_id {
+                let full_doc_id = format!("gemini_{cid}");
+                if existing_markers.contains_key(&full_doc_id) {
+                    skipped += 1;
+                    continue;
+                }
+                if !attempted_gemini_ids.insert(cid.clone()) {
+                    if !failed_gemini_ids.contains(cid) {
+                        skipped += 1;
+                        continue;
+                    }
+                } else if let Some((ref g_client, ref g_tokens)) = gemini_ctx {
+                    match g_client
+                        .fetch_chat(
+                            g_tokens,
+                            cid,
+                            Some(&entry.title),
+                            &GeminiIndexMap::default(),
+                        )
+                        .await
+                    {
+                        Ok(mut full_doc) => {
+                            for node in full_doc.nodes.values_mut() {
+                                for att in &mut node.attachments {
+                                    if att.relative_path.starts_with("http://")
+                                        || att.relative_path.starts_with("https://")
+                                    {
+                                        let url = att.relative_path.clone();
+                                        if let Ok((bytes, mime)) =
+                                            g_client.download_attachment(&url).await
+                                        {
+                                            let sha = hex::encode(Sha256::digest(&bytes));
+                                            let ext = mime
+                                                .split('/')
+                                                .nth(1)
+                                                .and_then(|s| s.split('+').next())
+                                                .unwrap_or("bin");
+                                            let rel = format!("assets/media/{sha}.{ext}");
+                                            if let Ok(dest) = store.resolve_safe(&rel) {
+                                                if !dest.exists() {
+                                                    let _ = write_atomic(&dest, &bytes);
+                                                }
+                                                att.sha256 = sha;
+                                                att.mime_type = mime;
+                                                att.size_bytes = bytes.len() as u64;
+                                                att.relative_path = rel;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let _ = full_doc.refresh_content_hash();
+                            if let Err(e) = store.write_chat(&full_doc) {
+                                errors += 1;
+                                tracing::warn!("Failed writing Gemini chat {} from MyActivity: {e}", full_doc.id);
+                            } else {
+                                imported += 1;
+                                updated_ids.push(full_doc.id);
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                            continue;
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                "Gemini hNvQHb unavailable for {cid}, falling back to MyActivity card: {err}"
+                            );
+                            failed_gemini_ids.insert(cid.clone());
+                        }
+                    }
+                }
+            }
+
+            let mut doc = match myactivity_entry_to_chat_document(&entry) {
+                Ok(d) => d,
+                Err(e) => {
+                    errors += 1;
+                    tracing::warn!("Failed converting MyActivity entry: {e}");
+                    continue;
+                }
+            };
             if existing_markers.contains_key(&doc.id) {
                 skipped += 1;
                 continue;
