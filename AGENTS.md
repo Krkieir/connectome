@@ -1,0 +1,80 @@
+# AGENTS.md
+
+Single source of truth for agents in `Connectome` (`aichatparse`). If a nested `AGENTS.md` exists inside a module, the closer file takes precedence. Any tool-specific instruction file (e.g. `CLAUDE.md`) must import `@AGENTS.md` instead of duplicating rules.
+
+## Commands & Definition of Done
+
+### Setup
+- `npm --prefix apps/ui install`
+- `npm --prefix extractors/bulk-cdp install` (Rust workspace deps resolve via root `Cargo.toml`)
+
+### Build & Run
+- UI (must run BEFORE `connectome-server` or `connectome-desktop`): `npm --prefix apps/ui run build`
+- UI dev server (`127.0.0.1:5173`): `npm --prefix apps/ui run dev`
+- Headless binaries: `cargo build -p connectome-server -p connectome-mcp`
+- Run headless server (`127.0.0.1:8080`, `CONNECTOME_TOKEN` / `--no-auth`, `CONNECTOME_ARCHIVE_DIR`): `cargo run -p connectome-server -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
+- Run MCP stdio server (`--archive-dir` or `CONNECTOME_ARCHIVE_DIR` required): `cargo run -p connectome-mcp -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
+- CDP extractor: `npm --prefix extractors/bulk-cdp run build` (`node extractors/bulk-cdp/dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --out <ARCHIVE_DIR> --cache <CACHE_DIR>`)
+- Desktop (Tauri v2): `cargo check -p connectome-desktop` (see `Known Landmines` for `tauri.conf.json` CWD quirk)
+
+### Fast Loop (Single Test)
+- Rust unit/integration test: `cargo test -p <crate> <test_name>` (e.g. `cargo test -p connectome-core parses_real_gemini_fixture_completely`)
+- Rust integration suites:
+  - `cargo test -p connectome-core --test gemini_parser_and_export` (also `gemini_sync_client`, `myactivity_parser`)
+  - `cargo test -p connectome-index --test index_integration`
+  - `cargo test -p connectome-widgets --test harvester_and_server`
+  - `cargo test -p connectome-mcp --test mcp_stdio_tests`
+  - `cargo test -p connectome-server --test server_integration`
+- CDP extractor: `npm --prefix extractors/bulk-cdp run build && node --test extractors/bulk-cdp/dist/test/batchexecute.test.js`
+
+### Full Verification (Before Finishing a Task)
+Run every check relevant to your changes (no CI workflow, ESLint, or UI test runner exists in the repo):
+1. `apps/ui`: `npm --prefix apps/ui run typecheck && npm --prefix apps/ui run build`
+2. `extractors/bulk-cdp`: `npm --prefix extractors/bulk-cdp run typecheck && npm --prefix extractors/bulk-cdp run build && npm --prefix extractors/bulk-cdp test`
+3. Rust workspace (headless): `cargo test --workspace --exclude connectome-desktop`
+4. Desktop crate (when `apps/desktop` or shared crate APIs change): `cargo check -p connectome-desktop`
+- **Android / missing `/usr/bin/env` fallback:** if `npm --prefix apps/ui run typecheck|build` fails with `tsc: not found` or `vite: not found`, run inside `apps/ui`: `node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build`.
+
+## Code Map
+- `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/MyActivity parsers), `sync/` (`GeminiSyncClient`, `MyActivityClient`), `export/markdown.rs`.
+- `crates/widgets/src/` — `VendorHarvester`, HTML URL rewriter (`lol_html`), isolated Axum `WidgetServer` (`127.0.0.1:0` + per-session token).
+- `crates/index/src/` — `IndexDb` (`cache.sqlite`), FTS5 `search.rs`, incremental `sync.rs`, `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs`, `EmbeddingEngine` trait (`embeddings.rs`).
+- `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` (`run_stdio_loop` in `lib.rs`, CLI in `main.rs`).
+- `crates/server/src/` — headless Axum REST/SSE server (`routes/{api,sync}.rs`), Bearer/`?token=` auth (`auth.rs`), `rust-embed` UI (`assets.rs`).
+- `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`.
+- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`).
+- `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/gemini.ts`, `utils/batchexecute.ts`, CLI `index.ts`).
+
+## Documentation Index (Progressive Disclosure)
+Read only what matches your task:
+- Architecture, storage layout, phase roadmap -> `ARCHITECTURE.md`
+- Current phase status, Gemini `MaZiqc` ~900-chat limit, next tasks -> `HANDOFF.md`
+- SQLite tables, FTS5 triggers, graph/vector schema -> `crates/index/schema.sql`
+- CDP extractor CLI flags and fixture capture -> `extractors/bulk-cdp/README.md`
+
+## Invariants & Non-Obvious Design Decisions
+- **File-First cloud-sync separation:** `<ARCHIVE_DIR>` stores ONLY independent JSONs (`manifest.json`, `chats/<id>.json`, `annotations/<id>.json`) and immutable SHA-256 blobs (`assets/media/`, `assets/vendor/`, `widgets/`). NEVER place `cache.sqlite` or WAL files inside `<ARCHIVE_DIR>` (breaks Filen/Syncthing).
+- **`chats/` vs `annotations/`:** importers own `chats/<id>.json`; UI/user edits (tags, notes, pins, manual graph edges) go strictly to `annotations/<id>.json` so re-sync never overwrites user data.
+- **Deterministic `content_hash`:** `ChatDocument.nodes` uses `BTreeMap` (never `HashMap`), and `compute_content_hash()` hashes `CanonicalChatView` excluding `content_hash` and `updated_at`. Keep TS (`extractors/bulk-cdp`) and Rust hashing identical.
+- **FTS5 `ё -> е` normalization:** `schema.sql` sets `unicode61 remove_diacritics 0` (to avoid conflating `й`/`и`) and indexes `*_norm` columns normalized via `normalize_yo()`. Keep triggers, `*_norm` columns, and search query normalization in sync.
+- **Undirected graph edge ordering:** `graph_edges` enforces `CHECK (edge_type NOT IN ('semantic', 'tag') OR source_chat_id < target_chat_id)`. Always canonicalize undirected pairs before insert.
+- **Widget sandbox (`allow-same-origin` is intentional):** `WidgetFrame` (`apps/ui/src/components/WidgetFrame.tsx`) uses `<iframe sandbox="allow-scripts allow-same-origin">` paired with `connect-src 'none'` CSP and a dedicated HTTP origin (`127.0.0.1:0` + token). Do NOT remove `allow-same-origin`; `'self'` must resolve to the widget server origin so `/<token>/vendor/*` loads.
+- **Parallel transport layers:** `crates/server/src/routes/` (REST/SSE) and `apps/desktop/src/commands.rs` (Tauri IPC) mirror each other and `apps/ui/src/api/{client.ts,types.ts}`. Update all three when changing API shapes or sync behavior.
+
+## Known Landmines
+- **`connectome-server` embeds `apps/ui/dist`:** `crates/server/src/assets.rs` uses `#[folder = "../../apps/ui/dist"]`. Build `apps/ui` first or `cargo build`/`test` embeds stale assets or fails if `dist/` is absent.
+- **Atomic writes & watcher pause:** write archive/config files only via `connectome_core::write_atomic` (`sync_all()` + `rename()` from `.<name>.tmp`); pause `ArchiveWatcher` during bulk syncs (`SyncResetGuard` in `crates/server`, `set_paused` in `apps/desktop`).
+- **`connectome-mcp` stdout is protocol-only:** log strictly to `stderr` (`tracing_subscriber` writer), never `println!` to `stdout`.
+- **`apps/desktop/tauri.conf.json` CWD:** `beforeDevCommand`/`beforeBuildCommand` run `npm --prefix ui ...`, which assumes `apps/` as working directory (`../ui/dist` is relative to `apps/desktop/`).
+- **Resilient Gemini/MyActivity parsing:** update positional indices in `GeminiIndexMap` rather than hardcoding offsets; never panic or drop data on unexpected payloads—log and store fragments in `ChatDocument.unknown_blocks`.
+- **Generated / locked paths:** do NOT hand-edit `apps/desktop/gen/schemas/`, `Cargo.lock` (except via Cargo), `apps/ui/dist/`, or `extractors/bulk-cdp/dist/`.
+
+## Boundaries (`Always` / `Ask first` / `Never`)
+- **Always:** propagate errors with `thiserror`/`Result` (no `.unwrap()` in `crates/*` or `apps/desktop/src/`); validate archive-relative paths via `ArchiveStore::resolve_safe`; run the Full Verification suite after edits.
+- **Ask first:** bumping `CURRENT_*_SCHEMA` / `INDEX_SCHEMA_VERSION` or editing `crates/index/schema.sql`; adding workspace dependencies; changing widget CSP, Bearer auth, or `apps/desktop/capabilities/`.
+- **Never:** delete, skip, or weaken existing tests to turn a build green; commit `.archive/`, `.local_cache/`, cookies (`OSID`, `SNlM0e`), Bearer tokens, or non-anonymized `extractors/bulk-cdp/fixtures/*.json`.
+
+## Keeping `AGENTS.md` Current
+- Update `Commands` or `Code Map` in the same change if you alter scripts, crate boundaries, entry points, or invariants.
+- When a hidden gotcha causes a bug, first enforce it via a test or compiler/lint check; only if impossible, add one concise line to `Known Landmines`.
+- Edit or delete stale bullets instead of appending indefinitely; keep this file <= 150 lines (hard cap 200). Move deep module rules to `<module>/AGENTS.md` or `docs/` and link them above.
