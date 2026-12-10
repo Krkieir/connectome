@@ -1,26 +1,33 @@
-# Роль и цель
-Выступи в роли Principal Systems Architect и Senior Rust / Full-Stack инженера. Спроектируй и поэтапно реализуй локальную offline-first и cross-platform систему для полной выгрузки, структурированного хранения, поиска и визуализации истории чатов из веб-интерфейсов нейросетей.
+# Connectome (`aichatparse`) — Архитектура системы
 
-Главная задача: создать независимую базу знаний с автономным десктопным приложением, сохранением точного хода диалогов (включая ветвления, блоки рассуждений, вложения и интерактивные визуализации), быстрым WebGL-графом связей, безопасной синхронизацией через внешнее E2EE-облако (Filen / Syncthing), опциональным режимом веб-сервера для мобильных устройств и встроенным MCP-сервером.
+Локальная offline-first и cross-platform система для полной выгрузки, структурированного хранения, поиска и визуализации истории чатов из веб-интерфейсов нейросетей.
+
+Ключевые возможности:
+- автономное десктопное приложение (Tauri v2) и единый React/TypeScript UI;
+- сохранение точного хода диалогов (ветвления, блоки рассуждений `Thinking`, вложения, интерактивные HTML/SVG/Canvas-виджеты);
+- быстрый WebGL-граф связей (`sigma.js` + `graphology`);
+- безопасная синхронизация через внешнее E2EE-облако (Filen / Syncthing);
+- headless HTTP/SSE/PWA веб-сервер (`crates/server`) для мобильных устройств и локальной сети;
+- встроенный MCP-сервер (`crates/mcp`) для доступа к архиву из IDE и CLI-агентов.
 
 ---
 
 # Незыблемые архитектурные принципы
 
 1. **File-First источник правды (Cloud-Sync Safe):**
-   - В синхронизируемой папке хранятся **только** независимые JSON-файлы и неизменяемые content-addressed бинарники (SHA-256).
-   - **Запрещено** хранить файл SQLite внутри синхронизируемой папки облака, чтобы исключить конфликты версий и повреждение WAL-журналов в Filen/Syncthing.
+   - В синхронизируемой папке (`<ARCHIVE_DIR>`) хранятся **только** независимые JSON-файлы и неизменяемые content-addressed бинарники (SHA-256).
+   - **Запрещено** хранить файл SQLite или WAL-журналы внутри `<ARCHIVE_DIR>`, чтобы исключить конфликты версий и повреждение БД в Filen/Syncthing.
    - Встроенное E2EE в приложении не реализуется — шифрование на диске и при передаче делегируется облаку (Filen), ФС и VPN (WireGuard/Tailscale).
 2. **Жёсткое разделение `chats/` и `annotations/`:**
    - Файлы в `chats/` обновляются только сборщиком/импортёром (read-only для UI).
    - Пользовательские теги, заметки, закладки, кастомные названия и ручные рёбра графа сохраняются строго в `annotations/<chat_id>.json`, чтобы повторная выгрузка чата никогда не затирала правки пользователя.
 3. **Атомарная запись:**
-   - Любая запись в синхронизируемую папку выполняется через временный файл (вне целевой директории или с игнорируемым расширением `.tmp`) → `sync_all()` → атомарный `rename()`.
+   - Любая запись в архив или локальный конфиг выполняется через `connectome_core::write_atomic`: временный файл `.<name>.tmp` → `sync_all()` → атомарный `rename()`.
 4. **Пересобираемый локальный индекс:**
-   - Локальный `cache.sqlite` живёт в системной директории кэша (`~/.local/share/...` или `%LOCALAPPDATA%`) и в любой момент может быть полностью удалён и пересобран с нуля из папки данных.
+   - Локальный `cache.sqlite` живёт в системной директории кэша (`<LOCAL_CACHE_DIR>`) и в любой момент может быть полностью удалён и пересобран с нуля из `<ARCHIVE_DIR>`.
 5. **Вечный офлайн и жёсткая изоляция виджетов:**
-   - Все внешние CDN-зависимости внутри HTML/JS-визуализаций скачиваются локально (**Vendor Harvester**) с дедупликацией по хешу.
-   - Визуализации рендерятся только через изолированный локальный HTTP-origin с жёстким CSP, без доступа к API приложения и выходу в сеть.
+   - Все внешние CDN-зависимости внутри HTML/JS-визуализаций скачиваются локально (**Vendor Harvester**) с дедупликацией по SHA-256.
+   - Визуализации рендерятся только через изолированный локальный HTTP-origin (`127.0.0.1:0` + токен сессии) с жёстким CSP (`connect-src 'none'`), без доступа к API приложения и выходу в сеть.
 
 ---
 
@@ -29,24 +36,27 @@
 ### 1. Синхронизируемая папка данных (`<ARCHIVE_DIR>`, например внутри Filen / Syncthing)
 ```text
 <ARCHIVE_DIR>/
-├── manifest.json                 # schema_version, метаданные архива
+├── manifest.json                         # schema_version, archive_id, created_at, updated_at, app_version
 ├── chats/
-│   └── <provider>_<chat_id>.json # Один чат = один файл (дерево сообщений)
+│   └── <provider>_<external_id>.json     # Один чат = один файл (дерево сообщений)
 ├── annotations/
-│   └── <provider>_<chat_id>.json # Теги, заметки, пины, ручные связи графа
+│   └── <provider>_<external_id>.json     # Теги, заметки, пины, кастомные заголовки, ручные связи графа
 ├── assets/
-│   ├── media/<sha256>.<ext>      # Картинки, PDF, файлы (immutable)
-│   └── vendor/<sha256>.<ext>     # Локальный кэш CDN-скриптов/стилей для виджетов
+│   ├── media/<sha256>.<ext>              # Картинки, PDF, вложения (immutable)
+│   └── vendor/<sha256>.<ext>             # Локальный кэш CDN-скриптов/стилей для виджетов (immutable)
 └── widgets/
-    └── <sha256>.html             # Автономные HTML/SVG/JS-визуализации (immutable)
+    └── <sha256>.html                     # Автономные HTML/SVG/JS-визуализации (immutable)
 ```
 
 ### 2. Строго локальная папка устройства (`<LOCAL_CACHE_DIR>`, вне облака)
 ```text
 <LOCAL_CACHE_DIR>/
-├── cache.sqlite                  # FTS5-индекс, метаданные, таблица рёбер графа, векторный индекс
-├── raw_archive/                  # Опциональные сырые дампы провайдеров в .raw.json.zst
-└── state.json                    # Чекпоинты сборщика, настройки UI
+├── cache.sqlite                          # FTS5-индекс, метаданные, таблица рёбер графа, задел embedding_meta
+├── config.json                           # Настройки (archive_dir, bearer_token, auth_enabled)
+├── google_accounts.json                  # Профили и куки мультиаккаунтной синхронизации Gemini/MyActivity
+├── gemini_list_cursor.json               # Курсор инкрементальной синхронизации списка чатов Gemini
+├── connectome-server.log                 # Файловый лог headless-сервера
+└── raw_archive/                          # Опциональные сырые дампы провайдеров в .raw.json.zst (bulk-cdp)
 ```
 
 ---
@@ -55,80 +65,92 @@
 
 ```text
 connectome/
-├── Cargo.toml                    # Rust Workspace
+├── Cargo.toml                            # Rust Workspace (edition = "2024", rust-version = "1.85")
+├── AGENTS.md                             # Единый справочник команд, границ и инвариантов для агентов
+├── HANDOFF.md                            # Текущий статус фаз и ближайшие задачи
 ├── crates/
-│   ├── core/                     # connectome-core: схемы данных, File-First I/O, парсеры, экспорт
-│   ├── widgets/                  # connectome-widgets: Vendor Harvester, HTML-рерайтер, Axum-сервер
-│   ├── index/                    # connectome-index: SQLite (FTS5), File Watcher, граф, EmbeddingEngine
-│   ├── mcp/                      # connectome-mcp: встроенный Model Context Protocol сервер
-│   └── server/                   # connectome-server: headless Axum веб-сервер (API + rust-embed UI)
+│   ├── core/                             # connectome-core: модели, File-First I/O, парсеры, клиенты синхронизации, экспорт
+│   ├── widgets/                          # connectome-widgets: Vendor Harvester, HTML-рерайтер, изолированный Axum
+│   ├── index/                            # connectome-index: SQLite (FTS5), File Watcher, граф, EmbeddingEngine
+│   ├── mcp/                              # connectome-mcp: встроенный MCP-сервер (JSON-RPC 2.0 over stdio)
+│   └── server/                           # connectome-server: headless Axum REST/SSE сервер + rust-embed UI/PWA
 ├── apps/
-│   ├── ui/                       # connectome-ui: единый фронтенд (React + TypeScript + WebGL-граф)
-│   └── desktop/                  # connectome-desktop: автономное десктопное приложение на Tauri v2
+│   ├── ui/                               # connectome-ui: React 19 + TypeScript + Vite + Sigma.js WebGL-граф
+│   └── desktop/                          # connectome-desktop: автономное десктопное приложение на Tauri v2
 └── extractors/
-    └── bulk-cdp/                 # TypeScript + Playwright (подключение к Chrome через CDP)
+    └── bulk-cdp/                         # TypeScript + Playwright (подключение к Chrome через CDP)
 ```
 
 ---
 
 # Техническая спецификация модулей
 
-## 1. `crates/core` — Доменная модель и парсеры
-- **Единая древовидная схема чата (`ChatDocument`):**
-  - Обязательное поле `schema_version: u32` и механика миграций.
-  - Метаданные: `id`, `provider` (`gemini | chatgpt | claude | deepseek | other`), `title`, `model`, `created_at`, `updated_at`, `source_url`, `content_hash`.
-  - **Дерево сообщений:** `root_ids: Vec<String>`, `active_leaf_id: String`, `nodes: HashMap<NodeId, MessageNode>`.
-  - Узел `MessageNode`: `id`, `parent_id: Option<NodeId>`, `children_ids: Vec<NodeId>`, `role` (`user | assistant | system | tool`), `timestamp`, `thinking: Option<String>`, `content_md: String`, `attachments: Vec<AttachmentRef>`, `widgets: Vec<WidgetRef>`, `metadata: Value`.
-- **Аннотации (`ChatAnnotation`):** `chat_id`, `custom_title`, `tags: Vec<String>`, `pinned_node_ids`, `notes_md`, `manual_links: Vec<ManualEdge>`.
-- **Парсер Gemini (`parsers/gemini.rs`):**
-  - Разбор сырых позиционных массивов `batchexecute` (`MaZiqc`, `hNvQHb`) в `ChatDocument`.
-  - Изоляция индексов в конфигурируемый маппинг + обязательные юнит-тесты на реальных анонимизированных JSON-фикстурах. При неожиданном изменении схемы Google логировать предупреждение и сохранять фрагмент в `unknown_blocks`, не падая и не теряя данные.
+## 1. `crates/core` — Доменная модель, парсеры и синхронизация
+- **Единая древовидная схема чата (`ChatDocument`, `CURRENT_CHAT_SCHEMA = 1`):**
+  - Метаданные: `schema_version`, `id` (`"<provider>_<external_id>"`), `external_id`, `provider` (`gemini | chatgpt | claude | deepseek | other`), `title`, `model: Option<String>`, `created_at`, `updated_at`, `source_url: Option<String>`, `content_hash`.
+  - Детерминированный `content_hash`: SHA-256 по `CanonicalChatView` без `content_hash` и `updated_at`. Для детерминированной сериализации JSON узлы хранятся в `BTreeMap<NodeId, MessageNode>` (никогда `HashMap`).
+  - **Дерево сообщений:** `root_ids: Vec<NodeId>`, `active_leaf_id: Option<NodeId>`, `nodes: BTreeMap<NodeId, MessageNode>`.
+  - Узел `MessageNode`: `id`, `parent_id`, `children_ids`, `role` (`user | assistant | system | tool`), `timestamp`, `thinking: Option<String>`, `content_md: String`, `attachments: Vec<AttachmentRef>`, `widgets: Vec<WidgetRef>` (`WidgetKind`: `html | svg | canvas | other`), `metadata: Value`.
+  - `unknown_blocks: Vec<UnknownBlock>`: буфер для неожиданных фрагментов ответов провайдеров.
+- **Аннотации (`ChatAnnotation`, `CURRENT_ANNOTATION_SCHEMA = 1`):**
+  - `schema_version`, `chat_id`, `custom_title`, `tags: Vec<String>`, `pinned_node_ids: Vec<NodeId>`, `notes_md`, `manual_links: Vec<ManualEdge>`, `updated_at`.
+- **Парсеры и клиенты синхронизации (`parsers/`, `sync/`):**
+  - `parsers/gemini.rs`: разбор сырых позиционных массивов `batchexecute` (`MaZiqc`, `hNvQHb`) и JSON-фикстур через конфигурируемый `GeminiIndexMap` (без жёстко зашитых смещений). При изменении схемы Google неожиданные фрагменты логируются и сохраняются в `unknown_blocks`.
+  - `sync/gemini_client.rs`: прямой HTTP-клиент синхронизации Gemini (извлечение `WizGlobalData`/`SNlM0e`, курсор `gemini_list_cursor.json`, fallback размера страницы `100 -> 20 -> 10 -> 5` для обхода таймаута Google `BardErrorInfo(1096)` на глубине >900 чатов, скачивание вложений в `assets/media/`).
+  - `parsers/myactivity.rs` и `sync/myactivity_client.rs`: импорт и гибридная синхронизация через `myactivity.google.com/product/gemini` и `MyActivity.json`.
 - **Экспортёр в Markdown (`export/markdown.rs`):**
-  - Экспорт выбранного чата (или ветки) в аккуратный `.md` с YAML frontmatter и копированием медиа — для точечного переноса нужных диалогов в Obsidian без зависимости от него.
+  - Экспорт выбранного чата (или ветки) в `.md` с YAML frontmatter для точечного переноса диалогов в Obsidian без зависимости от него.
 
 ## 2. `crates/widgets` — Vendor Harvester и изолированный рендер
-- **Vendor Harvester:**
-  - При импорте HTML/Canvas/SVG-визуализации парсит DOM (`lol_html` или `scraper`), находит внешние `<script src>`, `<link rel="stylesheet" href>`, шрифты/модули с CDN (Chart.js, D3, Three.js, Tailwind, KaTeX и т.д.).
-  - Скачивает ресурсы один раз в `assets/vendor/<sha256>.<ext>`, переписывает пути на локальные `/vendor/<sha256>.<ext>` и сохраняет итоговый HTML в `widgets/<sha256>.html`.
-- **Изолированный Axum-сервер виджетов:**
+- **Vendor Harvester (`harvester.rs`, `rewriter.rs`):**
+  - При импорте HTML/Canvas/SVG-визуализации парсит HTML через `lol_html`, находит внешние `<script src>` и `<link rel="stylesheet" href>`.
+  - Скачивает ресурсы один раз в `assets/vendor/<sha256>.<ext>`, переписывает пути на локальные `/<token>/vendor/<sha256>.<ext>` и сохраняет итоговый HTML в `widgets/<sha256>.html`.
+- **Изолированный Axum-сервер виджетов (`server.rs`):**
   - Запускается на `127.0.0.1:0` (случайный порт = отдельный Origin) с одноразовым токеном сессии.
-  - Отдаёт `/w/<hash>.html` и `/vendor/<hash>.<ext>` со строгими заголовками:
-    `Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* tauri://localhost https://tauri.localhost;`
-  - Исключает любые конфликты `tauri://` с ES-модулями и не позволяет коду виджета обращаться к интернету или API приложения.
+  - Отдаёт `/{token}/w/{file}` и `/{token}/vendor/{file}` со строгими заголовками:
+    - `Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* tauri://localhost https://tauri.localhost;`
+    - `X-Content-Type-Options: nosniff`
+  - Исключает конфликты `tauri://` с ES-модулями и не позволяет коду виджета обращаться к интернету или API приложения.
 
 ## 3. `crates/index` — Локальный индекс, File Watcher и граф
-- **SQLite (`rusqlite` / `sqlx`):**
-  - Таблицы метаданных чатов, аннотаций, полнотекстовый индекс **FTS5** (`unicode61` с нормализацией для RU/EN) по заголовкам, репликам, блокам рассуждений и пользовательским заметкам.
-  - Инкрементальная синхронизация: при старте сканирует `chats/` и `annotations/`, сравнивает `(mtime, size, content_hash)` и переиндексирует только дельты.
-- **Живое отслеживание (`notify`):**
-  - Фоновый File Watcher следит за `<ARCHIVE_DIR>` (с debounce 500 ms), подхватывает новые файлы, прилетевшие из Filen/Syncthing, обновляет `cache.sqlite` и шлёт событие в UI.
-- **Построение графа и задел под векторы:**
-  - Базовый расчёт семантических рёбер графа в `rayon`: TF-IDF / BM25 с косинусным сходством (фильтрация стоп-слов RU/EN, настраиваемый порог и топ-K соседей) + объединение с `manual_links` из `annotations/` и общими тегами.
-  - Заложить чистый трейт `EmbeddingEngine` и таблицу/интерфейс под локальные векторы (`sqlite-vec` + `fastembed-rs` в Фазе 5), чтобы гибридный поиск (RRF: FTS5 + Vector) подключался без переписывания архитектуры.
+- **SQLite (`db.rs`, `schema.sql`, `rusqlite` bundled):**
+  - Таблицы: `meta`, `chats`, `messages`, `chat_tags`, `graph_edges`, `embedding_meta`.
+  - External-content **FTS5** таблицы `messages_fts` (`content_md_norm`, `thinking_norm`) и `chats_fts` (`title_norm`, `custom_title_norm`, `notes_md_norm`) с триггерами синхронизации, токенизатором `unicode61 remove_diacritics 0` и Rust-нормализацией `ё/Ё -> е/Е` (`normalize_yo()`).
+  - Инкрементальная синхронизация (`sync.rs`): при старте сканирует `chats/` и `annotations/`, сравнивает `(mtime, size, content_hash)` и переиндексирует только дельты.
+- **Живое отслеживание (`watcher.rs` — `ArchiveWatcher`):**
+  - Фоновый File Watcher (`notify`) следит за `<ARCHIVE_DIR>` (debounce `500 ms`), подхватывает файлы из Filen/Syncthing, обновляет `cache.sqlite` и рассылает `IndexUpdateEvent` в UI. На время массовой синхронизации ставится на паузу.
+- **Построение графа и задел под векторы (`graph.rs`, `embeddings.rs`):**
+  - Расчёт семантических рёбер графа в `rayon`: TF-IDF с косинусным сходством (фильтрация стоп-слов RU/EN, настраиваемый порог и топ-K соседей) + объединение с `manual_links` из `annotations/` и общими тегами.
+  - Канонический порядок неориентированных рёбер в `graph_edges`: `CHECK (edge_type NOT IN ('semantic', 'tag') OR source_chat_id < target_chat_id)`.
+  - Заложен трейт `EmbeddingEngine`, `NoopEmbeddingEngine`, таблица `embedding_meta` и `reciprocal_rank_fusion()` для подключения локальных векторов (`fastembed-rs` + `sqlite-vec`) в Фазе 5 без переписывания архитектуры.
 
 ## 4. `apps/desktop` (Tauri v2) + `apps/ui` (Единый фронтенд)
-- **Автономный десктоп на Tauri v2:**
-  - Работает напрямую с локальной папкой `<ARCHIVE_DIR>` без внешнего сервера.
-  - Внутри процесса поднимает локальный `crates/widgets` Axum-сервер и пробрасывает его порт/токен в UI через Tauri IPC.
-  - Единый слой транспорта на фронтенде (`ApiClient` интерфейс): в десктопе вызывает Tauri `invoke()`, в браузере/мобилке — REST/WebSocket к `crates/server`.
-- **Интерфейс (`apps/ui`):**
-  - **Просмотр чата:** точная лента сообщение за сообщением, переключение веток (`< 1 / 3 >`), сворачиваемые блоки рассуждений (`Thinking`), полноценный Markdown, подсветка кода с кнопкой копирования, таблицы, LaTeX (KaTeX), Mermaid, лайтбокс для медиа.
-  - **Блоки визуализации:** рендер через `<iframe sandbox="allow-scripts">` с URL локального Axum-сервера виджетов, панель управления (авто-высота / ресайз, перезагрузка, полноэкранный режим, просмотр исходного кода).
-  - **WebGL-граф связей (`sigma.js` или `force-graph`):** плавная работа на 5 000+ узлах (60 FPS), раскраска по провайдерам/тегам/кластерам, фильтрация по дате и порогу связи, мгновенный переход в чат по клику.
-  - **Боковая панель аннотаций:** редактирование тегов, заметок, добавление ручных связей в граф и кнопка «Экспорт в Markdown (Obsidian)».
+- **Автономный десктоп на Tauri v2 (`apps/desktop`):**
+  - Работает напрямую с `<ARCHIVE_DIR>` без внешнего сервера.
+  - Поднимает `WidgetServer` внутри процесса и пробрасывает его порт/токен в UI через Tauri IPC (`commands.rs`).
+  - Регистрирует кастомный протокол `archive-media://` для безопасной отдачи вложений из `assets/media/` с проверкой `ArchiveStore::resolve_safe`.
+  - Встроенное окно авторизации Google/Gemini (`open_gemini_login`) с извлечением `OSID`/кук и поддержкой мультиаккаунтов.
+- **Единый фронтенд (`apps/ui`, React 19 + TypeScript + Vite):**
+  - **Двойной транспорт (`api/client.ts`):** `TauriApiClient` (IPC `invoke()` + Tauri events) в десктопе и `HttpApiClient` (REST + SSE `/api/v1/events`) в браузере/PWA.
+  - **Просмотр чата (`ChatView.tsx`, `MarkdownView.tsx`):** лента сообщений, переключение веток, сворачиваемые блоки рассуждений (`Thinking`), Markdown (`react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, `mermaid`), медиа-лайтбокс.
+  - **Блоки визуализации (`WidgetFrame.tsx`):** `<iframe sandbox="allow-scripts allow-same-origin">` (чтобы `'self'` в CSP соответствовал origin `WidgetServer`), переключение высоты, перезагрузка, полноэкранный режим, просмотр исходного HTML.
+  - **WebGL-граф связей (`GraphView.tsx`):** `sigma` (v4) + `graphology` (`graphology-layout-forceatlas2`), раскраска по провайдерам/тегам, фильтрация по дате и порогу связи, мгновенный переход в чат по клику.
+  - **Боковая панель аннотаций (`AnnotationPanel.tsx`):** теги, заметки, пины, ручные связи графа и экспорт в Markdown.
+  - **Синхронизация и PWA (`GeminiSyncWidget.tsx`, `public/manifest.json`):** управление мультиаккаунтами, прогресс синхронизации, запуск `Gemini` и `MyActivity` синхронизаций, мобильная адаптация со свайпами.
 
 ## 5. `crates/server` и `crates/mcp` — Кроссплатформенность и ИИ-интеграция
-- **Опциональный Headless Web Server (`crates/server`):**
-  - Один нативный бинарник (`axum` + `rust-embed` со встроенным `apps/ui`), поднимаемый поверх той же папки `<ARCHIVE_DIR>` (на домашнем ПК, Raspberry Pi или сервере за WireGuard/Tailscale).
-  - Авторизация по Bearer-токену (для доступа с телефона/планшета как PWA).
-  - Эндпоинт `POST /api/v1/ingest` для приёма новых сообщений от будущего пассивного расширения браузера (Manifest V3).
+- **Headless Web Server (`crates/server`):**
+  - Один нативный бинарник (`axum` + `rust-embed` со встроенным `apps/ui/dist`), поднимаемый поверх `<ARCHIVE_DIR>` (на ПК, Raspberry Pi или сервере за WireGuard/Tailscale).
+  - Авторизация по Bearer-токену (`CONNECTOME_TOKEN`, автогенерация в `<LOCAL_CACHE_DIR>/config.json`, флаг `--no-auth`, поддержка `?token=` для `EventSource`, `<img>`, `<iframe>`).
+  - REST/SSE API `/api/v1/*`: `/status`, `/config`, `/config/archive-dir`, `/index/rebuild`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/annotations/{id}`, `/tags`, `/graph`, `/graph/rebuild`, `/media/{*path}`, `/widgets/{sha256}`, `/widgets/{sha256}/source`, `/sync/gemini*`, `/sync/myactivity`, `/sync/status`, `/events`.
+  - Эндпоинт `POST /api/v1/ingest` для пассивного расширения браузера запланирован в Фазе 5.
 - **Встроенный MCP-сервер (`crates/mcp`):**
-  - Работает в режиме `stdio` (для локальных IDE/CLI-агентов) или `HTTP/SSE` (в составе `crates/server`).
+  - JSON-RPC 2.0 по `stdio` (`initialize`, `ping`, `tools/list`, `tools/call`) с логированием строго в `stderr` и таймаутом 30с.
   - Предоставляет инструменты:
-    - `search_archive(query, provider?, tags?, date_from?, limit?)` — поиск по FTS5 (в будущем гибридный);
-    - `get_chat(chat_id, include_thinking?, branch_leaf_id?)` — чтение нужного диалога;
-    - `get_related_chats(chat_id, limit?)` — обход графа связей;
-    - `list_tags_and_stats()` — обзор тем архива.
+    - `search_chats(query, limit?)` — полнотекстовый поиск (FTS5) по архиву;
+    - `read_chat(chat_id)` — экспорт чата в Markdown;
+    - `list_tags()` — список всех тегов с количеством использований;
+    - `get_related_chats(chat_id)` — поиск связанных чатов по графу.
 
 ## 6. `extractors/bulk-cdp` — Сборщик истории (TypeScript + Playwright)
 - Подключение к уже открытому Chrome по CDP (`--remote-debugging-port=9222`) для работы в живой сессии пользователя без капч и хранения паролей.
@@ -136,26 +158,25 @@ connectome/
 - **Гибридный сбор для Gemini:**
   - Перехват сетевых RPC `batchexecute` (`MaZiqc` для списка чатов, `hNvQHb` для веток и сырого Markdown).
   - DOM-fallback для извлечения интерактивных блоков Canvas, динамических SVG/HTML-виджетов и их исходного кода.
-  - Аутентифицированное скачивание всех прикреплённых и сгенерированных файлов.
-- **Режимы работы:** инкрементальная синхронизация (по `updated_at`), чекпоинты с resume после сбоя, экспоненциальный backoff, флаг `--save-fixture <chat_id>` для выгрузки сырого ответа в тест-фикстуру и сохранение сырых дампов в `.raw.json.zst`.
+  - Аутентифицированное скачивание прикреплённых и сгенерированных файлов.
+- **Режимы работы:** инкрементальная синхронизация по `updated_at`, чекпоинты с resume после сбоя, экспоненциальный backoff, флаг `--save-fixture <chat_id>` для выгрузки тест-фикстур и сохранение сырых дампов в `.raw.json.zst`.
 
 ---
 
 # Инженерные требования к коду
-- Строгая типизация в Rust (`serde`, `thiserror`, `tracing`), без `.unwrap()` в рабочем коде.
-- Полное разделение бизнес-логики (`crates/*`) от оболочки (`apps/desktop` и `crates/server`).
-- Никакой телеметрии и скрытых внешних сетевых запросов (единственный внешний трафик — скачивание ресурсов в Vendor Harvester по явной команде импорта и работа CDP-сборщика).
-- Все изменения схемы и парсеров покрываются юнит-тестами.
+- Строгая типизация в Rust (`serde`, `thiserror`, `tracing`), без `.unwrap()` в рабочем коде (`crates/*` и `apps/desktop/src/`).
+- Полное разделение бизнес-логики (`crates/*`) от оболочек (`apps/desktop` и `crates/server`).
+- Проверка всех относительных путей архива через `ArchiveStore::resolve_safe`.
+- Никакой телеметрии и скрытых внешних сетевых запросов (внешний трафик — только явная синхронизация, скачивание вложений и Vendor Harvester).
+- Все изменения схемы и парсеров покрываются тестами; актуальный список команд проверки — в [AGENTS.md](./AGENTS.md).
 
 ---
 
-# Порядок выполнения (СТРОГО по фазам — не пиши код следующей фазы без моего подтверждения)
+# Статус реализации по фазам
 
-- **Фаза 0 (Проектирование и скелет):** Предложи финальное дерево файлов, `Cargo.toml` workspace, точные Rust-структуры (`ChatDocument`, `MessageNode`, `ChatAnnotation`, `Manifest`) и схему таблиц `cache.sqlite`. Остановись и дождись подтверждения.
-- **Фаза 1 (Сборщик Gemini + фикстуры):** Реализуй `extractors/bulk-cdp` с подключением по CDP, адаптером для Gemini и режимом `--save-fixture`, чтобы мы сняли реальный дамп чата с формулами, вложениями и визуализацией.
-- **Фаза 2 (Ядро Rust: хранилище, парсер, виджеты, индекс):** Реализуй `crates/core`, `crates/widgets` (Vendor Harvester + изолированный Axum) и `crates/index` (SQLite FTS5, File Watcher, базовый расчёт графа + юнит-тесты на реальной фикстуре из Фазы 1).
-- **Фаза 3 (Десктопное приложение):** Реализуй `apps/ui` и `apps/desktop` (Tauri v2): просмотр чатов с ветками, рендер виджетов через локальный Axum, WebGL-граф, панель аннотаций и экспорт в Markdown.
-- **Фаза 4 (Сервер и MCP):** Реализуй `crates/server` (headless Axum + `rust-embed` UI + `/api/v1/ingest`) и `crates/mcp`.
-- **Фаза 5 (Расширения — опционально):** Подключение `fastembed-rs` + `sqlite-vec` для векторного поиска/графа, пассивное расширение браузера (Manifest V3) и адаптеры для ChatGPT/Claude/DeepSeek.
-
-Начни строго с **Фазы 0**.
+- **Фаза 0 (Проектирование и скелет):** ✅ Выполнена.
+- **Фаза 1 (`extractors/bulk-cdp`):** ✅ Выполнена.
+- **Фаза 2 (`crates/core`, `crates/widgets`, `crates/index`):** ✅ Выполнена.
+- **Фаза 3 (`apps/ui`, `apps/desktop`):** ✅ Выполнена (включая Gemini M3 UI, WebGL-граф, мультиаккаунты и WebView OSID-авторизацию).
+- **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена.
+- **Фаза 5 (Расширения — в планах):** ⏭️ Уточнение парсера `MyActivity` по живому CDP-дампу (подробности в [HANDOFF.md](./HANDOFF.md)), локальный векторный/гибридный поиск (`fastembed-rs` + `sqlite-vec` + RRF), `POST /api/v1/ingest` + пассивное расширение браузера (Manifest V3), адаптеры для ChatGPT / Claude / DeepSeek.
