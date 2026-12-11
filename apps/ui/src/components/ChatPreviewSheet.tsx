@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GetChatResponse, MessageNode } from "../api/types";
-import { MarkdownView } from "./MarkdownView";
+import { ChatView } from "./ChatView";
 
 interface ChatPreviewSheetProps {
   chatId: string | null;
@@ -180,25 +180,14 @@ export function ChatPreviewSheet({
           <div className="gem-preview-sheet-state">Загрузка сообщений...</div>
         ) : error ? (
           <div className="gem-preview-sheet-state err">{error}</div>
-        ) : messages.length === 0 ? (
+        ) : !data || messages.length === 0 ? (
           <div className="gem-preview-sheet-state">В чате нет сообщений.</div>
         ) : (
-          <div className="gem-preview-messages">
-            {messages.map((msg) => (
-              <div key={msg.id} className={`gem-preview-msg ${msg.role}`}>
-                <div className="gem-preview-msg-role">
-                  {msg.role === "user"
-                    ? "Вы"
-                    : msg.role === "assistant"
-                      ? "Ассистент"
-                      : msg.role}
-                </div>
-                <div className="gem-preview-msg-content">
-                  <MarkdownView content={msg.content_md} />
-                </div>
-              </div>
-            ))}
-          </div>
+          <ChatView
+            chat={data.chat}
+            widgetUrls={data.widget_urls}
+            client={client}
+          />
         )}
       </div>
     </aside>

@@ -52,6 +52,7 @@ import { SyncProgressPanel } from "./components/SyncProgressPanel";
 import { ChatView } from "./components/ChatView";
 import { GeminiSparkle } from "./components/GeminiSparkle";
 import { GraphView } from "./components/GraphView";
+import { HomePage } from "./components/HomePage";
 import { MediaView } from "./components/MediaView";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatsView } from "./components/StatsView";
@@ -945,7 +946,7 @@ export function App() {
                 onClick={() => setAccountMenuOpen((o) => !o)}
                 title="Аккаунты Google и настройки"
               >
-                <GeminiSparkle size={18} spinning={syncing} />
+                <GeminiSparkle size={18} />
               </button>
 
               {accountMenuOpen && (
@@ -1068,49 +1069,18 @@ export function App() {
               onQuickExport={() => void handleExportFormat("md")}
             />
           ) : (
-            <div className="gem-empty-stage">
-              <div className="lm-glow" aria-hidden="true" />
-              <div className="gem-welcome-spark">
-                <GeminiSparkle size={44} spinning={syncing} />
-              </div>
-              <h1 className="gem-greeting">Привет, это Connectome</h1>
-              <p className="gem-greeting-sub">
-                Локальных чатов: <strong>{config?.total_chats ?? 0}</strong> ·
-                Сообщений: <strong>{config?.total_messages ?? 0}</strong>
-              </p>
-              <div className="gem-quick-chips">
-                <button
-                  type="button"
-                  className="gem-suggestion-chip"
-                  onClick={() => void handleSyncButton("all", "smart")}
-                >
-                  <RefreshCw size={14} />
-                  <span>Синхронизировать с Gemini</span>
-                </button>
-                {chats.slice(0, 3).map((c) => (
-                  <button
-                    key={c.chat_id}
-                    type="button"
-                    className="gem-suggestion-chip"
-                    onClick={() => openChat(c.chat_id)}
-                  >
-                    <span>{c.custom_title ?? c.title}</span>
-                  </button>
-                ))}
-                {tags.slice(0, 2).map((t) => (
-                  <button
-                    key={t.tag}
-                    type="button"
-                    className="gem-suggestion-chip"
-                    onClick={() => {
-                      setSearchModalOpen(true);
-                    }}
-                  >
-                    <span>#{t.tag}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <HomePage
+              localChatsCount={config?.total_chats ?? 0}
+              messagesCount={config?.total_messages ?? 0}
+              isSyncing={syncing}
+              recentChats={chats.slice(0, 3)}
+              tags={tags.slice(0, 2)}
+              onSyncGemini={() => void handleSyncButton("all", "smart")}
+              onSelectChat={(chatId) => {
+                void openChat(chatId);
+              }}
+              onOpenSearch={() => setSearchModalOpen(true)}
+            />
           )}
 
           {activeTab === "chats" && (

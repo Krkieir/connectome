@@ -15,7 +15,7 @@ export function GeminiSparkle({
       >
         <span className="gem-spark-spinner-ring" />
         <img
-          src="/connectome-mark.png"
+          src="/icon.png"
           width={size}
           height={size}
           alt=""
@@ -27,7 +27,7 @@ export function GeminiSparkle({
 
   return (
     <img
-      src="/connectome-mark.png"
+      src="/icon.png"
       width={size}
       height={size}
       alt=""

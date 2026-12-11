@@ -1,0 +1,352 @@
+:root,
+:root[data-theme="dark"] {
+  --ct-bg: #0b0b0c;
+  --ct-bg-radial: rgba(255, 255, 255, 0.025);
+  --ct-surface: rgba(18, 18, 20, 0.72);
+  --ct-surface-hover: rgba(34, 34, 38, 0.88);
+  --ct-border: rgba(255, 255, 255, 0.28);
+  --ct-border-hover: rgba(255, 255, 255, 0.68);
+  --ct-text-primary: #f3f3f3;
+  --ct-text-secondary: #969696;
+  --ct-text-stat: #dedede;
+  --ct-mesh-stroke: rgba(255, 255, 255, 0.28);
+  --ct-mesh-inner-stroke: rgba(255, 255, 255, 0.12);
+  --ct-mesh-pulse: rgba(255, 255, 255, 0.8);
+  --ct-mesh-dot: rgba(255, 255, 255, 0.24);
+  --ct-mesh-fill-start: rgba(255, 255, 255, 0.055);
+  --ct-mesh-fill-end: rgba(255, 255, 255, 0.015);
+  --ct-logo-ring: rgba(255, 255, 255, 0.2);
+  --ct-grain-opacity: 0.085;
+}
+
+:root[data-theme="light"] {
+  --ct-bg: var(--gem-sys-color--surface, #ffffff);
+  --ct-bg-radial: rgba(11, 87, 208, 0.03);
+  --ct-surface: var(--gem-sys-color--surface-container, #f0f4f9);
+  --ct-surface-hover: var(--gem-sys-color--surface-container-high, #e9eef6);
+  --ct-border: rgba(31, 31, 31, 0.2);
+  --ct-border-hover: rgba(11, 87, 208, 0.5);
+  --ct-text-primary: #1f1f1f;
+  --ct-text-secondary: #5f6368;
+  --ct-text-stat: #1f1f1f;
+  --ct-mesh-stroke: rgba(31, 31, 31, 0.16);
+  --ct-mesh-inner-stroke: rgba(31, 31, 31, 0.07);
+  --ct-mesh-pulse: rgba(11, 87, 208, 0.55);
+  --ct-mesh-dot: rgba(31, 31, 31, 0.14);
+  --ct-mesh-fill-start: rgba(31, 31, 31, 0.035);
+  --ct-mesh-fill-end: rgba(31, 31, 31, 0.008);
+  --ct-logo-ring: rgba(31, 31, 31, 0.14);
+  --ct-grain-opacity: 0.03;
+}
+
+.ct-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px 160px;
+  background-color: var(--ct-bg);
+  color: var(--ct-text-primary);
+  font-family: inherit;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* --- Фоновый слой --- */
+.ct-bg-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 44%, var(--ct-bg-radial) 0%, transparent 58%),
+    var(--ct-bg);
+}
+
+.ct-mesh-layer {
+  position: absolute;
+  inset: -24px;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.ct-mesh {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: min(36vw, 480px);
+  height: 100%;
+  animation: ct-breathe 14s ease-in-out infinite;
+}
+
+.ct-mesh--left {
+  left: 0;
+  transform-origin: left center;
+}
+
+.ct-mesh--right {
+  right: 0;
+  transform-origin: center center;
+  transform: scaleX(-1);
+  animation-name: ct-breathe-mirrored;
+}
+
+/* Бегущие импульсы вдоль контуров мембраны */
+.ct-pulse-path {
+  fill: none;
+  stroke: var(--ct-mesh-pulse);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-dasharray: 56 640;
+  stroke-dashoffset: 0;
+  opacity: 0.28;
+  animation: ct-pulse-flow 12s linear infinite;
+  transition: opacity 300ms ease;
+}
+
+.ct-pulse-path--delayed {
+  stroke-dasharray: 42 720;
+  animation-duration: 16s;
+  animation-delay: -6s;
+}
+
+.ct-bg-root--syncing .ct-pulse-path {
+  opacity: 0.85;
+  animation-duration: 2.6s;
+}
+
+/* Матовое печатное зерно поверх всей сцены */
+.ct-grain {
+  position: absolute;
+  inset: 0;
+  opacity: var(--ct-grain-opacity);
+  mix-blend-mode: screen;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 220px 220px;
+}
+
+:root[data-theme="light"] .ct-grain {
+  mix-blend-mode: multiply;
+}
+
+/* --- Центральный интерфейс --- */
+.ct-hero {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.ct-logo {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 20px;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--ct-logo-ring), 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.ct-logo svg,
+.ct-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ct-title {
+  margin: 0 0 10px;
+  font-size: clamp(2rem, 4.4vw, 3.15rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+  color: var(--ct-text-primary);
+}
+
+.ct-stats {
+  margin: 0 0 28px;
+  font-size: clamp(0.88rem, 1.2vw, 0.98rem);
+  color: var(--ct-text-secondary);
+  letter-spacing: 0.01em;
+}
+
+.ct-stats strong {
+  color: var(--ct-text-stat);
+  font-weight: 500;
+}
+
+.ct-stats-sep {
+  margin: 0 7px;
+  opacity: 0.65;
+}
+
+.ct-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.ct-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  max-width: 680px;
+}
+
+.ct-pill-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 9px 18px;
+  border-radius: 9999px;
+  border: 1px solid var(--ct-border);
+  background-color: var(--ct-surface);
+  color: var(--ct-text-primary);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.25;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    transform 180ms ease;
+}
+
+.ct-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-pill-btn:hover:not(:disabled) {
+  background-color: var(--ct-surface-hover);
+  border-color: var(--ct-border-hover);
+  transform: translateY(-1px);
+}
+
+.ct-pill-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.ct-pill-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.ct-pill-btn:focus-visible {
+  outline: 2px solid var(--ct-text-primary);
+  outline-offset: 3px;
+}
+
+.ct-sync-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ct-sync-icon--spinning {
+  animation: ct-spin 1s linear infinite;
+}
+
+/* --- Анимации --- */
+@keyframes ct-breathe {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.018) translateY(-4px); }
+}
+
+@keyframes ct-breathe-mirrored {
+  0%, 100% { transform: scaleX(-1) scale(1) translateY(0); }
+  50% { transform: scaleX(-1) scale(1.018) translateY(-4px); }
+}
+
+@keyframes ct-pulse-flow {
+  from { stroke-dashoffset: 696; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes ct-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 640px) {
+  .ct-page {
+    padding: 16px 16px 132px;
+  }
+
+  .ct-mesh-layer {
+    inset: 0;
+  }
+
+  .ct-mesh {
+    width: 30vw;
+    min-width: 100px;
+    opacity: 0.55;
+  }
+
+  .ct-hero {
+    max-height: 100%;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .ct-hero::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ct-logo {
+    width: 48px;
+    height: 48px;
+    margin-bottom: 14px;
+    flex-shrink: 0;
+  }
+
+  .ct-stats {
+    margin-bottom: 20px;
+  }
+
+  .ct-actions-row {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .ct-pill-btn {
+    width: auto;
+    max-width: 100%;
+    padding: 8px 14px;
+    font-size: 0.82rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-mesh,
+  .ct-pulse-path,
+  .ct-sync-icon--spinning {
+    animation: none;
+  }
+
+  .ct-mesh-layer {
+    transition: none;
+  }
+}
