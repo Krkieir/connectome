@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tracing::warn;
 
 use crate::{
@@ -285,6 +286,7 @@ struct ParsedCandidate {
     timestamp: Option<DateTime<Utc>>,
     attachments: Vec<AttachmentRef>,
     widgets: Vec<WidgetRef>,
+    pending_widgets: Vec<(String, String)>,
 }
 
 /// Parses a `hNvQHb` payload into a `ChatDocument` using the provided `GeminiIndexMap`.
@@ -442,6 +444,13 @@ pub fn parse_gemini_h_nv_q_hb(
                 }
                 if let Some(m) = &pt.model_name {
                     meta.insert("model_name".to_string(), Value::String(m.clone()));
+                }
+                if !cand.pending_widgets.is_empty() {
+                    let mut pending = serde_json::Map::new();
+                    for (sha, html) in &cand.pending_widgets {
+                        pending.insert(sha.clone(), Value::String(html.clone()));
+                    }
+                    meta.insert("_pending_widgets".to_string(), Value::Object(pending));
                 }
 
                 let node = MessageNode {
@@ -739,15 +748,19 @@ fn parse_user_block(
         }
     }
 
-    // In live Gemini hNvQHb, user images also appear inside user[0][4] as [null, 1, filename, "https://lh3.googleusercontent.com/gg/..."]
+    // In live Gemini hNvQHb, user attachments also appear inside user[0][4] or other user slots
+    // as [null, 1, filename, "https://lh3.googleusercontent.com/gg/..."] or contribution.usercontent.google.com/download
     let mut seen_urls: HashSet<String> = attachments
         .iter()
         .filter(|a| !a.relative_path.is_empty())
-        .map(|a| a.relative_path.clone())
+        .map(|a| crate::sync::normalize_full_size_media_url(&a.relative_path))
         .collect();
-    if let Some(v) = arr.first() {
+    for (sub_idx, sub_val) in arr.iter().enumerate() {
+        if sub_idx == index_map.user_attachments_sub_idx {
+            continue;
+        }
         collect_gemini_media_attachments(
-            v,
+            sub_val,
             &format!("uatt_{turn_idx}"),
             &mut attachments,
             &mut seen_urls,
@@ -765,18 +778,25 @@ fn try_parse_attachment(val: &Value, turn_idx: usize, att_idx: usize) -> Option<
         .find(|s| is_gemini_media_url(s))
         .map(ToString::to_string)
         .unwrap_or_default();
-    let filename = arr
-        .iter()
-        .filter_map(Value::as_str)
-        .find(|s| !s.starts_with("http://") && !s.starts_with("https://"))
-        .or_else(|| arr.iter().find_map(Value::as_str))
-        .map(ToString::to_string)?;
-    let mime_type = arr
+    let explicit_mime = arr
         .iter()
         .filter_map(Value::as_str)
         .find(|s| s.contains('/') && !s.starts_with("http"))
-        .map(ToString::to_string)
-        .unwrap_or_else(|| guess_mime_from_filename(&filename, &url));
+        .map(ToString::to_string);
+    let filename = extract_filename_from_slice(arr)
+        .or_else(|| extract_filename_from_url(&url))
+        .or_else(|| {
+            if url.is_empty() {
+                None
+            } else {
+                Some(default_filename_for_mime(
+                    explicit_mime.as_deref(),
+                    &url,
+                    att_idx,
+                ))
+            }
+        })?;
+    let mime_type = explicit_mime.unwrap_or_else(|| guess_mime_from_filename(&filename, &url));
 
     Some(AttachmentRef {
         id: format!("att_{turn_idx}_{att_idx}"),
@@ -789,12 +809,120 @@ fn try_parse_attachment(val: &Value, turn_idx: usize, att_idx: usize) -> Option<
 }
 
 fn is_gemini_media_url(s: &str) -> bool {
-    (s.starts_with("https://lh3.googleusercontent.com/")
-        || s.starts_with("https://contribution.usercontent.google.com/download?c=")
-        || s.starts_with("https://encrypted-tbn0.gstatic.com/images?"))
+    if !s.starts_with("https://") {
+        return false;
+    }
+    let host_part = s.strip_prefix("https://").unwrap_or("");
+    let host = host_part.split('/').next().unwrap_or("");
+    let is_googleusercontent = host == "googleusercontent.com"
+        || host.ends_with(".googleusercontent.com")
+        || host == "usercontent.google.com"
+        || host.ends_with(".usercontent.google.com");
+    let is_other_media = s.starts_with("https://encrypted-tbn0.gstatic.com/images?")
+        || s.starts_with("https://storage.googleapis.com/");
+    (is_googleusercontent || is_other_media)
         && !s.starts_with("https://lh3.googleusercontent.com/a/")
         && !s.ends_with("=s72-p")
         && !s.ends_with("=s64")
+}
+
+fn is_gemini_document_link(s: &str) -> bool {
+    s.starts_with("https://drive.google.com/file/d/")
+        || s.starts_with("https://docs.google.com/document/d/")
+        || s.starts_with("https://docs.google.com/spreadsheets/d/")
+        || s.starts_with("https://docs.google.com/presentation/d/")
+}
+
+fn extract_filename_from_slice(arr: &[Value]) -> Option<String> {
+    arr.iter()
+        .filter_map(Value::as_str)
+        .find(|s| {
+            !s.starts_with("http://")
+                && !s.starts_with("https://")
+                && !s.contains('/')
+                && s.contains('.')
+                && s.len() <= 160
+        })
+        .map(ToString::to_string)
+}
+
+fn extract_filename_from_url(url: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    for part in query.split('&') {
+        if let Some(raw_name) = part.strip_prefix("filename=") {
+            let decoded = percent_decode(raw_name.trim());
+            if !decoded.is_empty() && decoded.len() <= 160 {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let mut bytes = Vec::with_capacity(input.len());
+    let raw = input.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%'
+            && i + 2 < raw.len()
+            && let (Some(hi), Some(lo)) = (hex_val(raw[i + 1]), hex_val(raw[i + 2]))
+        {
+            bytes.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        if raw[i] == b'+' {
+            bytes.push(b' ');
+        } else {
+            bytes.push(raw[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn default_filename_for_mime(mime: Option<&str>, url: &str, idx: usize) -> String {
+    if let Some(m) = mime {
+        let lower = m.to_ascii_lowercase();
+        if lower == "application/pdf" {
+            return format!("document_{idx}.pdf");
+        }
+        if lower.contains("wordprocessingml") || lower == "application/msword" {
+            return format!("document_{idx}.docx");
+        }
+        if lower.contains("spreadsheetml") || lower == "application/vnd.ms-excel" {
+            return format!("spreadsheet_{idx}.xlsx");
+        }
+        if lower.contains("presentationml") || lower == "application/vnd.ms-powerpoint" {
+            return format!("presentation_{idx}.pptx");
+        }
+        if lower == "text/plain" {
+            return format!("document_{idx}.txt");
+        }
+        if lower == "text/csv" {
+            return format!("table_{idx}.csv");
+        }
+        if lower == "text/markdown" {
+            return format!("document_{idx}.md");
+        }
+    }
+    if url.contains("contribution.usercontent.google.com/download")
+        || url.contains("usercontent.google.com/download")
+        || url.contains("storage.googleapis.com/")
+    {
+        return format!("attachment_{idx}");
+    }
+    format!("image_{idx}.jpg")
 }
 
 fn collect_image_agent_entries(
@@ -857,17 +985,59 @@ fn collect_image_agent_entries(
 
 fn guess_mime_from_filename(filename: &str, url: &str) -> String {
     let lower = filename.to_ascii_lowercase();
-    if lower.ends_with(".png") {
-        "image/png".to_string()
-    } else if lower.ends_with(".webp") {
-        "image/webp".to_string()
-    } else if lower.ends_with(".gif") {
-        "image/gif".to_string()
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-        "image/jpeg".to_string()
-    } else if lower.ends_with(".pdf") {
-        "application/pdf".to_string()
-    } else if url.contains("googleusercontent.com") {
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "png" => return "image/png".to_string(),
+        "webp" => return "image/webp".to_string(),
+        "gif" => return "image/gif".to_string(),
+        "jpg" | "jpeg" => return "image/jpeg".to_string(),
+        "svg" => return "image/svg+xml".to_string(),
+        "pdf" => return "application/pdf".to_string(),
+        "docx" => {
+            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                .to_string()
+        }
+        "doc" => return "application/msword".to_string(),
+        "xlsx" => {
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string()
+        }
+        "xls" => return "application/vnd.ms-excel".to_string(),
+        "pptx" => {
+            return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                .to_string()
+        }
+        "ppt" => return "application/vnd.ms-powerpoint".to_string(),
+        "odt" => return "application/vnd.oasis.opendocument.text".to_string(),
+        "ods" => return "application/vnd.oasis.opendocument.spreadsheet".to_string(),
+        "odp" => return "application/vnd.oasis.opendocument.presentation".to_string(),
+        "txt" | "log" | "py" | "rs" | "js" | "ts" | "tsx" | "jsx" | "c" | "cpp" | "h"
+        | "java" | "go" | "rb" | "sh" | "yaml" | "yml" | "toml" | "ini" | "sql" => {
+            return "text/plain".to_string()
+        }
+        "md" | "markdown" => return "text/markdown".to_string(),
+        "csv" => return "text/csv".to_string(),
+        "tsv" => return "text/tab-separated-values".to_string(),
+        "json" => return "application/json".to_string(),
+        "xml" => return "application/xml".to_string(),
+        "html" | "htm" => return "text/html".to_string(),
+        "rtf" => return "application/rtf".to_string(),
+        "epub" => return "application/epub+zip".to_string(),
+        "zip" => return "application/zip".to_string(),
+        "gz" | "tgz" => return "application/gzip".to_string(),
+        "tar" => return "application/x-tar".to_string(),
+        "mp3" => return "audio/mpeg".to_string(),
+        "wav" => return "audio/wav".to_string(),
+        "mp4" => return "video/mp4".to_string(),
+        "webm" => return "video/webm".to_string(),
+        _ => {}
+    }
+
+    if url.starts_with("https://lh3.googleusercontent.com/")
+        || url.starts_with("https://lh4.googleusercontent.com/")
+        || url.starts_with("https://lh5.googleusercontent.com/")
+        || url.starts_with("https://lh6.googleusercontent.com/")
+        || url.starts_with("https://encrypted-tbn0.gstatic.com/images?")
+    {
         "image/jpeg".to_string()
     } else {
         "application/octet-stream".to_string()
@@ -880,27 +1050,45 @@ fn collect_gemini_media_attachments(
     out: &mut Vec<AttachmentRef>,
     seen_urls: &mut HashSet<String>,
 ) {
+    collect_gemini_media_attachments_with_parent(val, None, id_prefix, out, seen_urls);
+}
+
+fn collect_gemini_media_attachments_with_parent(
+    val: &Value,
+    parent_arr: Option<&[Value]>,
+    id_prefix: &str,
+    out: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+) {
     match val {
         Value::Array(arr) => {
             if let Some(url) = arr
                 .iter()
                 .filter_map(Value::as_str)
-                .find(|s| is_gemini_media_url(s))
+                .find(|s| is_gemini_media_url(s) || is_gemini_document_link(s))
             {
                 if seen_urls.insert(crate::sync::normalize_full_size_media_url(url)) {
                     let idx = out.len();
-                    let filename = arr
+                    let explicit_mime = arr
                         .iter()
                         .filter_map(Value::as_str)
-                        .find(|s| {
-                            !s.starts_with("http://")
-                                && !s.starts_with("https://")
-                                && s.contains('.')
-                                && s.len() <= 120
+                        .find(|s| s.contains('/') && !s.starts_with("http"))
+                        .or_else(|| {
+                            parent_arr.and_then(|p| {
+                                p.iter()
+                                    .filter_map(Value::as_str)
+                                    .find(|s| s.contains('/') && !s.starts_with("http"))
+                            })
                         })
-                        .map(ToString::to_string)
-                        .unwrap_or_else(|| format!("image_{idx}.jpg"));
-                    let mime_type = guess_mime_from_filename(&filename, url);
+                        .map(ToString::to_string);
+                    let filename = extract_filename_from_slice(arr)
+                        .or_else(|| parent_arr.and_then(extract_filename_from_slice))
+                        .or_else(|| extract_filename_from_url(url))
+                        .unwrap_or_else(|| {
+                            default_filename_for_mime(explicit_mime.as_deref(), url, idx)
+                        });
+                    let mime_type =
+                        explicit_mime.unwrap_or_else(|| guess_mime_from_filename(&filename, url));
                     out.push(AttachmentRef {
                         id: format!("{id_prefix}_{idx}"),
                         sha256: String::new(),
@@ -913,18 +1101,375 @@ fn collect_gemini_media_attachments(
                 return;
             }
             for child in arr {
-                if child.is_array() {
-                    collect_gemini_media_attachments(child, id_prefix, out, seen_urls);
+                if child.is_array() || child.is_object() {
+                    collect_gemini_media_attachments_with_parent(
+                        child,
+                        Some(arr),
+                        id_prefix,
+                        out,
+                        seen_urls,
+                    );
                 }
             }
         }
         Value::Object(map) => {
             for v in map.values() {
-                collect_gemini_media_attachments(v, id_prefix, out, seen_urls);
+                collect_gemini_media_attachments_with_parent(
+                    v,
+                    parent_arr,
+                    id_prefix,
+                    out,
+                    seen_urls,
+                );
             }
         }
         _ => {}
     }
+}
+
+fn extract_immersive_chip_markers(md: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("http://googleusercontent.com/immersive_entry_chip/")
+        {
+            let id = rest.trim().to_string();
+            if !id.is_empty() && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+fn collect_immersive_html_widgets(
+    cand: &[Value],
+    index_map: &GeminiIndexMap,
+    turn_idx: usize,
+    c_idx: usize,
+    widgets: &mut Vec<WidgetRef>,
+    pending_widgets: &mut Vec<(String, String)>,
+) {
+    let mut seen_sha = HashSet::new();
+    for (slot_idx, slot_val) in cand.iter().enumerate() {
+        if slot_idx == index_map.cand_id_idx
+            || slot_idx == index_map.cand_content_idx
+            || slot_idx == index_map.cand_thinking_idx
+        {
+            continue;
+        }
+        scan_value_for_html_widgets(
+            slot_val,
+            turn_idx,
+            c_idx,
+            widgets,
+            pending_widgets,
+            &mut seen_sha,
+        );
+    }
+}
+
+fn scan_value_for_html_widgets(
+    val: &Value,
+    turn_idx: usize,
+    c_idx: usize,
+    widgets: &mut Vec<WidgetRef>,
+    pending_widgets: &mut Vec<(String, String)>,
+    seen_sha: &mut HashSet<String>,
+) {
+    match val {
+        Value::Array(arr) => {
+            // Live Gemini cand[30][0] shape:
+            // [widget_id ("...html"), null, title, ..., filename ("ege_inf_cards.html"), ..., [null, 1, "<!DOCTYPE html>..."]]
+            if let Some(html) = find_html_document_string(arr) {
+                let sha = hex::encode(Sha256::digest(html.as_bytes()));
+                if seen_sha.insert(sha.clone()) {
+                    let idx = widgets.len();
+                    let widget_id = arr
+                        .first()
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty() && s.len() <= 160)
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("canvas_{turn_idx}_{c_idx}_{idx}"));
+                    let title = arr
+                        .get(2)
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| {
+                            arr.get(9)
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                        })
+                        .map(ToString::to_string);
+                    widgets.push(WidgetRef {
+                        id: widget_id,
+                        sha256: sha.clone(),
+                        title,
+                        kind: WidgetKind::Canvas,
+                        relative_path: format!("widgets/{sha}.html"),
+                        vendor_hashes: Vec::new(),
+                    });
+                    pending_widgets.push((sha, html));
+                }
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    scan_value_for_html_widgets(
+                        child,
+                        turn_idx,
+                        c_idx,
+                        widgets,
+                        pending_widgets,
+                        seen_sha,
+                    );
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                scan_value_for_html_widgets(v, turn_idx, c_idx, widgets, pending_widgets, seen_sha);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn find_html_document_string(arr: &[Value]) -> Option<String> {
+    for item in arr {
+        match item {
+            Value::String(s) if looks_like_html_document(s) => return Some(s.clone()),
+            Value::Array(sub) => {
+                for sub_item in sub {
+                    if let Some(s) = sub_item.as_str()
+                        && looks_like_html_document(s)
+                    {
+                        return Some(s.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn looks_like_html_document(s: &str) -> bool {
+    let trimmed = s.trim_start().to_ascii_lowercase();
+    (trimmed.starts_with("<!doctype html") || trimmed.starts_with("<html")) && s.len() >= 64
+}
+
+fn collect_immersive_entry_chips(
+    cand: &[Value],
+    index_map: &GeminiIndexMap,
+    chip_ids: &[String],
+    turn_idx: usize,
+    c_idx: usize,
+    out: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+    cand_widgets: &[WidgetRef],
+) {
+    let mut chips_found = Vec::new();
+    for (slot_idx, slot_val) in cand.iter().enumerate() {
+        if slot_idx == index_map.cand_id_idx
+            || slot_idx == index_map.cand_content_idx
+            || slot_idx == index_map.cand_thinking_idx
+        {
+            continue;
+        }
+        scan_value_for_immersive_chips(slot_val, chip_ids, &mut chips_found);
+    }
+
+    for (idx, chip) in chips_found.into_iter().enumerate() {
+        let filename = ensure_extension_for_mime(&chip.title, &chip.mime_type);
+        if let Some(url) = chip.url {
+            let norm = crate::sync::normalize_full_size_media_url(&url);
+            if seen_urls.insert(norm.clone()) {
+                out.push(AttachmentRef {
+                    id: format!("chip_{turn_idx}_{c_idx}_{idx}"),
+                    sha256: String::new(),
+                    filename,
+                    mime_type: chip.mime_type,
+                    size_bytes: 0,
+                    relative_path: url,
+                });
+            } else if let Some(existing) = out
+                .iter_mut()
+                .find(|a| crate::sync::normalize_full_size_media_url(&a.relative_path) == norm)
+                && (crate::sync::is_synthetic_image_filename(&existing.filename)
+                    || existing.filename.starts_with("attachment_")
+                    || existing.filename.starts_with("document_"))
+            {
+                existing.filename = filename;
+                if existing.mime_type == "application/octet-stream" {
+                    existing.mime_type = chip.mime_type;
+                }
+            }
+        } else {
+            let matches_widget = cand_widgets
+                .iter()
+                .any(|w| w.title.as_deref() == Some(chip.title.as_str()));
+            let already_has = matches_widget
+                || out
+                    .iter()
+                    .any(|a| a.filename == filename && a.mime_type == chip.mime_type);
+            if !already_has {
+                out.push(AttachmentRef {
+                    id: format!("chip_{turn_idx}_{c_idx}_{idx}"),
+                    sha256: String::new(),
+                    filename,
+                    mime_type: chip.mime_type,
+                    size_bytes: 0,
+                    relative_path: String::new(),
+                });
+            }
+        }
+    }
+}
+
+struct ExtractedImmersiveChip {
+    title: String,
+    mime_type: String,
+    url: Option<String>,
+}
+
+fn scan_value_for_immersive_chips(
+    val: &Value,
+    chip_ids: &[String],
+    out: &mut Vec<ExtractedImmersiveChip>,
+) {
+    match val {
+        Value::Array(arr) => {
+            let has_chip_marker = arr.iter().any(|item| {
+                item.as_str().is_some_and(|s| {
+                    s.starts_with("http://googleusercontent.com/immersive_entry_chip/")
+                        || s.contains("immersive_entry_chip")
+                        || chip_ids
+                            .iter()
+                            .any(|cid| cid.len() >= 4 && s == cid.as_str())
+                })
+            });
+            let has_doc_mime = arr.iter().any(|item| {
+                item.as_str().is_some_and(|s| {
+                    s == "application/pdf"
+                        || s.starts_with("application/vnd.openxmlformats-officedocument.")
+                        || s == "application/msword"
+                        || s == "application/vnd.ms-excel"
+                        || s == "application/vnd.ms-powerpoint"
+                })
+            });
+
+            if has_chip_marker || (has_doc_mime && !chip_ids.is_empty()) {
+                let mut strings = Vec::new();
+                collect_shallow_strings(arr, &mut strings);
+
+                let url = strings
+                    .iter()
+                    .find(|s| is_gemini_media_url(s) || is_gemini_document_link(s))
+                    .cloned();
+                let explicit_mime = strings
+                    .iter()
+                    .find(|s| {
+                        s.contains('/')
+                            && !s.starts_with("http://")
+                            && !s.starts_with("https://")
+                            && !s.contains(' ')
+                            && s.len() <= 100
+                    })
+                    .cloned();
+                let title = strings
+                    .iter()
+                    .filter(|s| {
+                        !s.starts_with("http://")
+                            && !s.starts_with("https://")
+                            && !s.starts_with("r_")
+                            && !s.starts_with("rc_")
+                            && !s.starts_with("c_")
+                            && !s.contains("immersive_entry_chip")
+                            && !chip_ids.iter().any(|cid| cid == *s)
+                            && explicit_mime.as_deref() != Some(s.as_str())
+                            && s.chars().count() >= 2
+                            && s.chars().count() <= 200
+                    })
+                    .max_by_key(|s| (s.contains(' '), s.len()))
+                    .cloned();
+
+                if let Some(title) = title {
+                    let mime_type = explicit_mime.unwrap_or_else(|| {
+                        let guessed = guess_mime_from_filename(&title, url.as_deref().unwrap_or(""));
+                        if guessed == "application/octet-stream"
+                            && (has_chip_marker || title.to_ascii_lowercase().contains("pdf"))
+                        {
+                            "application/pdf".to_string()
+                        } else {
+                            guessed
+                        }
+                    });
+                    out.push(ExtractedImmersiveChip {
+                        title,
+                        mime_type,
+                        url,
+                    });
+                    return;
+                }
+            }
+
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    scan_value_for_immersive_chips(child, chip_ids, out);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                scan_value_for_immersive_chips(v, chip_ids, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_shallow_strings(arr: &[Value], out: &mut Vec<String>) {
+    for item in arr {
+        match item {
+            Value::String(s) if !s.trim().is_empty() => {
+                out.push(s.trim().to_string());
+            }
+            Value::Array(sub) => {
+                for sub_item in sub {
+                    if let Some(s) = sub_item.as_str()
+                        && !s.trim().is_empty()
+                    {
+                        out.push(s.trim().to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn ensure_extension_for_mime(title: &str, mime: &str) -> String {
+    let lower = title.to_ascii_lowercase();
+    let ext = match mime {
+        "application/pdf" => Some("pdf"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        "application/msword" => Some("doc"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        "application/vnd.ms-excel" => Some("xls"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
+        "application/vnd.ms-powerpoint" => Some("ppt"),
+        "text/plain" => Some("txt"),
+        "text/csv" => Some("csv"),
+        "text/markdown" => Some("md"),
+        _ => None,
+    };
+    if let Some(ext) = ext
+        && !lower.ends_with(&format!(".{ext}"))
+    {
+        return format!("{title}.{ext}");
+    }
+    title.to_string()
 }
 
 fn clean_gemini_internal_markers(md: &str) -> String {
@@ -933,7 +1478,6 @@ fn clean_gemini_internal_markers(md: &str) -> String {
         let trimmed = line.trim();
         let is_marker = trimmed.starts_with("http://googleusercontent.com/")
             && (trimmed.contains("/image_generation_content/")
-                || trimmed.contains("/immersive_entry_chip/")
                 || trimmed.contains("/image_collection/")
                 || trimmed.contains("/map_content/")
                 || trimmed.contains("/youtube_content/")
@@ -1036,15 +1580,58 @@ fn parse_assistant_block(
 
         let mut cand_attachments = Vec::new();
         let mut seen_urls = HashSet::new();
+        let id_prefix = format!("matt_{turn_idx}_{c_idx}");
         if let Some(media_slot) = cand.get(12) {
             collect_image_agent_entries(media_slot, &mut cand_attachments, &mut seen_urls);
             collect_gemini_media_attachments(
                 media_slot,
-                &format!("matt_{turn_idx}_{c_idx}"),
+                &id_prefix,
                 &mut cand_attachments,
                 &mut seen_urls,
             );
         }
+        // Also scan other candidate slots (excluding id, prose content, thinking, and slot 12)
+        // for assistant-returned documents (PDF, DOCX, CSV, code-execution outputs, etc.).
+        for (slot_idx, slot_val) in cand.iter().enumerate() {
+            if slot_idx == 12
+                || slot_idx == index_map.cand_id_idx
+                || slot_idx == index_map.cand_content_idx
+                || slot_idx == index_map.cand_thinking_idx
+            {
+                continue;
+            }
+            collect_gemini_media_attachments(
+                slot_val,
+                &id_prefix,
+                &mut cand_attachments,
+                &mut seen_urls,
+            );
+        }
+
+        // Extract embedded Canvas / HTML immersive documents (e.g. cand[30])
+        let mut cand_widgets = Vec::new();
+        let mut pending_widgets = Vec::new();
+        collect_immersive_html_widgets(
+            cand,
+            index_map,
+            turn_idx,
+            c_idx,
+            &mut cand_widgets,
+            &mut pending_widgets,
+        );
+
+        // Extract Gemini immersive_entry_chip document/PDF cards (e.g. generated PDFs or Canvas docs)
+        let chip_ids = extract_immersive_chip_markers(&raw_content_md);
+        collect_immersive_entry_chips(
+            cand,
+            index_map,
+            &chip_ids,
+            turn_idx,
+            c_idx,
+            &mut cand_attachments,
+            &mut seen_urls,
+            &cand_widgets,
+        );
 
         candidates.push(ParsedCandidate {
             id: cand_id,
@@ -1056,7 +1643,8 @@ fn parse_assistant_block(
             thinking,
             timestamp: assistant_ts,
             attachments: cand_attachments,
-            widgets: Vec::new(),
+            widgets: cand_widgets,
+            pending_widgets,
         });
     }
 

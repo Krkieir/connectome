@@ -7,6 +7,7 @@ import {
   Copy,
   CornerDownRight,
   Download,
+  FileText,
   Paperclip,
   Sparkles,
   X,
@@ -25,14 +26,47 @@ function isEmptyOrRemoteSynthetic(att: AttachmentRef): boolean {
   return SYNTHETIC_IMAGE_RE.test(att.filename) && (att.size_bytes === 0 || isRemote || !att.sha256);
 }
 
+function displayAttachmentFilename(att: AttachmentRef): string {
+  const m = /^image_(\d+)\.jpg$/i.exec(att.filename);
+  if (!m || att.mime_type.startsWith("image/")) {
+    return att.filename;
+  }
+  const dot = att.relative_path.lastIndexOf(".");
+  if (dot > 0 && dot < att.relative_path.length - 1) {
+    const ext = att.relative_path.slice(dot + 1).toLowerCase();
+    if (ext && ext !== "jpg" && ext !== "jpeg" && ext !== "bin" && /^[a-z0-9]{1,10}$/.test(ext)) {
+      return `document_${m[1]}.${ext}`;
+    }
+  }
+  if (att.mime_type === "application/pdf") return `document_${m[1]}.pdf`;
+  return att.filename;
+}
+
+function docBadgeLabel(att: AttachmentRef, displayName: string): string {
+  const lower = displayName.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot > 0 && dot < lower.length - 1) {
+    return lower.slice(dot + 1).toUpperCase().slice(0, 5);
+  }
+  if (att.mime_type === "application/pdf") return "PDF";
+  if (att.mime_type.includes("wordprocessingml") || att.mime_type === "application/msword") return "DOCX";
+  if (att.mime_type.includes("spreadsheetml") || att.mime_type === "application/vnd.ms-excel") return "XLSX";
+  if (att.mime_type.includes("presentationml") || att.mime_type === "application/vnd.ms-powerpoint") return "PPTX";
+  return "FILE";
+}
+
 function AttachmentGallery({
   attachments,
   client,
   onOpenLightbox,
+  sourceUrl,
+  timestamp,
 }: {
   attachments: AttachmentRef[];
   client: ApiClient;
   onOpenLightbox: (url: string) => void;
+  sourceUrl?: string | null;
+  timestamp?: string | null;
 }) {
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
 
@@ -82,6 +116,78 @@ function AttachmentGallery({
               />
               <span>{att.filename}</span>
             </button>
+          );
+        }
+        const sizeLabel =
+          att.size_bytes > 0
+            ? att.size_bytes < 1024 * 1024
+              ? `${(att.size_bytes / 1024).toFixed(1)} KB`
+              : `${(att.size_bytes / (1024 * 1024)).toFixed(1)} MB`
+            : "";
+        const timeLabel = timestamp
+          ? new Date(timestamp).toLocaleString("ru-RU", {
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "";
+        const displayName = displayAttachmentFilename(att);
+        const isDocCard =
+          att.id.startsWith("chip_") ||
+          att.mime_type === "application/pdf" ||
+          att.mime_type.includes("officedocument") ||
+          !url;
+        const openHref = url || sourceUrl || "";
+
+        if (isDocCard) {
+          const badge = docBadgeLabel(att, displayName);
+          const subtitle = [sizeLabel, !url && timeLabel ? timeLabel : "", !url && sourceUrl ? "Gemini" : ""]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <div key={att.id} className="attachment-doc-card">
+              <div className="attachment-doc-badge" aria-hidden="true">
+                <FileText size={16} />
+                <span>{badge}</span>
+              </div>
+              <div className="attachment-doc-meta">
+                <div className="attachment-doc-title" title={displayName}>
+                  {displayName}
+                </div>
+                {subtitle && <div className="attachment-doc-sub">{subtitle}</div>}
+              </div>
+              {openHref && (
+                <a
+                  href={openHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  download={url ? displayName : undefined}
+                  className="attachment-doc-open-btn"
+                >
+                  Открыть
+                </a>
+              )}
+            </div>
+          );
+        }
+
+        if (url) {
+          return (
+            <a
+              key={att.id}
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={att.filename}
+              className="attachment-chip attachment-chip-link"
+              title={`${att.filename}${att.mime_type ? ` (${att.mime_type})` : ""}${sizeLabel ? ` · ${sizeLabel}` : ""}`}
+            >
+              <FileText size={13} />
+              <span>{att.filename}</span>
+              {sizeLabel && <span className="attachment-chip-size">{sizeLabel}</span>}
+              <Download size={12} />
+            </a>
           );
         }
         return (
@@ -471,6 +577,8 @@ export function ChatView({
                     attachments={remainingAttachments}
                     client={client}
                     onOpenLightbox={setLightboxUrl}
+                    sourceUrl={chat.source_url}
+                    timestamp={node.timestamp}
                   />
 
                   {node.widgets.length > 0 && (

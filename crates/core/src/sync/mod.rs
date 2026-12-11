@@ -14,7 +14,7 @@ pub use gemini_client::{
 };
 pub use myactivity_client::MyActivityClient;
 
-/// Validate that a downloaded media payload is non-empty and not an HTML/protobuf/error page.
+/// Validate that a downloaded media/document payload is non-empty and not an HTML/protobuf/error page.
 pub fn validate_media_response(url: &str, mime: &str, bytes: &[u8]) -> Result<(), CoreError> {
     if bytes.is_empty() {
         return Err(CoreError::Sync(format!(
@@ -27,12 +27,131 @@ pub fn validate_media_response(url: &str, mime: &str, bytes: &[u8]) -> Result<()
             "Внутренний protobuf-объект пропущен: {url}"
         )));
     }
-    if lower.starts_with("text/") || lower == "application/json" || lower == "application/xml" {
+    if lower == "text/html" || lower == "application/xhtml+xml" {
         return Err(CoreError::Sync(format!(
             "Некорректный тип медиа ({mime}) для {url}"
         )));
     }
+    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(64)])
+        .unwrap_or("")
+        .trim_start()
+        .to_ascii_lowercase();
+    if prefix.starts_with("<!doctype html") || prefix.starts_with("<html") {
+        return Err(CoreError::Sync(format!(
+            "Получена HTML-страница вместо файла для {url}"
+        )));
+    }
     Ok(())
+}
+
+fn extension_for_mime(mime: &str, url_or_path: &str) -> String {
+    let lower = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "application/pdf" => Some("pdf"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        "application/msword" => Some("doc"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        "application/vnd.ms-excel" => Some("xls"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
+        "application/vnd.ms-powerpoint" => Some("ppt"),
+        "application/vnd.oasis.opendocument.text" => Some("odt"),
+        "application/vnd.oasis.opendocument.spreadsheet" => Some("ods"),
+        "application/vnd.oasis.opendocument.presentation" => Some("odp"),
+        "text/plain" => Some("txt"),
+        "text/markdown" => Some("md"),
+        "text/csv" => Some("csv"),
+        "text/tab-separated-values" => Some("tsv"),
+        "application/json" => Some("json"),
+        "application/xml" | "text/xml" => Some("xml"),
+        "application/rtf" | "text/rtf" => Some("rtf"),
+        "application/epub+zip" => Some("epub"),
+        "application/zip" => Some("zip"),
+        "application/gzip" => Some("gz"),
+        "application/x-tar" => Some("tar"),
+        "image/svg+xml" => Some("svg"),
+        "image/jpeg" => Some("jpeg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/wav" => Some("wav"),
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        _ => None,
+    };
+    if let Some(ext) = mapped {
+        return ext.to_string();
+    }
+
+    if lower != "application/octet-stream"
+        && let Some(sub) = lower.split('/').nth(1).and_then(|s| s.split('+').next())
+        && !sub.is_empty()
+        && sub.len() <= 10
+        && sub.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return sub.to_string();
+    }
+
+    // Try extracting extension from ?filename= or path
+    if let Some(name) = extract_query_filename(url_or_path)
+        && let Some((_, ext)) = name.rsplit_once('.')
+        && !ext.is_empty()
+        && ext.len() <= 10
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return ext.to_ascii_lowercase();
+    }
+
+    "bin".to_string()
+}
+
+fn extract_query_filename(url: &str) -> Option<String> {
+    let (_, query) = url.split_once('?')?;
+    for part in query.split('&') {
+        if let Some(raw) = part.strip_prefix("filename=") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 160 {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn reconcile_downloaded_filename(
+    att: &mut AttachmentRef,
+    original_url: &str,
+    rel_path: &str,
+    mime: &str,
+) {
+    let is_placeholder = is_synthetic_image_filename(&att.filename)
+        || (att.filename.starts_with("attachment_") && !att.filename.contains('.'));
+    if !is_placeholder {
+        return;
+    }
+    if let Some(qname) = extract_query_filename(original_url) {
+        att.filename = qname;
+        return;
+    }
+    let ext = rel_path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !ext.is_empty() && !matches!(ext.as_str(), "jpg" | "jpeg" | "bin") {
+        let prefix = if mime.starts_with("image/") {
+            "image"
+        } else {
+            "document"
+        };
+        let suffix_num = att
+            .filename
+            .split('_')
+            .nth(1)
+            .and_then(|s| s.split('.').next())
+            .unwrap_or("0");
+        att.filename = format!("{prefix}_{suffix_num}.{ext}");
+    }
 }
 
 /// Persist downloaded attachment bytes into `assets/media/<sha>.<ext>` and return
@@ -45,12 +164,7 @@ pub fn persist_attachment_bytes(
 ) -> Result<(String, String, u64, String), CoreError> {
     validate_media_response(url_or_path, &mime, bytes)?;
     let sha = hex::encode(Sha256::digest(bytes));
-    let ext = mime
-        .split('/')
-        .nth(1)
-        .and_then(|s| s.split('+').next())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("bin");
+    let ext = extension_for_mime(&mime, url_or_path);
     let rel = format!("assets/media/{sha}.{ext}");
     let dest = store.resolve_safe(&rel)?;
     if !dest.exists() {
@@ -66,13 +180,47 @@ pub fn store_downloaded_attachment(
     bytes: &[u8],
     mime: String,
 ) -> Result<bool, CoreError> {
+    let original_url = att.relative_path.clone();
     let (sha, mime, size_bytes, rel) =
-        persist_attachment_bytes(store, &att.relative_path, bytes, mime)?;
+        persist_attachment_bytes(store, &original_url, bytes, mime)?;
+    reconcile_downloaded_filename(att, &original_url, &rel, &mime);
     att.sha256 = sha;
     att.mime_type = mime;
     att.size_bytes = size_bytes;
     att.relative_path = rel;
     Ok(true)
+}
+
+/// Persist any `_pending_widgets` HTML payloads stashed in `node.metadata` into
+/// `<ARCHIVE_DIR>/widgets/<sha256>.html` and clean up `_pending_widgets` from metadata.
+pub fn persist_pending_widgets(store: &ArchiveStore, doc: &mut ChatDocument) -> usize {
+    let mut written = 0usize;
+    for node in doc.nodes.values_mut() {
+        let Some(meta_obj) = node.metadata.as_object_mut() else {
+            continue;
+        };
+        let Some(pending_val) = meta_obj.remove("_pending_widgets") else {
+            continue;
+        };
+        if let Some(pending_map) = pending_val.as_object() {
+            for (sha, html_val) in pending_map {
+                if let Some(html) = html_val.as_str() {
+                    let rel = format!("widgets/{sha}.html");
+                    if let Ok(dest) = store.resolve_safe(&rel) {
+                        if !dest.exists() && write_atomic(&dest, html.as_bytes()).is_ok() {
+                            written += 1;
+                        } else if dest.exists() {
+                            written += 1;
+                        }
+                    }
+                }
+            }
+        }
+        if meta_obj.is_empty() {
+            node.metadata = serde_json::Value::Null;
+        }
+    }
+    written
 }
 
 /// Downloads all remote (`http://` / `https://`) attachments in `doc` concurrently
@@ -88,6 +236,7 @@ where
     F: Fn(String) -> Fut,
     Fut: Future<Output = Result<(Vec<u8>, String), CoreError>> + Send + 'static,
 {
+    persist_pending_widgets(store, doc);
     let mut unique_urls: Vec<String> = Vec::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     for node in doc.nodes.values() {
@@ -137,7 +286,9 @@ where
     let mut count = 0usize;
     for node in doc.nodes.values_mut() {
         for att in &mut node.attachments {
-            if let Some((sha, mime, size_bytes, rel)) = downloaded.get(&att.relative_path) {
+            let original_url = att.relative_path.clone();
+            if let Some((sha, mime, size_bytes, rel)) = downloaded.get(&original_url) {
+                reconcile_downloaded_filename(att, &original_url, rel, mime);
                 att.sha256 = sha.clone();
                 att.mime_type = mime.clone();
                 att.size_bytes = *size_bytes;
@@ -410,6 +561,102 @@ mod tests {
         assert_eq!(atts.len(), 1);
         assert!(atts[0].relative_path.starts_with("assets/media/"));
         assert!(!atts[0].sha256.is_empty());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn persists_documents_with_clean_extensions_and_reconciles_synthetic_filenames() {
+        use std::collections::BTreeMap;
+        use chrono::Utc;
+        use crate::{
+            ArchiveStore, AttachmentRef, ChatDocument, MessageNode, Provider, Role,
+        };
+
+        assert!(super::validate_media_response("https://example.com/a.txt", "text/plain", b"hello").is_ok());
+        assert!(super::validate_media_response("https://example.com/a.csv", "text/csv", b"a,b\n1,2").is_ok());
+        assert!(super::validate_media_response("https://example.com/login", "text/plain", b"<!DOCTYPE html><html></html>").is_err());
+
+        let tmp = std::env::temp_dir().join(format!(
+            "connectome_doc_dl_test_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let store = ArchiveStore::new(&tmp);
+        store.ensure_layout().unwrap();
+
+        let mut nodes = BTreeMap::new();
+        nodes.insert(
+            "n1".into(),
+            MessageNode {
+                id: "n1".into(),
+                parent_id: None,
+                children_ids: Vec::new(),
+                role: Role::User,
+                content_md: "doc".into(),
+                thinking: None,
+                timestamp: None,
+                attachments: vec![
+                    AttachmentRef {
+                        id: "uatt_0_0".into(),
+                        sha256: String::new(),
+                        filename: "image_0.jpg".into(),
+                        mime_type: "image/jpeg".into(),
+                        size_bytes: 0,
+                        relative_path: "https://contribution.usercontent.google.com/download?c=pdf1".into(),
+                    },
+                    AttachmentRef {
+                        id: "uatt_0_1".into(),
+                        sha256: String::new(),
+                        filename: "image_1.jpg".into(),
+                        mime_type: "image/jpeg".into(),
+                        size_bytes: 0,
+                        relative_path: "https://contribution.usercontent.google.com/download?c=doc1&filename=report.docx".into(),
+                    },
+                ],
+                widgets: Vec::new(),
+                metadata: serde_json::Value::Null,
+            },
+        );
+
+        let mut doc = ChatDocument {
+            schema_version: crate::CURRENT_CHAT_SCHEMA,
+            id: "gemini_doc_test".into(),
+            external_id: "doc_test".into(),
+            provider: Provider::Gemini,
+            title: "Doc Test".into(),
+            model: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            source_url: None,
+            root_ids: vec!["n1".into()],
+            active_leaf_id: Some("n1".into()),
+            content_hash: String::new(),
+            nodes,
+            unknown_blocks: Vec::new(),
+            metadata: serde_json::Value::Null,
+        };
+
+        let count = super::download_doc_attachments(&store, &mut doc, 2, |url| async move {
+            if url.contains("c=pdf1") {
+                Ok((b"%PDF-1.4".to_vec(), "application/pdf".to_string()))
+            } else {
+                Ok((
+                    b"PK\x03\x04".to_vec(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        .to_string(),
+                ))
+            }
+        })
+        .await;
+
+        assert_eq!(count, 2);
+        let atts = &doc.nodes["n1"].attachments;
+        assert_eq!(atts.len(), 2);
+        assert_eq!(atts[0].filename, "document_0.pdf");
+        assert!(atts[0].relative_path.ends_with(".pdf"));
+        assert_eq!(atts[1].filename, "report.docx");
+        assert!(atts[1].relative_path.ends_with(".docx"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

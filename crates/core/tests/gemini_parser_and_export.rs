@@ -307,3 +307,269 @@ fn parses_pinned_and_unpinned_chats_from_maziqc_list() {
     assert_eq!(chats[1].external_id, "1111222233334444");
     assert!(!chats[1].is_pinned);
 }
+
+#[test]
+fn parses_user_and_assistant_documents_across_slots() {
+    let payload = json!([
+        [
+            [
+                ["c_4017bd017b9ed672", "r_turn_doc"],
+                ["c_4017bd017b9ed672", null, null],
+                [
+                    [
+                        "Сделай pdf где эти шпоры будут в карточках по типу как в прикрепленном",
+                        null,
+                        null,
+                        null,
+                        [
+                            [null, 1, null, "https://contribution.usercontent.google.com/download?c=u1&filename=example_cards.pdf"]
+                        ]
+                    ],
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    [
+                        ["notes.docx", "https://contribution.usercontent.google.com/download?c=u2", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]
+                    ]
+                ],
+                [
+                    [
+                        [
+                            "rc_turn_doc",
+                            ["Готово! Вот ваш PDF."],
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            [
+                                ["cheatsheet_cards.pdf", "https://contribution.usercontent.google.com/download?c=a1&filename=cheatsheet_cards.pdf", "application/pdf"]
+                            ]
+                        ]
+                    ],
+                    null,
+                    null,
+                    "rc_turn_doc"
+                ],
+                [1797017858, 0]
+            ]
+        ]
+    ]);
+
+    let now = Utc.timestamp_opt(1797017858, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb(
+        "4017bd017b9ed672",
+        Some("Разбор заданий ЕГЭ"),
+        &payload,
+        &GeminiIndexMap::default(),
+        now,
+    )
+    .expect("should parse user and assistant documents");
+
+    let user_node = doc.nodes.get("r_turn_doc").expect("user node");
+    assert_eq!(user_node.attachments.len(), 2);
+    assert_eq!(user_node.attachments[0].filename, "notes.docx");
+    assert_eq!(
+        user_node.attachments[0].mime_type,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+    assert_eq!(user_node.attachments[1].filename, "example_cards.pdf");
+    assert_eq!(user_node.attachments[1].mime_type, "application/pdf");
+
+    let assistant_node = doc.nodes.get("rc_turn_doc").expect("assistant node");
+    assert_eq!(assistant_node.attachments.len(), 1);
+    assert_eq!(assistant_node.attachments[0].filename, "cheatsheet_cards.pdf");
+    assert_eq!(assistant_node.attachments[0].mime_type, "application/pdf");
+    assert_eq!(
+        assistant_node.attachments[0].relative_path,
+        "https://contribution.usercontent.google.com/download?c=a1&filename=cheatsheet_cards.pdf"
+    );
+}
+
+#[test]
+fn parses_immersive_entry_chip_pdf_cards_with_and_without_url() {
+    let payload = json!([
+        [
+            [
+                ["c_4017bd017b9ed672", "r_turn_chip"],
+                ["c_4017bd017b9ed672", null, null],
+                [["И чтобы они ещё по высоте не различались"]],
+                [
+                    [
+                        [
+                            "rc_turn_chip",
+                            ["Выравниваю высоту всех карточек.\n\nhttp://googleusercontent.com/immersive_entry_chip/chip_cards_1\n\nГотово!"],
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            [
+                                [
+                                    "http://googleusercontent.com/immersive_entry_chip/chip_cards_1",
+                                    "Карточки-шпаргалки ЕГЭ Информатика (Формулы и Python)",
+                                    "application/pdf"
+                                ]
+                            ]
+                        ]
+                    ],
+                    null,
+                    null,
+                    "rc_turn_chip"
+                ],
+                [1797020469, 0]
+            ]
+        ]
+    ]);
+
+    let now = Utc.timestamp_opt(1797020469, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb(
+        "4017bd017b9ed672",
+        Some("Разбор заданий ЕГЭ"),
+        &payload,
+        &GeminiIndexMap::default(),
+        now,
+    )
+    .expect("should parse immersive_entry_chip card");
+
+    let assistant_node = doc.nodes.get("rc_turn_chip").expect("assistant node");
+    assert!(
+        assistant_node
+            .content_md
+            .contains("http://googleusercontent.com/immersive_entry_chip/chip_cards_1")
+    );
+    assert_eq!(assistant_node.attachments.len(), 1);
+    assert_eq!(
+        assistant_node.attachments[0].filename,
+        "Карточки-шпаргалки ЕГЭ Информатика (Формулы и Python).pdf"
+    );
+    assert_eq!(assistant_node.attachments[0].mime_type, "application/pdf");
+}
+
+#[test]
+fn parses_nested_user_pdf_and_cand30_html_canvas_widget() {
+    let html_doc = "<!DOCTYPE html><html lang=\"ru\"><head><title>Карточки</title></head><body><div>Шпаргалка</div></body></html>";
+    let mut cand = vec![Value::Null; 31];
+    cand[0] = json!("rc_turn_real");
+    cand[1] = json!(["Выравниваю высоту.\n\n\nhttp://googleusercontent.com/immersive_entry_chip/0\n\nГотово!"]);
+    cand[12] = json!([
+        {
+            "57": [
+                [
+                    ["http://googleusercontent.com/immersive_entry_chip/0"],
+                    null,
+                    null,
+                    "Карточки-шпаргалки ЕГЭ Информатика (Формулы и Python)"
+                ]
+            ]
+        }
+    ]);
+    let mut cand30_entry = vec![Value::Null; 33];
+    cand30_entry[0] = json!("c_4017bd017b9ed672_ege_inf_cards.html");
+    cand30_entry[2] = json!("Карточки-шпаргалки ЕГЭ Информатика (Формулы и Python)");
+    cand30_entry[9] = json!("ege_inf_cards.html");
+    cand30_entry[32] = json!([null, 1, html_doc]);
+    cand[30] = json!([cand30_entry]);
+
+    let payload = json!([
+        [
+            [
+                ["c_4017bd017b9ed672", "r_turn_real"],
+                ["c_4017bd017b9ed672", null, null],
+                [
+                    [
+                        "Сделай pdf",
+                        null,
+                        null,
+                        null,
+                        [
+                            [
+                                null,
+                                null,
+                                null,
+                                null,
+                                [
+                                    [
+                                        null,
+                                        11,
+                                        "Карточки-шпаргалки 5×7 см (11 произведений).pdf",
+                                        null,
+                                        null,
+                                        "$token",
+                                        null,
+                                        [
+                                            "https://drive.google.com/viewer/thumb?ds=abc",
+                                            "https://contribution.usercontent.google.com/download?c=real_pdf"
+                                        ],
+                                        1,
+                                        [1797017858, 500729000],
+                                        null,
+                                        "application/pdf"
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ]
+                ],
+                [
+                    [cand],
+                    null,
+                    null,
+                    "rc_turn_real"
+                ],
+                [1797018897, 0]
+            ]
+        ]
+    ]);
+
+    let now = Utc.timestamp_opt(1797018897, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb(
+        "4017bd017b9ed672",
+        Some("Разбор заданий ЕГЭ"),
+        &payload,
+        &GeminiIndexMap::default(),
+        now,
+    )
+    .expect("should parse real nested user PDF and cand[30] widget");
+
+    let user_node = doc.nodes.get("r_turn_real").expect("user node");
+    assert_eq!(user_node.attachments.len(), 1);
+    assert_eq!(
+        user_node.attachments[0].filename,
+        "Карточки-шпаргалки 5×7 см (11 произведений).pdf"
+    );
+    assert_eq!(user_node.attachments[0].mime_type, "application/pdf");
+    assert_eq!(
+        user_node.attachments[0].relative_path,
+        "https://contribution.usercontent.google.com/download?c=real_pdf"
+    );
+
+    let assistant_node = doc.nodes.get("rc_turn_real").expect("assistant node");
+    assert_eq!(assistant_node.widgets.len(), 1);
+    assert_eq!(
+        assistant_node.widgets[0].title.as_deref(),
+        Some("Карточки-шпаргалки ЕГЭ Информатика (Формулы и Python)")
+    );
+    assert!(assistant_node.widgets[0].relative_path.starts_with("widgets/"));
+    assert!(assistant_node.attachments.is_empty());
+}

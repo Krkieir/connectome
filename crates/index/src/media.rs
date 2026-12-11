@@ -49,6 +49,25 @@ fn is_valid_local_media(relative_path: &str, filename: &str, sha256: &str, size_
     size_bytes > 0 || !sha256.is_empty()
 }
 
+fn normalize_display_filename(filename: &str, mime_type: &str, relative_path: &str) -> String {
+    if !is_synthetic_image_name(filename) {
+        return filename.to_string();
+    }
+    let ext = relative_path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !ext.is_empty() && !matches!(ext.as_str(), "jpg" | "jpeg" | "bin") && !mime_type.starts_with("image/") {
+        let num = filename
+            .strip_prefix("image_")
+            .and_then(|s| s.strip_suffix(".jpg"))
+            .unwrap_or("0");
+        return format!("document_{num}.{ext}");
+    }
+    filename.to_string()
+}
+
 /// Collects all locally stored attachments across indexed chats, sorted newest-first.
 pub fn list_media_items(db: &IndexDb, store: &ArchiveStore) -> Result<Vec<MediaItem>, IndexError> {
     let headers = db.list_chats_with_attachments()?;
@@ -92,7 +111,11 @@ pub fn list_media_items(db: &IndexDb, store: &ArchiveStore) -> Result<Vec<MediaI
                     node_timestamp: node.timestamp.map(|ts| ts.to_rfc3339()),
                     attachment_id: att.id.clone(),
                     sha256: att.sha256.clone(),
-                    filename: att.filename.clone(),
+                    filename: normalize_display_filename(
+                        &att.filename,
+                        &att.mime_type,
+                        &att.relative_path,
+                    ),
                     mime_type: att.mime_type.clone(),
                     size_bytes: att.size_bytes,
                     relative_path: att.relative_path.clone(),
