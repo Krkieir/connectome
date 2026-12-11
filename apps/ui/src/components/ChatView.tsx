@@ -12,11 +12,88 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { ChatDocument, MessageNode } from "../api/types";
+import type { AttachmentRef, ChatDocument, MessageNode } from "../api/types";
 import { extractElicitations } from "../utils/elicitations";
 import { GeminiSparkle } from "./GeminiSparkle";
 import { MarkdownView } from "./MarkdownView";
 import { WidgetFrame } from "./WidgetFrame";
+
+const SYNTHETIC_IMAGE_RE = /^image_\d+\.jpg$/i;
+
+function isEmptyOrRemoteSynthetic(att: AttachmentRef): boolean {
+  const isRemote = /^https?:\/\//i.test(att.relative_path);
+  return SYNTHETIC_IMAGE_RE.test(att.filename) && (att.size_bytes === 0 || isRemote || !att.sha256);
+}
+
+function AttachmentGallery({
+  attachments,
+  client,
+  onOpenLightbox,
+}: {
+  attachments: AttachmentRef[];
+  client: ApiClient;
+  onOpenLightbox: (url: string) => void;
+}) {
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
+
+  const visible = useMemo(() => {
+    const seenSha = new Set<string>();
+    return attachments.filter((att) => {
+      if (isEmptyOrRemoteSynthetic(att)) return false;
+      if (att.sha256) {
+        if (seenSha.has(att.sha256)) return false;
+        seenSha.add(att.sha256);
+      }
+      if (failedIds[att.id] && SYNTHETIC_IMAGE_RE.test(att.filename)) {
+        return false;
+      }
+      return true;
+    });
+  }, [attachments, failedIds]);
+
+  if (visible.length === 0) return null;
+
+  return (
+    <div className="attachments-row">
+      {visible.map((att) => {
+        const isRemote = /^https?:\/\//i.test(att.relative_path);
+        const hasLocalBytes = att.size_bytes > 0 || (!!att.sha256 && !isRemote);
+        const isImg =
+          att.mime_type.startsWith("image/") &&
+          !!att.relative_path &&
+          hasLocalBytes &&
+          !failedIds[att.id];
+        const url = att.relative_path ? client.mediaUrl(att.relative_path) : "";
+        if (isImg && url) {
+          return (
+            <button
+              key={att.id}
+              type="button"
+              className="attachment-thumb"
+              onClick={() => onOpenLightbox(url)}
+            >
+              <img
+                src={url}
+                alt={att.filename}
+                loading="lazy"
+                onError={() =>
+                  setFailedIds((prev) => (prev[att.id] ? prev : { ...prev, [att.id]: true }))
+                }
+              />
+              <span>{att.filename}</span>
+            </button>
+          );
+        }
+        return (
+          <div key={att.id} className="attachment-chip">
+            <Paperclip size={13} />
+            <span>{att.filename}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 interface BranchStep {
   node: MessageNode;
@@ -175,35 +252,11 @@ export function ChatView({
                       <span>{isUserExpanded ? "Свернуть" : "Развернуть"}</span>
                     </button>
                   )}
-                  {node.attachments.length > 0 && (
-                    <div className="attachments-row">
-                      {node.attachments.map((att) => {
-                        const isImg = att.mime_type.startsWith("image/");
-                        const url = att.relative_path
-                          ? client.mediaUrl(att.relative_path)
-                          : "";
-                        if (isImg && url) {
-                          return (
-                            <button
-                              key={att.id}
-                              type="button"
-                              className="attachment-thumb"
-                              onClick={() => setLightboxUrl(url)}
-                            >
-                              <img src={url} alt={att.filename} loading="lazy" />
-                              <span>{att.filename}</span>
-                            </button>
-                          );
-                        }
-                        return (
-                          <div key={att.id} className="attachment-chip">
-                            <Paperclip size={13} />
-                            <span>{att.filename}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <AttachmentGallery
+                    attachments={node.attachments}
+                    client={client}
+                    onOpenLightbox={setLightboxUrl}
+                  />
                 </div>
                 {siblingsCount > 1 && (
                   <div className="gem-branch-pill">
@@ -414,35 +467,11 @@ export function ChatView({
                     </div>
                   )}
 
-                  {remainingAttachments.length > 0 && (
-                    <div className="attachments-row">
-                      {remainingAttachments.map((att) => {
-                        const isImg = att.mime_type.startsWith("image/");
-                        const url = att.relative_path
-                          ? client.mediaUrl(att.relative_path)
-                          : "";
-                        if (isImg && url) {
-                          return (
-                            <button
-                              key={att.id}
-                              type="button"
-                              className="attachment-thumb"
-                              onClick={() => setLightboxUrl(url)}
-                            >
-                              <img src={url} alt={att.filename} loading="lazy" />
-                              <span>{att.filename}</span>
-                            </button>
-                          );
-                        }
-                        return (
-                          <div key={att.id} className="attachment-chip">
-                            <Paperclip size={13} />
-                            <span>{att.filename}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <AttachmentGallery
+                    attachments={remainingAttachments}
+                    client={client}
+                    onOpenLightbox={setLightboxUrl}
+                  />
 
                   {node.widgets.length > 0 && (
                     <div className="widgets-stack">

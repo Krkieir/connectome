@@ -6,6 +6,7 @@ import Sigma from "sigma";
 import { LocateFixed, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GraphData, GraphNode } from "../api/types";
+import { ChatPreviewSheet } from "./ChatPreviewSheet";
 
 type ColorMode = "provider" | "tag" | "cluster";
 
@@ -100,7 +101,7 @@ export function GraphView({
   const [showTag, setShowTag] = useState(true);
   const [showManual, setShowManual] = useState(true);
   const [minWeight, setMinWeight] = useState(0);
-  const [nodeScale, setNodeScale] = useState(1.0);
+  const [nodeScale, setNodeScale] = useState(2.0);
   const [edgeScale, setEdgeScale] = useState(1.0);
   const [labelThreshold, setLabelThreshold] = useState(6);
   const [repulsion, setRepulsion] = useState(12);
@@ -109,10 +110,17 @@ export function GraphView({
   const [colorMode, setColorMode] = useState<ColorMode>("provider");
   const [nodeSearch, setNodeSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [previewChatId, setPreviewChatId] = useState<string | null>(null);
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredNeighborsRef = useRef<Set<string>>(new Set());
+  const nodeScaleRef = useRef(nodeScale);
+
+  useEffect(() => {
+    nodeScaleRef.current = nodeScale;
+    sigmaRef.current?.refresh();
+  }, [nodeScale]);
 
   const loadGraph = useCallback(async () => {
     setLoading(true);
@@ -194,7 +202,8 @@ export function GraphView({
 
       graph.addNode(n.chat_id, {
         label: n.custom_title ?? n.title,
-        size: baseSize * nodeScale,
+        size: baseSize,
+        baseSize,
         color,
         x: 0,
         y: 0,
@@ -258,10 +267,28 @@ export function GraphView({
 
     graphRef.current = graph;
 
+    // Record rest edge lengths after initial layout for spring physics
+    const restLengths = new Map<string, number>();
+    graph.forEachEdge((edge, _attrs, src, tgt) => {
+      const dx = (graph.getNodeAttribute(tgt, "x") as number) - (graph.getNodeAttribute(src, "x") as number);
+      const dy = (graph.getNodeAttribute(tgt, "y") as number) - (graph.getNodeAttribute(src, "y") as number);
+      restLengths.set(edge, Math.max(0.2, Math.hypot(dx, dy)));
+    });
+
     const renderer = new Sigma(graph, container, {
+      settings: {
+        zoomToSizeRatioFunction: (ratio) =>
+          ratio > 1 ? Math.pow(ratio, 0.25) : Math.sqrt(Math.max(ratio, 0.05)),
+      },
       nodeReducer: (node, data) => {
+        const base =
+          (graph.getNodeAttribute(node, "baseSize") as number | undefined) ??
+          data.size ??
+          6;
+        const scaledSize = base * nodeScaleRef.current;
         const res = {
           ...data,
+          size: scaledSize,
           labelColor: isLight ? "#1f1f1f" : "#e3e3e3",
         };
         const hovered = hoveredIdRef.current;
@@ -279,7 +306,7 @@ export function GraphView({
           res.highlighted = true;
           res.color = "#fdd663";
           res.zIndex = 2;
-        } else if ((data.size ?? 0) < labelThreshold) {
+        } else if (base < labelThreshold) {
           res.label = "";
         }
         return res;
@@ -299,16 +326,111 @@ export function GraphView({
       },
     });
 
-    // Obsidian-like node dragging
+    // Obsidian-like node dragging + live spring physics
     let draggedNode: string | null = null;
     let isDragging = false;
     let movedDuringDrag = false;
+    let physicsRaf: number | null = null;
+    const velocities = new Map<string, { vx: number; vy: number }>();
+
+    const stepPhysics = () => {
+      physicsRaf = null;
+      const forces = new Map<string, { fx: number; fy: number }>();
+      graph.forEachNode((id) => forces.set(id, { fx: 0, fy: 0 }));
+
+      // Spring forces along edges
+      graph.forEachEdge((edge, _attrs, src, tgt) => {
+        const sx = graph.getNodeAttribute(src, "x") as number;
+        const sy = graph.getNodeAttribute(src, "y") as number;
+        const tx = graph.getNodeAttribute(tgt, "x") as number;
+        const ty = graph.getNodeAttribute(tgt, "y") as number;
+        const dx = tx - sx;
+        const dy = ty - sy;
+        const dist = Math.max(0.01, Math.hypot(dx, dy));
+        const rest = restLengths.get(edge) ?? 1.0;
+        const k = 0.07;
+        const f = k * (dist - rest);
+        const fx = (f * dx) / dist;
+        const fy = (f * dy) / dist;
+        const sf = forces.get(src);
+        const tf = forces.get(tgt);
+        if (sf) {
+          sf.fx += fx;
+          sf.fy += fy;
+        }
+        if (tf) {
+          tf.fx -= fx;
+          tf.fy -= fy;
+        }
+      });
+
+      // Soft repulsion among neighbors/local nodes (fast O(N^2) cap for <= 350 nodes)
+      const nodeIds = graph.nodes();
+      if (nodeIds.length <= 350) {
+        const repK = repulsion * 0.0015;
+        for (let i = 0; i < nodeIds.length; i++) {
+          const a = nodeIds[i];
+          const ax = graph.getNodeAttribute(a, "x") as number;
+          const ay = graph.getNodeAttribute(a, "y") as number;
+          const af = forces.get(a)!;
+          for (let j = i + 1; j < nodeIds.length; j++) {
+            const b = nodeIds[j];
+            const bx = graph.getNodeAttribute(b, "x") as number;
+            const by = graph.getNodeAttribute(b, "y") as number;
+            const dx = ax - bx;
+            const dy = ay - by;
+            const distSq = dx * dx + dy * dy + 0.05;
+            if (distSq > 25) continue;
+            const f = repK / distSq;
+            const fx = dx * f;
+            const fy = dy * f;
+            af.fx += fx;
+            af.fy += fy;
+            const bf = forces.get(b)!;
+            bf.fx -= fx;
+            bf.fy -= fy;
+          }
+        }
+      }
+
+      let kinetic = 0;
+      const damping = 0.8;
+      for (const id of nodeIds) {
+        if (id === draggedNode) {
+          velocities.set(id, { vx: 0, vy: 0 });
+          continue;
+        }
+        const f = forces.get(id)!;
+        const v = velocities.get(id) ?? { vx: 0, vy: 0 };
+        v.vx = (v.vx + f.fx) * damping;
+        v.vy = (v.vy + f.fy) * damping;
+        velocities.set(id, v);
+        const speedSq = v.vx * v.vx + v.vy * v.vy;
+        kinetic += speedSq;
+        if (speedSq > 1e-7) {
+          graph.setNodeAttribute(id, "x", (graph.getNodeAttribute(id, "x") as number) + v.vx);
+          graph.setNodeAttribute(id, "y", (graph.getNodeAttribute(id, "y") as number) + v.vy);
+        }
+      }
+
+      renderer.refresh();
+      if (isDragging || kinetic > 0.0004) {
+        physicsRaf = requestAnimationFrame(stepPhysics);
+      }
+    };
+
+    const wakePhysics = () => {
+      if (physicsRaf === null) {
+        physicsRaf = requestAnimationFrame(stepPhysics);
+      }
+    };
 
     renderer.on("downNode", (e) => {
       isDragging = true;
       movedDuringDrag = false;
       draggedNode = e.node;
       renderer.getCamera().enabled = false;
+      wakePhysics();
     });
 
     const mouseCaptor = renderer.getMouseCaptor();
@@ -318,6 +440,7 @@ export function GraphView({
       const pos = renderer.viewportToGraph(e);
       graph.setNodeAttribute(draggedNode, "x", pos.x);
       graph.setNodeAttribute(draggedNode, "y", pos.y);
+      wakePhysics();
       e.preventSigmaDefault();
       e.original.preventDefault();
       e.original.stopPropagation();
@@ -328,6 +451,7 @@ export function GraphView({
         isDragging = false;
         draggedNode = null;
         renderer.getCamera().enabled = true;
+        wakePhysics();
       }
     };
 
@@ -356,12 +480,15 @@ export function GraphView({
         movedDuringDrag = false;
         return;
       }
-      onSelectChat(node);
+      setPreviewChatId(node);
     });
 
     sigmaRef.current = renderer;
 
     return () => {
+      if (physicsRaf !== null) {
+        cancelAnimationFrame(physicsRaf);
+      }
       renderer.kill();
       sigmaRef.current = null;
       graphRef.current = null;
@@ -372,7 +499,6 @@ export function GraphView({
     showTag,
     showManual,
     minWeight,
-    nodeScale,
     edgeScale,
     labelThreshold,
     repulsion,
@@ -380,7 +506,6 @@ export function GraphView({
     tagFilter,
     colorMode,
     selectedChatId,
-    onSelectChat,
   ]);
 
   const handleFocusNodeSearch = () => {
@@ -655,7 +780,7 @@ export function GraphView({
           </div>
         )}
 
-        {hoveredNode && (
+        {hoveredNode && !previewChatId && (
           <div className="gem-graph-tooltip">
             <div className="gem-tooltip-title">
               {hoveredNode.custom_title ?? hoveredNode.title}
@@ -671,6 +796,16 @@ export function GraphView({
             )}
           </div>
         )}
+
+        <ChatPreviewSheet
+          chatId={previewChatId}
+          client={client}
+          onClose={() => setPreviewChatId(null)}
+          onOpenFull={(id) => {
+            setPreviewChatId(null);
+            onSelectChat(id);
+          }}
+        />
       </div>
     </div>
   );

@@ -251,6 +251,8 @@ fn exports_markdown_with_frontmatter_and_copies_media() {
         chat_id: doc.id.clone(),
         custom_title: Some("Custom Export Title".to_string()),
         tags: vec!["rust".to_string(), "gemini".to_string()],
+        pinned: false,
+        remote_pinned: false,
         pinned_node_ids: Vec::new(),
         notes_md: "User annotation note.".to_string(),
         manual_links: Vec::new(),
@@ -287,4 +289,21 @@ fn exports_markdown_with_frontmatter_and_copies_media() {
     assert!(written.contains("[diagram.png](media/deadbeef.png)"));
 
     let _ = fs::remove_dir_all(&temp_root);
+}
+
+#[test]
+fn parses_pinned_and_unpinned_chats_from_maziqc_list() {
+    let payload = serde_json::json!([
+        [
+            ["c_caf1a1c29dc3ebad", "Pinned Chat", true, null, null, [1796890716, 654882000]],
+            ["c_1111222233334444", "Regular Chat", null, null, false]
+        ]
+    ]);
+    let (chats, unknown) = connectome_core::parse_gemini_chat_list(&payload);
+    assert!(unknown.is_empty());
+    assert_eq!(chats.len(), 2);
+    assert_eq!(chats[0].external_id, "caf1a1c29dc3ebad");
+    assert!(chats[0].is_pinned);
+    assert_eq!(chats[1].external_id, "1111222233334444");
+    assert!(!chats[1].is_pinned);
 }

@@ -7,7 +7,8 @@ pub mod sync;
 
 pub use error::CoreError;
 pub use export::{
-    MarkdownExportOptions, collect_branch_nodes, export_chat_to_file, export_chat_to_markdown,
+    MarkdownExportOptions, collect_branch_nodes, export_chat_to_file, export_chat_to_html,
+    export_chat_to_markdown, export_chat_to_markdown_with_images, export_chat_to_obsidian_zip,
 };
 pub use model::{
     AttachmentRef, ChatAnnotation, ChatDocument, ChatId, CURRENT_ANNOTATION_SCHEMA,
@@ -24,5 +25,6 @@ pub use parsers::{
 pub use storage::{ArchiveStore, validate_relative_path, write_atomic};
 pub use sync::{
     CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, MyActivityClient,
-    build_batchexecute_form_body, build_batchexecute_url, extract_wiz_global_data,
+    build_batchexecute_form_body, build_batchexecute_url, cleanup_node_attachments,
+    extract_wiz_global_data, store_downloaded_attachment,
 };

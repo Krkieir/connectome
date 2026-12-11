@@ -1,0 +1,298 @@
+import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  ImageDown,
+  Loader2,
+  Square,
+  X,
+  XCircle,
+} from "lucide-react";
+import type { GeminiSyncProgress } from "../api/types";
+
+const SYNC_STEPS = [
+  { key: "auth", label: "Сессия" },
+  { key: "listing", label: "Список" },
+  { key: "syncing", label: "Чаты" },
+  { key: "myactivity", label: "MyActivity" },
+  { key: "indexing", label: "Индекс" },
+] as const;
+
+function stepOrder(phase: string): number {
+  switch (phase) {
+    case "auth":
+      return 0;
+    case "listing":
+      return 1;
+    case "syncing":
+      return 2;
+    case "myactivity":
+      return 3;
+    case "indexing":
+      return 4;
+    case "done":
+      return 5;
+    default:
+      return -1;
+  }
+}
+
+function phaseTitle(progress: GeminiSyncProgress | null): string {
+  if (!progress) return "Запуск синхронизации...";
+  switch (progress.phase) {
+    case "auth":
+      return "Проверка сессии Google Gemini...";
+    case "listing":
+      return progress.current > 0
+        ? `Сбор списка чатов (найдено ${progress.current})`
+        : "Получение списка чатов...";
+    case "syncing":
+      return "Загрузка чатов и медиа";
+    case "myactivity":
+      return "Глубокая история MyActivity";
+    case "indexing":
+      return "Обновление поискового индекса и графа...";
+    case "done":
+      return "Синхронизация завершена";
+    case "cancelled":
+      return "Синхронизация отменена";
+    case "error":
+      return "Ошибка синхронизации";
+    default:
+      return progress.phase;
+  }
+}
+
+function formatDuration(totalSec: number): string {
+  const sec = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function SyncProgressPanel({
+  progress,
+  syncing,
+  compact = false,
+  onCancel,
+  onDismiss,
+}: {
+  progress: GeminiSyncProgress | null;
+  syncing: boolean;
+  compact?: boolean;
+  onCancel?: () => void;
+  onDismiss?: () => void;
+}) {
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState<number>(() => Date.now());
+  const [phaseBase, setPhaseBase] = useState<{
+    phase: string;
+    startedAt: number;
+    startCurrent: number;
+  } | null>(null);
+
+  const phase = progress?.phase ?? "auth";
+  const isTerminal = phase === "done" || phase === "cancelled" || phase === "error";
+  const isActive = syncing && !isTerminal;
+  const hasProgress = Boolean(progress);
+
+  useEffect(() => {
+    if (isActive) {
+      const ts = Date.now();
+      setStartedAt((prev) => prev ?? ts);
+      setNow(ts);
+      const id = window.setInterval(() => setNow(Date.now()), 1000);
+      return () => window.clearInterval(id);
+    }
+    if (!hasProgress && !syncing) {
+      setStartedAt(null);
+      setPhaseBase(null);
+    }
+    return undefined;
+  }, [isActive, hasProgress, syncing]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    if (phase === "auth" && (progress?.current ?? 0) === 0) {
+      setStartedAt(Date.now());
+      setPhaseBase(null);
+      return;
+    }
+    if (phase === "syncing" || phase === "myactivity") {
+      setPhaseBase((prev) => {
+        if (prev && prev.phase === phase) return prev;
+        return {
+          phase,
+          startedAt: Date.now(),
+          startCurrent: progress?.current ?? 0,
+        };
+      });
+    } else {
+      setPhaseBase(null);
+    }
+  }, [isActive, phase, progress?.current]);
+
+  if (!progress && !syncing) return null;
+
+  const current = progress?.current ?? 0;
+  const total = progress?.total ?? 0;
+  const pct =
+    phase === "done"
+      ? 100
+      : total > 0
+        ? Math.min(100, Math.round((current / total) * 100))
+        : 0;
+
+  const elapsedSec = startedAt ? Math.max(0, (now - startedAt) / 1000) : 0;
+  const phaseProcessed =
+    phaseBase && phaseBase.phase === phase
+      ? Math.max(0, current - phaseBase.startCurrent)
+      : 0;
+  const phaseElapsed =
+    phaseBase && phaseBase.phase === phase
+      ? Math.max(0, (now - phaseBase.startedAt) / 1000)
+      : 0;
+  const etaSec =
+    isActive &&
+    (phase === "syncing" || phase === "myactivity") &&
+    total > 0 &&
+    phaseProcessed > 0 &&
+    current < total &&
+    phaseElapsed >= 2
+      ? Math.round((phaseElapsed / phaseProcessed) * (total - current))
+      : null;
+
+  const activeStep = stepOrder(phase);
+
+  return (
+    <div className={`sync-progress-panel ${compact ? "compact" : ""} phase-${phase}`}>
+      <div className="sync-progress-header">
+        <div className="sync-progress-title-row">
+          {phase === "done" ? (
+            <CheckCircle2 size={15} className="sync-icon-ok" />
+          ) : phase === "error" ? (
+            <XCircle size={15} className="sync-icon-err" />
+          ) : phase === "cancelled" ? (
+            <AlertTriangle size={15} className="sync-icon-warn" />
+          ) : (
+            <Loader2 size={15} className="spin sync-icon-active" />
+          )}
+          <span className="sync-progress-title">{phaseTitle(progress)}</span>
+          {total > 0 && (
+            <span className="sync-progress-fraction">
+              {current} / {total} ({pct}%)
+            </span>
+          )}
+        </div>
+
+        <div className="sync-progress-actions">
+          {startedAt !== null && (
+            <span className="sync-progress-time" title="Прошедшее время и оценка остатка">
+              <Clock size={12} />
+              <span>{formatDuration(elapsedSec)}</span>
+              {etaSec !== null && <span>· ~{formatDuration(etaSec)}</span>}
+            </span>
+          )}
+          {isActive && onCancel && (
+            <button
+              type="button"
+              className="gem-icon-btn-xs"
+              onClick={onCancel}
+              title="Отменить синхронизацию"
+            >
+              <Square size={13} />
+            </button>
+          )}
+          {!isActive && onDismiss && (
+            <button
+              type="button"
+              className="gem-icon-btn-xs"
+              onClick={onDismiss}
+              title="Скрыть"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!compact && (
+        <div className="sync-steps-bar" aria-label="Этапы синхронизации">
+          {SYNC_STEPS.map((step, idx) => {
+            const state =
+              phase === "error" && activeStep === idx
+                ? "error"
+                : activeStep > idx || phase === "done"
+                  ? "done"
+                  : activeStep === idx
+                    ? "active"
+                    : "pending";
+            return (
+              <div key={step.key} className={`sync-step-pill ${state}`}>
+                <span className="sync-step-dot" />
+                <span>{step.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {(total > 0 || phase === "done" || isActive) && (
+        <div className="progress-bar-track">
+          <div
+            className={`progress-bar-fill ${isActive && total === 0 ? "indeterminate" : ""}`}
+            style={{ width: total > 0 || phase === "done" ? `${pct}%` : "35%" }}
+          />
+        </div>
+      )}
+
+      <div className="sync-stats-row">
+        {progress?.account_label && (
+          <span className="sync-stat-badge" title="Текущий аккаунт">
+            {progress.account_label}
+            {progress.account_index && progress.accounts_total
+              ? ` (${progress.account_index}/${progress.accounts_total})`
+              : ""}
+          </span>
+        )}
+        <span className="sync-stat-badge ok">
+          Новых: +{progress?.imported ?? 0}
+        </span>
+        {(progress?.updated ?? 0) > 0 && (
+          <span className="sync-stat-badge ok">
+            Обновлено: {progress?.updated ?? 0}
+          </span>
+        )}
+        {(progress?.unchanged ?? 0) > 0 && (
+          <span className="sync-stat-badge">
+            Без изменений: {progress?.unchanged ?? 0}
+          </span>
+        )}
+        <span className="sync-stat-badge media" title="Скачано изображений и вложений в полном размере">
+          <ImageDown size={11} />
+          <span>Картинки: {progress?.media_downloaded ?? 0}</span>
+        </span>
+        <span className="sync-stat-badge">
+          Пропущено: {progress?.skipped ?? 0}
+        </span>
+        <span className={`sync-stat-badge ${(progress?.errors ?? 0) > 0 ? "err" : ""}`}>
+          Ошибок: {progress?.errors ?? 0}
+        </span>
+        {progress?.chat_title && (
+          <span className="sync-current-chat" title={progress.chat_title}>
+            {progress.chat_title}
+          </span>
+        )}
+      </div>
+
+      {progress?.last_error && (
+        <div className="gem-sync-last-err">{progress.last_error}</div>
+      )}
+    </div>
+  );
+}

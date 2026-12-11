@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use connectome_core::{ArchiveStore, ChatAnnotation, ChatDocument, NodeId};
+use connectome_core::{ArchiveStore, ChatAnnotation, ChatDocument, NodeId, Role};
+use rayon::prelude::*;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -35,10 +36,44 @@ pub fn sync_from_archive(db: &IndexDb, store: &ArchiveStore) -> Result<SyncRepor
     let disk_chats = scan_json_dir(&chats_dir)?;
     let disk_anns = scan_json_dir(&anns_dir)?;
 
-    let mut conn = db.lock_conn()?;
-    let existing = load_cached_states(&conn)?;
+    let existing = {
+        let conn = db.lock_conn()?;
+        load_cached_states(&conn)?
+    };
     let mut report = SyncReport::default();
 
+    // Parse changed chat JSONs in parallel outside the SQLite transaction.
+    let changed_chats: Vec<(&String, &(PathBuf, i64, i64))> = disk_chats
+        .iter()
+        .filter(|(chat_id, (_, mtime_ns, size_bytes))| {
+            !existing
+                .get(*chat_id)
+                .is_some_and(|p| p.chat_mtime_ns == *mtime_ns && p.chat_size_bytes == *size_bytes)
+        })
+        .collect();
+    report.unchanged_chats += disk_chats.len() - changed_chats.len();
+
+    let parsed_chats: Vec<(String, i64, i64, ChatDocument)> = changed_chats
+        .par_iter()
+        .filter_map(|(chat_id, (path, mtime_ns, size_bytes))| {
+            let bytes = match fs::read(path) {
+                Ok(b) => b,
+                Err(err) => {
+                    warn!(path = %path.display(), "Skipping unreadable chat JSON: {err}");
+                    return None;
+                }
+            };
+            match serde_json::from_slice::<ChatDocument>(&bytes) {
+                Ok(doc) => Some(((*chat_id).clone(), *mtime_ns, *size_bytes, doc)),
+                Err(err) => {
+                    warn!(path = %path.display(), "Skipping invalid chat JSON: {err}");
+                    None
+                }
+            }
+        })
+        .collect();
+
+    let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
 
     // 1. Remove chats that no longer exist on disk
@@ -50,25 +85,8 @@ pub fn sync_from_archive(db: &IndexDb, store: &ArchiveStore) -> Result<SyncRepor
     }
 
     // 2. Insert or update chats
-    for (chat_id, (path, mtime_ns, size_bytes)) in &disk_chats {
+    for (chat_id, mtime_ns, size_bytes, doc) in &parsed_chats {
         let prev = existing.get(chat_id);
-        let stat_unchanged = prev
-            .is_some_and(|p| p.chat_mtime_ns == *mtime_ns && p.chat_size_bytes == *size_bytes);
-
-        if stat_unchanged {
-            report.unchanged_chats += 1;
-            continue;
-        }
-
-        let bytes = fs::read(path)?;
-        let doc: ChatDocument = match serde_json::from_slice(&bytes) {
-            Ok(d) => d,
-            Err(err) => {
-                warn!(path = %path.display(), "Skipping invalid chat JSON: {err}");
-                continue;
-            }
-        };
-
         let hash_unchanged = prev.is_some_and(|p| p.content_hash == doc.content_hash);
         if hash_unchanged {
             tx.execute(
@@ -79,7 +97,7 @@ pub fn sync_from_archive(db: &IndexDb, store: &ArchiveStore) -> Result<SyncRepor
             continue;
         }
 
-        upsert_chat_and_messages(&tx, &doc, *mtime_ns, *size_bytes)?;
+        upsert_chat_and_messages(&tx, doc, *mtime_ns, *size_bytes)?;
         report.added_or_updated_chats.push(chat_id.clone());
     }
 
@@ -173,7 +191,7 @@ fn upsert_chat_and_messages(
     );
     let title_norm = normalize_yo(&doc.title);
 
-    conn.execute(
+    let mut upsert_chat_stmt = conn.prepare_cached(
         "INSERT INTO chats (
             chat_id, external_id, provider, title, title_norm, model,
             created_at, updated_at, source_url, content_hash,
@@ -196,27 +214,28 @@ fn upsert_chat_and_messages(
             widget_count = excluded.widget_count,
             chat_mtime_ns = excluded.chat_mtime_ns,
             chat_size_bytes = excluded.chat_size_bytes",
-        params![
-            doc.id,
-            doc.external_id,
-            doc.provider.as_str(),
-            doc.title,
-            title_norm,
-            doc.model,
-            doc.created_at.to_rfc3339(),
-            doc.updated_at.to_rfc3339(),
-            doc.source_url,
-            doc.content_hash,
-            is_pinned,
-            message_count,
-            attachment_count,
-            widget_count,
-            mtime_ns,
-            size_bytes,
-        ],
     )?;
+    upsert_chat_stmt.execute(params![
+        doc.id,
+        doc.external_id,
+        doc.provider.as_str(),
+        doc.title,
+        title_norm,
+        doc.model,
+        doc.created_at.to_rfc3339(),
+        doc.updated_at.to_rfc3339(),
+        doc.source_url,
+        doc.content_hash,
+        is_pinned,
+        message_count,
+        attachment_count,
+        widget_count,
+        mtime_ns,
+        size_bytes,
+    ])?;
 
-    conn.execute("DELETE FROM messages WHERE chat_id = ?1", [&doc.id])?;
+    let mut del_msg_stmt = conn.prepare_cached("DELETE FROM messages WHERE chat_id = ?1")?;
+    del_msg_stmt.execute([&doc.id])?;
 
     let active_branch = compute_active_branch_set(doc);
     let mut stmt = conn.prepare_cached(
@@ -232,10 +251,12 @@ fn upsert_chat_and_messages(
         let thinking = node.thinking.as_deref().unwrap_or("");
         let thinking_norm = normalize_yo(thinking);
         let content_norm = normalize_yo(&node.content_md);
-        let role_str = serde_json::to_value(node.role)?
-            .as_str()
-            .unwrap_or("assistant")
-            .to_string();
+        let role_str = match node.role {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+            Role::System => "system",
+            Role::Tool => "tool",
+        };
 
         stmt.execute(params![
             doc.id,
@@ -273,8 +294,9 @@ fn apply_annotation(
              notes_md = ?3,
              notes_md_norm = ?4,
              ann_mtime_ns = ?5,
-             ann_size_bytes = ?6
-         WHERE chat_id = ?7",
+             ann_size_bytes = ?6,
+             is_pinned = MAX(is_pinned, ?7)
+         WHERE chat_id = ?8",
         params![
             ann.custom_title,
             custom_title_norm,
@@ -282,6 +304,7 @@ fn apply_annotation(
             notes_norm,
             mtime_ns,
             size_bytes,
+            i64::from(ann.is_pinned()),
             ann.chat_id,
         ],
     )?;

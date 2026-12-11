@@ -234,15 +234,27 @@ impl IndexDb {
         Ok(())
     }
 
-    /// Returns `(chat_id -> (updated_at_rfc3339, is_pinned))` for fast O(1) incremental sync checks.
-    pub fn get_chat_sync_markers(&self) -> Result<HashMap<String, (String, bool)>, IndexError> {
+    /// Returns `(chat_id -> ChatSyncMarker)` for fast O(1) incremental & diff sync checks.
+    pub fn get_chat_sync_markers(&self) -> Result<HashMap<String, ChatSyncMarker>, IndexError> {
         let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare("SELECT chat_id, updated_at, is_pinned FROM chats")?;
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, updated_at, is_pinned, title, content_hash FROM chats",
+        )?;
         let rows = stmt.query_map([], |r| {
             let id: String = r.get(0)?;
             let updated_at: String = r.get(1)?;
             let pinned: i64 = r.get(2)?;
-            Ok((id, (updated_at, pinned != 0)))
+            let title: String = r.get(3)?;
+            let content_hash: String = r.get(4)?;
+            Ok((
+                id,
+                ChatSyncMarker {
+                    updated_at,
+                    is_pinned: pinned != 0,
+                    title,
+                    content_hash,
+                },
+            ))
         })?;
         let mut map = HashMap::new();
         for row in rows {
@@ -251,6 +263,48 @@ impl IndexDb {
         }
         Ok(map)
     }
+
+    /// Returns lightweight headers for all chats that have at least one attachment.
+    pub fn list_chats_with_attachments(&self) -> Result<Vec<ChatMediaHeader>, IndexError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, title, custom_title, provider, updated_at
+             FROM chats
+             WHERE attachment_count > 0
+             ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ChatMediaHeader {
+                chat_id: r.get(0)?,
+                title: r.get(1)?,
+                custom_title: r.get(2)?,
+                provider: r.get(3)?,
+                updated_at: r.get(4)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatMediaHeader {
+    pub chat_id: String,
+    pub title: String,
+    pub custom_title: Option<String>,
+    pub provider: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChatSyncMarker {
+    pub updated_at: String,
+    pub is_pinned: bool,
+    pub title: String,
+    pub content_hash: String,
 }
 
 fn apply_pragmas(conn: &Connection) -> Result<(), IndexError> {
@@ -258,6 +312,8 @@ fn apply_pragmas(conn: &Connection) -> Result<(), IndexError> {
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
          PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -16000;
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(())

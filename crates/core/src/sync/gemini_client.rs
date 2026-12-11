@@ -229,6 +229,49 @@ impl GeminiSyncClient {
     {
         let mut all_chats = Vec::new();
         let mut seen_ids = HashSet::new();
+
+        // 1. Fetch pinned chats first ([page_size, cursor, [1, null, 1]])
+        let mut pinned_cursor: Option<String> = None;
+        let mut seen_pinned_cursors = HashSet::new();
+        for _pinned_page in 0..20 {
+            let payload = match &pinned_cursor {
+                Some(c) => json!([100, c, [1, null, 1]]),
+                None => json!([100, null, [1, null, 1]]),
+            };
+            let Ok(raw_text) = self.post_batchexecute("MaZiqc", &payload, tokens).await else {
+                break;
+            };
+            let parsed = parse_batchexecute_response(&raw_text);
+            let mut next_pinned_cursor: Option<String> = None;
+            let mut found_pinned = 0usize;
+            for frame in parsed {
+                if frame.rpc_id == "MaZiqc" && !frame.payload.is_null() {
+                    let (chats, _) = parse_gemini_chat_list(&frame.payload);
+                    for mut c in chats {
+                        c.is_pinned = true;
+                        if seen_ids.insert(c.external_id.clone()) {
+                            all_chats.push(c);
+                            found_pinned += 1;
+                        }
+                    }
+                    if let Some(arr) = frame.payload.as_array()
+                        && let Some(next_c) = arr.get(1).and_then(Value::as_str)
+                        && !next_c.is_empty()
+                    {
+                        next_pinned_cursor = Some(next_c.to_string());
+                    }
+                }
+            }
+            if found_pinned > 0 {
+                on_progress(all_chats.len());
+            }
+            match next_pinned_cursor {
+                Some(c) if seen_pinned_cursors.insert(c.clone()) => pinned_cursor = Some(c),
+                _ => break,
+            }
+        }
+
+        // 2. Fetch regular (unpinned) chats ([page_size, cursor, [0, null, 1]])
         let mut cursor: Option<String> = start_cursor;
 
         let mut seen_cursors = HashSet::new();
@@ -327,7 +370,7 @@ impl GeminiSyncClient {
                 _ => break,
             }
 
-            tokio::time::sleep(Duration::from_millis(550)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
 
         Ok(all_chats)
@@ -356,6 +399,16 @@ impl GeminiSyncClient {
     }
 
     pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
+        let full_url = super::normalize_full_size_media_url(url);
+        if full_url != url {
+            if let Ok(res) = self.download_attachment_raw(&full_url).await {
+                return Ok(res);
+            }
+        }
+        self.download_attachment_raw(url).await
+    }
+
+    async fn download_attachment_raw(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
         let mut current_url = url.to_string();
 
         for _ in 0..6 {
@@ -364,7 +417,10 @@ impl GeminiSyncClient {
 
             let mut req = self.http_media.get(parsed.clone());
             if let Some(host) = parsed.host_str()
-                && (host == "google.com" || host.ends_with(".google.com"))
+                && (host == "google.com"
+                    || host.ends_with(".google.com")
+                    || host == "googleusercontent.com"
+                    || host.ends_with(".googleusercontent.com"))
                 && !self.google_cookies.is_empty()
                 && let Ok(val) = HeaderValue::from_str(&self.google_cookies)
             {
@@ -401,12 +457,8 @@ impl GeminiSyncClient {
                 .unwrap_or("application/octet-stream")
                 .trim()
                 .to_string();
-            if mime == "application/protobuf" || mime == "application/x-protobuf" {
-                return Err(CoreError::Sync(format!(
-                    "Внутренний protobuf-объект пропущен: {url}"
-                )));
-            }
             let bytes = resp.bytes().await?.to_vec();
+            super::validate_media_response(&current_url, &mime, &bytes)?;
             return Ok((bytes, mime));
         }
 

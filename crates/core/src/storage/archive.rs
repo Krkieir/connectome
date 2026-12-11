@@ -67,11 +67,33 @@ impl ArchiveStore {
         write_atomic(&self.root.join("manifest.json"), &bytes)
     }
 
+    pub fn read_chat(&self, chat_id: &str) -> Result<Option<ChatDocument>, CoreError> {
+        let rel = format!("chats/{chat_id}.json");
+        let path = self.resolve_safe(&rel)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path)?;
+        let chat = serde_json::from_slice(&bytes)?;
+        Ok(Some(chat))
+    }
+
     pub fn write_chat(&self, chat: &ChatDocument) -> Result<(), CoreError> {
         let rel = format!("chats/{}.json", chat.id);
         let path = self.resolve_safe(&rel)?;
         let bytes = serde_json::to_vec_pretty(chat)?;
         write_atomic(&path, &bytes)
+    }
+
+    pub fn read_annotation(&self, chat_id: &str) -> Result<Option<ChatAnnotation>, CoreError> {
+        let rel = format!("annotations/{chat_id}.json");
+        let path = self.resolve_safe(&rel)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path)?;
+        let ann = serde_json::from_slice(&bytes)?;
+        Ok(Some(ann))
     }
 
     pub fn write_annotation(&self, ann: &ChatAnnotation) -> Result<(), CoreError> {

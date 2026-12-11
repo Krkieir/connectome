@@ -213,6 +213,20 @@ async fn server_rest_auth_cors_media_sse_and_spa() {
             .contains("text/event-stream")
     );
 
+    // 6b. GET /api/v1/media
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/media")
+                .header(AUTHORIZATION, "Bearer test-secret-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
     // 7. Embedded SPA static fallback
     let resp = app
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())

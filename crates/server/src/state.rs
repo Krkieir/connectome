@@ -8,7 +8,7 @@ use connectome_widgets::WidgetServerHandle;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, RwLock};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GeminiSyncProgress {
     pub phase: String,
     pub current: usize,
@@ -17,6 +17,20 @@ pub struct GeminiSyncProgress {
     pub imported: usize,
     pub skipped: usize,
     pub errors: usize,
+    #[serde(default)]
+    pub media_downloaded: usize,
+    #[serde(default)]
+    pub updated: usize,
+    #[serde(default)]
+    pub unchanged: usize,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    #[serde(default)]
+    pub account_index: Option<usize>,
+    #[serde(default)]
+    pub accounts_total: Option<usize>,
     pub last_error: Option<String>,
 }
 

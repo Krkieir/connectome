@@ -11,9 +11,9 @@ use connectome_core::{
     write_atomic,
 };
 use connectome_index::{
-    ChatSummaryItem, GraphConfig, GraphData, IndexUpdateEvent, SearchHit, SearchQuery, SyncReport,
-    TagCount, get_graph as query_graph, rebuild_graph_edges, search_archive as query_search,
-    sync_from_archive,
+    ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexUpdateEvent, SearchHit, SearchQuery,
+    StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph as query_graph,
+    list_media_items, rebuild_graph_edges, search_archive as query_search, sync_from_archive,
 };
 use connectome_widgets::VendorHarvester;
 use chrono::Utc;
@@ -404,6 +404,17 @@ pub async fn get_graph(
 }
 
 #[tauri::command]
+pub async fn get_archive_stats_cmd(
+    query: StatsQuery,
+    state: State<'_, AppState>,
+) -> Result<ArchiveStats, String> {
+    let db = state.runtime.read().await.db.clone();
+    tokio::task::spawn_blocking(move || get_archive_stats(&db, &query).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn rebuild_graph(state: State<'_, AppState>) -> Result<usize, String> {
     let (db, store) = {
         let rt = state.runtime.read().await;
@@ -418,6 +429,22 @@ pub async fn rebuild_graph(state: State<'_, AppState>) -> Result<usize, String> 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_media(
+    state: State<'_, AppState>,
+) -> Result<Vec<connectome_index::MediaItem>, String> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        let Some(store) = rt.store.clone() else {
+            return Ok(Vec::new());
+        };
+        (rt.db.clone(), store)
+    };
+    tokio::task::spawn_blocking(move || list_media_items(&db, &store).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -461,7 +488,7 @@ pub struct GeminiAuthStatus {
     pub has_webview_cookies: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct GeminiSyncProgress {
     pub phase: String,
     pub current: usize,
@@ -470,7 +497,22 @@ pub struct GeminiSyncProgress {
     pub imported: usize,
     pub skipped: usize,
     pub errors: usize,
+    #[serde(default)]
+    pub media_downloaded: usize,
+    #[serde(default)]
+    pub updated: usize,
+    #[serde(default)]
+    pub unchanged: usize,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
+    #[serde(default)]
+    pub account_index: Option<usize>,
+    #[serde(default)]
+    pub accounts_total: Option<usize>,
     pub last_error: Option<String>,
+        ..Default::default()
 }
 
 #[tauri::command]
@@ -1050,11 +1092,37 @@ pub async fn toggle_pin_chat(
     state: State<'_, AppState>,
     app: AppHandle,
 ) -> Result<(), String> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let cid = chat_id.clone();
-    tokio::task::spawn_blocking(move || db.set_chat_pinned(&cid, pinned).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())??;
+    tokio::task::spawn_blocking(move || {
+        let mut ann = store.read_annotation(&cid).ok().flatten().unwrap_or_else(|| {
+            connectome_core::ChatAnnotation {
+                schema_version: connectome_core::CURRENT_ANNOTATION_SCHEMA,
+                chat_id: cid.clone(),
+                custom_title: None,
+                tags: Vec::new(),
+                pinned: false,
+                remote_pinned: false,
+                pinned_node_ids: Vec::new(),
+                notes_md: String::new(),
+                manual_links: Vec::new(),
+                updated_at: Utc::now(),
+            }
+        });
+        ann.pinned = pinned;
+        if !pinned {
+            ann.remote_pinned = false;
+        }
+        ann.updated_at = Utc::now();
+        store.write_annotation(&ann).map_err(|e| e.to_string())?;
+        db.set_chat_pinned(&cid, ann.is_pinned())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
 
     let _ = app.emit(
         "archive-updated",
@@ -1139,7 +1207,9 @@ pub async fn start_gemini_sync(
         imported: 0,
         skipped: 0,
         errors: 0,
+        media_downloaded: 0,
         last_error: None,
+        ..Default::default()
     });
 
     let tokens = std::sync::Arc::new(client.fetch_session_tokens().await.map_err(|e| e.to_string())?);
@@ -1152,7 +1222,9 @@ pub async fn start_gemini_sync(
         imported: 0,
         skipped: 0,
         errors: 0,
+        media_downloaded: 0,
         last_error: None,
+        ..Default::default()
     });
 
     let summaries = client
@@ -1165,7 +1237,9 @@ pub async fn start_gemini_sync(
                 imported: 0,
                 skipped: 0,
                 errors: 0,
+                media_downloaded: 0,
                 last_error: None,
+        ..Default::default()
             });
         })
         .await
@@ -1180,6 +1254,7 @@ pub async fn start_gemini_sync(
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
+    let mut media_downloaded = 0usize;
     let mut last_error: Option<String> = None;
     let mut updated_ids = Vec::new();
     let mut known_chat_ids: std::collections::HashSet<String> =
@@ -1188,16 +1263,36 @@ pub async fn start_gemini_sync(
     let mut to_fetch = Vec::new();
     for (idx, summary) in summaries.iter().enumerate() {
         let chat_id = format!("gemini_{}", summary.external_id);
+        let existing_ann = store.read_annotation(&chat_id).ok().flatten();
+        if existing_ann.is_some() || summary.is_pinned {
+            let mut ann = existing_ann.unwrap_or_else(|| connectome_core::ChatAnnotation {
+                schema_version: connectome_core::CURRENT_ANNOTATION_SCHEMA,
+                chat_id: chat_id.clone(),
+                custom_title: None,
+                tags: Vec::new(),
+                pinned: false,
+                remote_pinned: false,
+                pinned_node_ids: Vec::new(),
+                notes_md: String::new(),
+                manual_links: Vec::new(),
+                updated_at: Utc::now(),
+            });
+            if ann.remote_pinned != summary.is_pinned {
+                ann.remote_pinned = summary.is_pinned;
+                ann.updated_at = Utc::now();
+                if store.write_annotation(&ann).is_ok() {
+                    let _ = db.set_chat_pinned(&chat_id, ann.is_pinned());
+                    updated_ids.push(chat_id.clone());
+                }
+            }
+        }
         if !full_resync
-            && let Some((existing_updated_str, existing_pinned)) = existing_markers.get(&chat_id)
+            && let Some(marker) = existing_markers.get(&chat_id)
+            && !(!summary.title.is_empty() && summary.title != marker.title)
             && let Some(remote_updated) = summary.updated_at
-            && let Ok(existing_updated) = chrono::DateTime::parse_from_rfc3339(existing_updated_str)
+            && let Ok(existing_updated) = chrono::DateTime::parse_from_rfc3339(&marker.updated_at)
             && existing_updated.with_timezone(&Utc) >= remote_updated
         {
-            if summary.is_pinned && !*existing_pinned {
-                let _ = db.set_chat_pinned(&chat_id, true);
-                updated_ids.push(chat_id);
-            }
             skipped += 1;
             continue;
         }
@@ -1213,14 +1308,103 @@ pub async fn start_gemini_sync(
             imported,
             skipped,
             errors,
+            media_downloaded,
             last_error: None,
+        ..Default::default()
         });
     }
 
-    const CONCURRENCY: usize = 5;
+    const CONCURRENCY: usize = 12;
+    const MEDIA_CONCURRENCY: usize = 6;
     let mut auth_aborted = false;
-    for chunk in to_fetch.chunks(CONCURRENCY) {
+    let mut fetch_iter = to_fetch.into_iter();
+    let mut join_set = tokio::task::JoinSet::new();
+
+    let spawn_chat = |join_set: &mut tokio::task::JoinSet<_>, summary: connectome_core::GeminiChatSummary| {
+        let client_c = client.clone();
+        let tokens_c = tokens.clone();
+        let index_map_c = index_map.clone();
+        let store_c = store.clone();
+        join_set.spawn(async move {
+            let chat_id = format!("gemini_{}", summary.external_id);
+            let mut doc = client_c
+                .fetch_chat(
+                    &tokens_c,
+                    &summary.external_id,
+                    Some(&summary.title),
+                    &index_map_c,
+                )
+                .await
+                .map_err(|e| (summary.title.clone(), e))?;
+
+            let chat_media_count = connectome_core::sync::download_doc_attachments(
+                &store_c,
+                &mut doc,
+                MEDIA_CONCURRENCY,
+                |url| {
+                    let c = client_c.clone();
+                    async move { c.download_attachment(&url).await }
+                },
+            )
+            .await;
+
+            if summary.is_pinned {
+                let mut meta = doc.metadata.as_object().cloned().unwrap_or_default();
+                meta.insert("gemini_pinned".to_string(), serde_json::Value::Bool(true));
+                doc.metadata = serde_json::Value::Object(meta);
+            }
+
+            if let Err(err) = doc.refresh_content_hash() {
+                warn!(chat_id, "Failed to hash chat: {err}");
+            }
+            store_c
+                .write_chat(&doc)
+                .map_err(|e| (summary.title.clone(), e))?;
+            Ok::<(String, String, usize), (String, connectome_core::CoreError)>((
+                chat_id,
+                summary.title,
+                chat_media_count,
+            ))
+        });
+    };
+
+    for _ in 0..CONCURRENCY {
         if state.sync_cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some((_, summary)) = fetch_iter.next() else {
+            break;
+        };
+        spawn_chat(&mut join_set, summary);
+    }
+
+    let mut completed_since_emit = 0usize;
+    while let Some(res) = join_set.join_next().await {
+        let mut last_title: Option<String> = None;
+        match res {
+            Ok(Ok((chat_id, title, chat_media))) => {
+                imported += 1;
+                media_downloaded += chat_media;
+                known_chat_ids.insert(chat_id.clone());
+                updated_ids.push(chat_id);
+                last_title = Some(title);
+            }
+            Ok(Err((title, err))) => {
+                errors += 1;
+                last_title = Some(title);
+                last_error = Some(err.to_string());
+                if matches!(err, connectome_core::CoreError::Auth(_)) {
+                    auth_aborted = true;
+                }
+            }
+            Err(join_err) => {
+                errors += 1;
+                last_error = Some(join_err.to_string());
+            }
+        }
+
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            join_set.abort_all();
             let cancelled = GeminiSyncProgress {
                 phase: "cancelled".to_string(),
                 current: skipped + imported + errors,
@@ -1229,119 +1413,42 @@ pub async fn start_gemini_sync(
                 imported,
                 skipped,
                 errors,
+                media_downloaded,
                 last_error: last_error.clone(),
+                ..Default::default()
             };
             emit_progress(&cancelled);
             return Ok(cancelled);
         }
 
-        let mut join_set = tokio::task::JoinSet::new();
-        for (_, summary) in chunk {
-            let client_c = client.clone();
-            let tokens_c = tokens.clone();
-            let index_map_c = index_map.clone();
-            let store_c = store.clone();
-            let summary_c = summary.clone();
-            join_set.spawn(async move {
-                let chat_id = format!("gemini_{}", summary_c.external_id);
-                let mut doc = client_c
-                    .fetch_chat(
-                        &tokens_c,
-                        &summary_c.external_id,
-                        Some(&summary_c.title),
-                        &index_map_c,
-                    )
-                    .await
-                    .map_err(|e| (summary_c.title.clone(), e))?;
+        if !auth_aborted {
+            if let Some((_, summary)) = fetch_iter.next() {
+                spawn_chat(&mut join_set, summary);
+            }
+        } else {
+            join_set.abort_all();
+        }
 
-                for node in doc.nodes.values_mut() {
-                    for att in &mut node.attachments {
-                        if att.relative_path.starts_with("http://")
-                            || att.relative_path.starts_with("https://")
-                        {
-                            let remote_url = att.relative_path.clone();
-                            if let Ok((bytes, mime)) =
-                                client_c.download_attachment(&remote_url).await
-                            {
-                                let sha = hex::encode(Sha256::digest(&bytes));
-                                let ext = mime
-                                    .split('/')
-                                    .nth(1)
-                                    .and_then(|s| s.split('+').next())
-                                    .unwrap_or("bin");
-                                let rel = format!("assets/media/{sha}.{ext}");
-                                if let Ok(dest) = store_c.resolve_safe(&rel) {
-                                    if !dest.exists() {
-                                        let _ = write_atomic(&dest, &bytes);
-                                    }
-                                    att.sha256 = sha;
-                                    att.mime_type = mime;
-                                    att.size_bytes = bytes.len() as u64;
-                                    att.relative_path = rel;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if summary_c.is_pinned {
-                    let mut meta = doc.metadata.as_object().cloned().unwrap_or_default();
-                    meta.insert("gemini_pinned".to_string(), serde_json::Value::Bool(true));
-                    doc.metadata = serde_json::Value::Object(meta);
-                }
-
-                if let Err(err) = doc.refresh_content_hash() {
-                    warn!(chat_id, "Failed to hash chat: {err}");
-                }
-                store_c
-                    .write_chat(&doc)
-                    .map_err(|e| (summary_c.title.clone(), e))?;
-                Ok::<(String, String), (String, connectome_core::CoreError)>((
-                    chat_id,
-                    summary_c.title,
-                ))
+        completed_since_emit += 1;
+        if completed_since_emit >= 4 || join_set.is_empty() {
+            completed_since_emit = 0;
+            emit_progress(&GeminiSyncProgress {
+                phase: "syncing".to_string(),
+                current: (skipped + imported + errors).min(total),
+                total,
+                chat_title: last_title,
+                imported,
+                skipped,
+                errors,
+                media_downloaded,
+                last_error: last_error.clone(),
+                ..Default::default()
             });
         }
-
-        let mut last_title: Option<String> = None;
-        while let Some(res) = join_set.join_next().await {
-            match res {
-                Ok(Ok((chat_id, title))) => {
-                    imported += 1;
-                    known_chat_ids.insert(chat_id.clone());
-                    updated_ids.push(chat_id);
-                    last_title = Some(title);
-                }
-                Ok(Err((title, err))) => {
-                    errors += 1;
-                    last_title = Some(title);
-                    last_error = Some(err.to_string());
-                    if matches!(err, connectome_core::CoreError::Auth(_)) {
-                        auth_aborted = true;
-                    }
-                }
-                Err(join_err) => {
-                    errors += 1;
-                    last_error = Some(join_err.to_string());
-                }
-            }
-        }
-
-        emit_progress(&GeminiSyncProgress {
-            phase: "syncing".to_string(),
-            current: (skipped + imported + errors).min(total),
-            total,
-            chat_title: last_title,
-            imported,
-            skipped,
-            errors,
-            last_error: last_error.clone(),
-        });
 
         if auth_aborted {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(120)).await;
     }
 
     // Phase 2 (integrated): deep history via MyActivity (for >900 chats and media)
@@ -1354,7 +1461,9 @@ pub async fn start_gemini_sync(
             imported,
             skipped,
             errors,
+            media_downloaded,
             last_error: last_error.clone(),
+        ..Default::default()
         });
 
         match ensure_myactivity_cookies(&app, &local_cache_dir).await {
@@ -1411,73 +1520,64 @@ pub async fn start_gemini_sync(
                             }
                         }
 
-                        for chunk in missing_gemini.chunks(CONCURRENCY) {
-                            if state.sync_cancel.load(Ordering::Relaxed) {
-                                break;
-                            }
+                        if !missing_gemini.is_empty() {
+                            let mut iter = missing_gemini.into_iter();
                             let mut join_set = tokio::task::JoinSet::new();
-                            for (cid, title) in chunk {
+
+                            let spawn_missing = |join_set: &mut tokio::task::JoinSet<_>, cid: String, title: String| {
                                 let client_c = client.clone();
                                 let tokens_c = tokens.clone();
                                 let index_map_c = index_map.clone();
                                 let store_c = store.clone();
-                                let cid_c = cid.clone();
-                                let title_c = title.clone();
                                 join_set.spawn(async move {
                                     let mut full_doc = client_c
                                         .fetch_chat(
                                             &tokens_c,
-                                            &cid_c,
-                                            Some(&title_c),
+                                            &cid,
+                                            Some(&title),
                                             &index_map_c,
                                         )
                                         .await
-                                        .map_err(|e| (cid_c.clone(), e.to_string()))?;
+                                        .map_err(|e| (cid.clone(), e.to_string()))?;
 
-                                    for node in full_doc.nodes.values_mut() {
-                                        for att in &mut node.attachments {
-                                            if att.relative_path.starts_with("http://")
-                                                || att.relative_path.starts_with("https://")
-                                            {
-                                                let url = att.relative_path.clone();
-                                                if let Ok((bytes, mime)) =
-                                                    client_c.download_attachment(&url).await
-                                                {
-                                                    let sha = hex::encode(Sha256::digest(&bytes));
-                                                    let ext = mime
-                                                        .split('/')
-                                                        .nth(1)
-                                                        .and_then(|s| s.split('+').next())
-                                                        .unwrap_or("bin");
-                                                    let rel = format!("assets/media/{sha}.{ext}");
-                                                    if let Ok(dest) = store_c.resolve_safe(&rel) {
-                                                        if !dest.exists() {
-                                                            let _ = write_atomic(&dest, &bytes);
-                                                        }
-                                                        att.sha256 = sha;
-                                                        att.mime_type = mime;
-                                                        att.size_bytes = bytes.len() as u64;
-                                                        att.relative_path = rel;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    let chat_media_count = connectome_core::sync::download_doc_attachments(
+                                        &store_c,
+                                        &mut full_doc,
+                                        MEDIA_CONCURRENCY,
+                                        |url| {
+                                            let c = client_c.clone();
+                                            async move { c.download_attachment(&url).await }
+                                        },
+                                    )
+                                    .await;
+
                                     let _ = full_doc.refresh_content_hash();
                                     store_c
                                         .write_chat(&full_doc)
-                                        .map_err(|e| (cid_c.clone(), e.to_string()))?;
-                                    Ok::<(String, String), (String, String)>((
-                                        cid_c,
+                                        .map_err(|e| (cid.clone(), e.to_string()))?;
+                                    Ok::<(String, String, usize), (String, String)>((
+                                        cid,
                                         full_doc.id,
+                                        chat_media_count,
                                     ))
                                 });
+                            };
+
+                            for _ in 0..CONCURRENCY {
+                                if state.sync_cancel.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let Some((cid, title)) = iter.next() else {
+                                    break;
+                                };
+                                spawn_missing(&mut join_set, cid, title);
                             }
 
                             while let Some(res) = join_set.join_next().await {
                                 match res {
-                                    Ok(Ok((_cid, full_id))) => {
+                                    Ok(Ok((_cid, full_id, chat_media))) => {
                                         imported += 1;
+                                        media_downloaded += chat_media;
                                         known_chat_ids.insert(full_id.clone());
                                         updated_ids.push(full_id);
                                     }
@@ -1486,8 +1586,15 @@ pub async fn start_gemini_sync(
                                     }
                                     Err(_) => {}
                                 }
+                                if !state.sync_cancel.load(Ordering::Relaxed) {
+                                    if let Some((cid, title)) = iter.next() {
+                                        spawn_missing(&mut join_set, cid, title);
+                                    }
+                                } else {
+                                    join_set.abort_all();
+                                    break;
+                                }
                             }
-                            tokio::time::sleep(Duration::from_millis(100)).await;
                         }
 
                         // Fallback to MyActivity card only for entries whose gemini_chat_id was absent or failed
@@ -1516,26 +1623,19 @@ pub async fn start_gemini_sync(
                                         let url = att.relative_path.clone();
                                         if let Ok((bytes, mime)) =
                                             myact_client.download_media(&url).await
+                                            && connectome_core::store_downloaded_attachment(
+                                                &store,
+                                                att,
+                                                &bytes,
+                                                mime,
+                                            )
+                                            .is_ok()
                                         {
-                                            let sha = hex::encode(Sha256::digest(&bytes));
-                                            let ext = mime
-                                                .split('/')
-                                                .nth(1)
-                                                .and_then(|s| s.split('+').next())
-                                                .unwrap_or("bin");
-                                            let rel = format!("assets/media/{sha}.{ext}");
-                                            if let Ok(dest) = store.resolve_safe(&rel) {
-                                                if !dest.exists() {
-                                                    let _ = write_atomic(&dest, &bytes);
-                                                }
-                                                att.sha256 = sha;
-                                                att.mime_type = mime;
-                                                att.size_bytes = bytes.len() as u64;
-                                                att.relative_path = rel;
-                                            }
+                                            media_downloaded += 1;
                                         }
                                     }
                                 }
+                                connectome_core::cleanup_node_attachments(&mut node.attachments);
                             }
                             let _ = doc.refresh_content_hash();
                             if store.write_chat(&doc).is_ok() {
@@ -1555,14 +1655,16 @@ pub async fn start_gemini_sync(
                             imported,
                             skipped,
                             errors,
+                            media_downloaded,
                             last_error: last_error.clone(),
+        ..Default::default()
                         });
 
                         match next_cursor {
                             Some(c) if seen_cursors.insert(c.clone()) => cursor = Some(c),
                             _ => break,
                         }
-                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        tokio::time::sleep(Duration::from_millis(50)).await;
                     }
                 }
             }
@@ -1599,6 +1701,7 @@ pub async fn start_gemini_sync(
         imported,
         skipped,
         errors,
+        media_downloaded,
         last_error,
     };
     emit_progress(&done);
@@ -1656,7 +1759,9 @@ pub async fn start_myactivity_sync(
         imported: 0,
         skipped: 0,
         errors: 0,
+        media_downloaded: 0,
         last_error: None,
+        ..Default::default()
     });
 
     let cookie_header = ensure_myactivity_cookies(&app, &local_cache_dir).await?;
@@ -1669,7 +1774,9 @@ pub async fn start_myactivity_sync(
         imported: 0,
         skipped: 0,
         errors: 0,
+        media_downloaded: 0,
         last_error: None,
+        ..Default::default()
     });
 
     let mut client = MyActivityClient::new(&cookie_header).map_err(|e| e.to_string())?;
@@ -1698,6 +1805,7 @@ pub async fn start_myactivity_sync(
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
+    let mut media_downloaded = 0usize;
     let mut updated_ids = Vec::new();
     let mut total_seen = 0usize;
 
@@ -1754,26 +1862,19 @@ pub async fn start_myactivity_sync(
                                         let url = att.relative_path.clone();
                                         if let Ok((bytes, mime)) =
                                             g_client.download_attachment(&url).await
+                                            && connectome_core::store_downloaded_attachment(
+                                                &store,
+                                                att,
+                                                &bytes,
+                                                mime,
+                                            )
+                                            .is_ok()
                                         {
-                                            let sha = hex::encode(Sha256::digest(&bytes));
-                                            let ext = mime
-                                                .split('/')
-                                                .nth(1)
-                                                .and_then(|s| s.split('+').next())
-                                                .unwrap_or("bin");
-                                            let rel = format!("assets/media/{sha}.{ext}");
-                                            if let Ok(dest) = store.resolve_safe(&rel) {
-                                                if !dest.exists() {
-                                                    let _ = write_atomic(&dest, &bytes);
-                                                }
-                                                att.sha256 = sha;
-                                                att.mime_type = mime;
-                                                att.size_bytes = bytes.len() as u64;
-                                                att.relative_path = rel;
-                                            }
+                                            media_downloaded += 1;
                                         }
                                     }
                                 }
+                                connectome_core::cleanup_node_attachments(&mut node.attachments);
                             }
                             let _ = full_doc.refresh_content_hash();
                             if let Err(err) = store.write_chat(&full_doc) {
@@ -1816,26 +1917,20 @@ pub async fn start_myactivity_sync(
                         || att.relative_path.starts_with("https://")
                     {
                         let url = att.relative_path.clone();
-                        if let Ok((bytes, mime)) = client.download_media(&url).await {
-                            let sha = hex::encode(Sha256::digest(&bytes));
-                            let ext = mime
-                                .split('/')
-                                .nth(1)
-                                .and_then(|s| s.split('+').next())
-                                .unwrap_or("bin");
-                            let rel = format!("assets/media/{sha}.{ext}");
-                            if let Ok(dest) = store.resolve_safe(&rel) {
-                                if !dest.exists() {
-                                    let _ = write_atomic(&dest, &bytes);
-                                }
-                                att.sha256 = sha;
-                                att.mime_type = mime;
-                                att.size_bytes = bytes.len() as u64;
-                                att.relative_path = rel;
-                            }
+                        if let Ok((bytes, mime)) = client.download_media(&url).await
+                            && connectome_core::store_downloaded_attachment(
+                                &store,
+                                att,
+                                &bytes,
+                                mime,
+                            )
+                            .is_ok()
+                        {
+                            media_downloaded += 1;
                         }
                     }
                 }
+                connectome_core::cleanup_node_attachments(&mut node.attachments);
             }
             let _ = doc.refresh_content_hash();
 
@@ -1856,7 +1951,9 @@ pub async fn start_myactivity_sync(
             imported,
             skipped,
             errors,
+            media_downloaded,
             last_error: None,
+        ..Default::default()
         });
 
         match next_cursor {
@@ -1896,7 +1993,9 @@ pub async fn start_myactivity_sync(
         imported,
         skipped,
         errors,
+        media_downloaded,
         last_error: None,
+        ..Default::default()
     };
     emit_progress(&done);
     Ok(done)

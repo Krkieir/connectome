@@ -67,6 +67,8 @@ export interface ChatAnnotation {
   chat_id: string;
   custom_title: string | null;
   tags: string[];
+  pinned?: boolean;
+  remote_pinned?: boolean;
   pinned_node_ids: string[];
   notes_md: string;
   manual_links: ManualEdge[];
@@ -166,6 +168,23 @@ export interface GraphData {
   edges: GraphEdge[];
 }
 
+export interface MediaItem {
+  chat_id: string;
+  chat_title: string;
+  chat_custom_title: string | null;
+  provider: string;
+  chat_updated_at: string;
+  node_id: string;
+  node_role: string;
+  node_timestamp: string | null;
+  attachment_id: string;
+  sha256: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  relative_path: string;
+}
+
 export interface GeminiAuthStatus {
   authenticated: boolean;
   source: string | null;
@@ -181,6 +200,15 @@ export interface GoogleAccountSummary {
   updated_at: string;
 }
 
+export type SyncMode = "smart" | "check_updates" | "full";
+export type SyncSource = "all" | "gemini" | "myactivity";
+
+export interface StartSyncOptions {
+  fullResync?: boolean;
+  mode?: SyncMode;
+  sources?: SyncSource[];
+}
+
 export interface GeminiSyncProgress {
   phase: string;
   current: number;
@@ -189,5 +217,163 @@ export interface GeminiSyncProgress {
   imported: number;
   skipped: number;
   errors: number;
+  media_downloaded?: number;
+  updated?: number;
+  unchanged?: number;
+  provider?: string | null;
+  account_label?: string | null;
+  account_index?: number | null;
+  accounts_total?: number | null;
   last_error?: string | null;
+}
+
+export interface StatsQuery {
+  provider?: string | null;
+  tag?: string | null;
+  date_from?: string | null;
+  date_to?: string | null;
+}
+
+export interface DailyActivityPoint {
+  date: string;
+  chats: number;
+  messages: number;
+  chars: number;
+}
+
+export interface MonthlyProviderPoint {
+  month: string;
+  provider: string;
+  chats: number;
+  messages: number;
+  chars: number;
+}
+
+export interface MonthlyModelPoint {
+  month: string;
+  model: string;
+  chats: number;
+  messages: number;
+}
+
+export interface HourWeekdayCell {
+  weekday: number; // 0 = Mon .. 6 = Sun
+  hour: number;    // 0..23
+  messages: number;
+  chats: number;
+}
+
+export interface ProviderStat {
+  provider: string;
+  chats: number;
+  messages: number;
+  chars: number;
+  attachments: number;
+  widgets: number;
+}
+
+export interface ModelStat {
+  model: string;
+  provider: string;
+  chats: number;
+  messages: number;
+  chars: number;
+  thinking_messages: number;
+  thinking_chars: number;
+  assistant_chars: number;
+}
+
+export interface LengthBucket {
+  label: string;
+  min_msgs: number;
+  max_msgs: number | null;
+  chats: number;
+}
+
+export interface TopChatItem {
+  chat_id: string;
+  title: string;
+  custom_title: string | null;
+  provider: string;
+  model: string | null;
+  updated_at: string;
+  message_count: number;
+  total_chars: number;
+  branch_messages: number;
+  attachment_count: number;
+  widget_count: number;
+}
+
+export interface TagStat {
+  tag: string;
+  chats: number;
+  total_messages: number;
+  avg_messages: number;
+}
+
+export interface GraphHubItem {
+  chat_id: string;
+  title: string;
+  custom_title: string | null;
+  provider: string;
+  degree: number;
+  semantic_degree: number;
+  manual_degree: number;
+  tag_degree: number;
+}
+
+export interface GraphOverviewStats {
+  total_edges: number;
+  semantic_edges: number;
+  manual_edges: number;
+  tag_edges: number;
+  connected_chats: number;
+  isolated_chats: number;
+  top_hubs: GraphHubItem[];
+}
+
+export interface OverviewStats {
+  total_chats: number;
+  total_messages: number;
+  user_messages: number;
+  assistant_messages: number;
+  total_chars: number;
+  user_chars: number;
+  assistant_chars: number;
+  total_thinking_chars: number;
+  thinking_messages: number;
+  estimated_tokens: number;
+  total_attachments: number;
+  total_widgets: number;
+  branched_chats: number;
+  non_active_branch_messages: number;
+  pinned_chats: number;
+  annotated_chats: number;
+  chats_with_notes: number;
+  chats_with_custom_title: number;
+  chats_with_tags: number;
+  chats_with_code: number;
+  current_streak_days: number;
+  longest_streak_days: number;
+  active_days_count: number;
+  most_productive_day: DailyActivityPoint | null;
+}
+
+export interface ArchiveStats {
+  overview: OverviewStats;
+  daily_activity: DailyActivityPoint[];
+  monthly_by_provider: MonthlyProviderPoint[];
+  monthly_by_model: MonthlyModelPoint[];
+  hourly_weekday_matrix: HourWeekdayCell[];
+  providers: ProviderStat[];
+  models: ModelStat[];
+  length_buckets: LengthBucket[];
+  top_chats_by_messages: TopChatItem[];
+  top_chats_by_chars: TopChatItem[];
+  top_chats_by_branches: TopChatItem[];
+  top_chats_by_media: TopChatItem[];
+  top_tags: TagStat[];
+  graph_stats: GraphOverviewStats;
+  available_providers: string[];
+  available_tags: string[];
 }

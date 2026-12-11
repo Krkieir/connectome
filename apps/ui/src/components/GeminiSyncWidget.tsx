@@ -9,9 +9,9 @@ import {
   RefreshCw,
   Square,
   Trash2,
-  UserCheck,
 } from "lucide-react";
 import { GeminiSparkle } from "./GeminiSparkle";
+import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type {
   GeminiAuthStatus,
@@ -100,17 +100,6 @@ export function GeminiSyncWidget({
     }
   };
 
-  const handleSwitchAccount = async (accountId: string) => {
-    setError(null);
-    try {
-      const accs = await client.switchGoogleAccount(accountId);
-      setAccounts(accs);
-      await refreshAuth();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleRemoveAccount = async (accountId: string) => {
     setError(null);
     try {
@@ -173,11 +162,6 @@ export function GeminiSyncWidget({
       setError(err instanceof Error ? err.message : String(err));
     }
   };
-
-  const pct =
-    progress && progress.total > 0
-      ? Math.round((progress.current / progress.total) * 100)
-      : 0;
 
   return (
     <div className={`gemini-sync-card ${compact ? "compact" : ""}`}>
@@ -244,28 +228,15 @@ export function GeminiSyncWidget({
       {!compact && accounts.length > 0 && (
         <div className="gem-accounts-list">
           {accounts.map((acc) => (
-            <div
-              key={acc.id}
-              className={`gem-account-row ${acc.is_active ? "active" : ""}`}
-            >
-              <button
-                type="button"
-                className="gem-account-select"
-                onClick={() => void handleSwitchAccount(acc.id)}
-                disabled={syncing}
-                title={acc.is_active ? "Активный аккаунт" : "Переключиться на этот аккаунт"}
-              >
-                {acc.is_active ? (
-                  <Check size={14} className="gem-status-ok" />
-                ) : (
-                  <UserCheck size={14} />
-                )}
+            <div key={acc.id} className="gem-account-row">
+              <div className="gem-account-select" title="Синхронизируется в единую базу">
+                <Check size={14} className="gem-status-ok" />
                 <span className="gem-account-label">{acc.label}</span>
                 <span className="gem-account-meta">
                   {acc.source}
                   {acc.has_myactivity ? " · MyActivity" : ""}
                 </span>
-              </button>
+              </div>
               <button
                 type="button"
                 className="gem-icon-btn-xs"
@@ -318,26 +289,12 @@ export function GeminiSyncWidget({
         </div>
       )}
 
-      {progress && (
-        <div className="sync-progress-box">
-          <div className="progress-bar-track">
-            <div className="progress-bar-fill" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="sync-progress-meta">
-            <span>
-              {progress.phase === "auth"
-                ? "Проверка сессии..."
-                : progress.phase === "listing"
-                  ? "Получение списка чатов..."
-                  : progress.phase === "done"
-                    ? `Готово: +${progress.imported}, пропущено ${progress.skipped}, ошибок ${progress.errors}`
-                    : progress.phase === "cancelled"
-                      ? "Отменено"
-                      : `${progress.current}/${progress.total}: ${progress.chat_title ?? ""}`}
-            </span>
-          </div>
-        </div>
-      )}
+      <SyncProgressPanel
+        progress={progress}
+        syncing={syncing}
+        onCancel={() => void handleCancelSync()}
+        onDismiss={() => setProgress(null)}
+      />
 
       <details
         className="manual-cookie-spoiler"

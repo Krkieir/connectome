@@ -87,6 +87,8 @@ async fn mcp_jsonrpc_handles_initialize_tools_and_errors() {
             chat_id: "gemini_m1".to_string(),
             custom_title: None,
             tags: vec!["mcp".to_string(), "graph".to_string()],
+            pinned: false,
+            remote_pinned: false,
             pinned_node_ids: vec![],
             notes_md: String::new(),
             manual_links: vec![ManualEdge {

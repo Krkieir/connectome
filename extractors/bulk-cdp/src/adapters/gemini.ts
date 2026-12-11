@@ -284,6 +284,38 @@ async function collectDomFallback(page: Page): Promise<{
   });
 }
 
+function normalizeFullSizeMediaUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname;
+    const isFifeHost =
+      (host.startsWith("lh") && host.endsWith(".googleusercontent.com")) ||
+      host.endsWith(".ggpht.com");
+    if (!isFifeHost) return rawUrl;
+
+    const qIdx = rawUrl.indexOf("?");
+    const base = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+    const query = qIdx >= 0 ? rawUrl.slice(qIdx) : "";
+    const slashIdx = base.lastIndexOf("/");
+    const prefix = base.slice(0, slashIdx + 1);
+    const lastSeg = base.slice(slashIdx + 1);
+    if (!lastSeg) return rawUrl;
+
+    const eqIdx = lastSeg.indexOf("=");
+    if (eqIdx >= 0) {
+      const idPart = lastSeg.slice(0, eqIdx);
+      const params = lastSeg.slice(eqIdx + 1);
+      const looksFife =
+        params.length > 0 &&
+        params.split("-").every((tok) => /^[swhcpknrfdlbgovm]/.test(tok));
+      return `${prefix}${looksFife ? idPart : lastSeg}=s0${query}`;
+    }
+    return `${prefix}${lastSeg}=s0${query}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
 async function downloadAuthenticatedMedia(
   page: Page,
   urls: string[],
@@ -292,11 +324,15 @@ async function downloadAuthenticatedMedia(
   const seenHashes = new Set<string>();
 
   for (let i = 0; i < urls.length; i++) {
-    const url = urls[i]!;
-    if (!url.startsWith("https://")) continue;
+    const rawUrl = urls[i]!;
+    if (!rawUrl.startsWith("https://")) continue;
 
     try {
-      const response = await page.context().request.get(url, { timeout: 20_000 });
+      const fullUrl = normalizeFullSizeMediaUrl(rawUrl);
+      let response = await page.context().request.get(fullUrl, { timeout: 20_000 });
+      if (!response.ok() && fullUrl !== rawUrl) {
+        response = await page.context().request.get(rawUrl, { timeout: 20_000 });
+      }
       if (!response.ok()) continue;
 
       const bytes = new Uint8Array(await response.body());
@@ -305,7 +341,7 @@ async function downloadAuthenticatedMedia(
       seenHashes.add(hash);
 
       const mimeType = response.headers()["content-type"]?.split(";")[0]?.trim() || "application/octet-stream";
-      const ext = extFromMime(mimeType, url);
+      const ext = extFromMime(mimeType, rawUrl);
       const filename = `${hash}.${ext}`;
 
       assets.push({

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BarChart3,
   Bookmark,
   Check,
   CheckCircle2,
+  ChevronDown,
   Download,
   FileUp,
+  Images,
+  Info,
   Menu,
   Mic,
   MicOff,
@@ -16,7 +20,6 @@ import {
   Search,
   SendHorizontal,
   Settings,
-  SlidersHorizontal,
   Square,
   StickyNote,
   Sun,
@@ -38,17 +41,22 @@ import type {
   GeminiSyncProgress,
   GetChatResponse,
   GoogleAccountSummary,
-  SearchHit,
-  SearchQuery,
+  SyncMode,
+  SyncSource,
   TagCount,
 } from "./api/types";
 import { AnnotationPanel } from "./components/AnnotationPanel";
+import { ChatInfoPopover } from "./components/ChatInfoPopover";
+import { SearchModal } from "./components/SearchModal";
+import { SyncProgressPanel } from "./components/SyncProgressPanel";
 import { ChatView } from "./components/ChatView";
 import { GeminiSparkle } from "./components/GeminiSparkle";
 import { GraphView } from "./components/GraphView";
+import { MediaView } from "./components/MediaView";
 import { SettingsModal } from "./components/SettingsModal";
+import { StatsView } from "./components/StatsView";
 
-type ActiveTab = "chats" | "graph";
+type ActiveTab = "chats" | "graph" | "media" | "stats";
 type ThemeMode = "dark" | "light";
 
 function getInitialTheme(): ThemeMode {
@@ -78,16 +86,7 @@ export function App() {
   const [activeChatData, setActiveChatData] = useState<GetChatResponse | null>(null);
   const [currentBranchLeafId, setCurrentBranchLeafId] = useState<string | null>(null);
 
-  // Sidenav search state
-  const [searchText, setSearchText] = useState("");
-  const [providerFilter, setProviderFilter] = useState<string>("");
-  const [tagFilter, setTagFilter] = useState<string>("");
-  const [onlyActiveBranch, setOnlyActiveBranch] = useState(true);
-  const [includeThinking, setIncludeThinking] = useState(true);
-  const [searchHits, setSearchHits] = useState<SearchHit[] | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [sidenavFiltersOpen, setSidenavFiltersOpen] = useState(false);
-  const sidenavSearchInputRef = useRef<HTMLInputElement>(null);
+  // Sidenav search state handled by SearchModal
 
   // Bottom Gemini Composer state
   const [composerText, setComposerText] = useState("");
@@ -102,6 +101,15 @@ export function App() {
   const [accounts, setAccounts] = useState<GoogleAccountSummary[]>([]);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const syncMenuRef = useRef<HTMLDivElement>(null);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [chatInfoOpen, setChatInfoOpen] = useState(false);
+  const chatInfoRef = useRef<HTMLDivElement>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const [exportThinking, setExportThinking] = useState(true);
+  const [exportImages, setExportImages] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<GeminiSyncProgress | null>(null);
   const [graphRefreshSignal, setGraphRefreshSignal] = useState(0);
@@ -115,6 +123,17 @@ export function App() {
     const onAuthRequired = () => setAuthPromptOpen(true);
     window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchModalOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -210,8 +229,11 @@ export function App() {
     client
       .onSyncProgress((p) => {
         setSyncProgress(p);
-        if (p.phase === "done" || p.phase === "cancelled") {
+        if (p.phase === "done" || p.phase === "cancelled" || p.phase === "error") {
           setSyncing(false);
+          void refreshLists();
+        } else {
+          setSyncing(true);
         }
       })
       .then((fn) => {
@@ -226,47 +248,6 @@ export function App() {
   }, [client, refreshLists, selectedChatId]);
 
   useEffect(() => {
-    if (!config?.archive_dir) return;
-    const hasFilter =
-      searchText.trim().length > 0 ||
-      providerFilter.length > 0 ||
-      tagFilter.length > 0;
-    if (!hasFilter) {
-      setSearchHits(null);
-      return;
-    }
-
-    const timer = setTimeout(async () => {
-      const query: SearchQuery = {
-        query: searchText,
-        provider: providerFilter || null,
-        tags: tagFilter ? [tagFilter] : [],
-        only_active_branch: onlyActiveBranch,
-        include_thinking: includeThinking,
-        limit: 80,
-        offset: 0,
-      };
-      try {
-        const hits = await client.searchArchive(query);
-        setSearchHits(hits);
-        setSearchOpen(true);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : String(err));
-      }
-    }, 180);
-
-    return () => clearTimeout(timer);
-  }, [
-    client,
-    config?.archive_dir,
-    searchText,
-    providerFilter,
-    tagFilter,
-    onlyActiveBranch,
-    includeThinking,
-  ]);
-
-  useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (
         composerRef.current &&
@@ -279,6 +260,24 @@ export function App() {
         !accountMenuRef.current.contains(e.target as Node)
       ) {
         setAccountMenuOpen(false);
+      }
+      if (
+        syncMenuRef.current &&
+        !syncMenuRef.current.contains(e.target as Node)
+      ) {
+        setSyncMenuOpen(false);
+      }
+      if (
+        chatInfoRef.current &&
+        !chatInfoRef.current.contains(e.target as Node)
+      ) {
+        setChatInfoOpen(false);
+      }
+      if (
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(e.target as Node)
+      ) {
+        setExportMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handleOutside);
@@ -380,11 +379,9 @@ export function App() {
       return;
     }
 
-    setSearchText(text);
-    setSearchOpen(true);
-    setSidebarCollapsed(false);
+    setSearchModalOpen(true);
     setComposerText("");
-    showComposerNotice("Ищем в архиве...");
+    showComposerNotice("Открыт поиск по архиву");
   };
 
   const handleImportFixtureQuick = async () => {
@@ -398,18 +395,6 @@ export function App() {
       if (!path) return;
       const doc = await client.importGeminiFixture(path);
       handleFixtureImported(doc);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleSwitchAccount = async (accountId: string) => {
-    try {
-      const accs = await client.switchGoogleAccount(accountId);
-      setAccounts(accs);
-      const auth = await client.getGeminiAuthStatus().catch(() => null);
-      if (auth) setGeminiAuth(auth);
-      setAccountMenuOpen(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -437,7 +422,7 @@ export function App() {
       setSelectedChatId(chatId);
       setActiveTab("chats");
       setMobileSidebarOpen(false);
-      setSearchOpen(false);
+      setSearchModalOpen(false);
       try {
         const data = await client.getChat(chatId);
         setActiveChatData(data);
@@ -466,7 +451,11 @@ export function App() {
     [openChat, refreshLists],
   );
 
-  const handleSyncButton = async () => {
+  const handleSyncButton = async (
+    source: SyncSource = "all",
+    mode: SyncMode = "smart",
+  ) => {
+    setSyncMenuOpen(false);
     if (!config?.archive_dir) {
       setShowSettings(true);
       return;
@@ -485,33 +474,41 @@ export function App() {
     setSyncing(true);
     setSyncProgress(null);
     try {
-      const res = await client.startGeminiSync(false);
+      const res = await client.startGeminiSync({
+        sources: [source],
+        mode,
+        fullResync: mode === "full",
+      });
       setSyncProgress(res);
-      await refreshLists();
-      if (selectedChatId) {
-        await openChat(selectedChatId);
+      if (
+        res.phase === "done" ||
+        res.phase === "cancelled" ||
+        res.phase === "error"
+      ) {
+        setSyncing(false);
+        await refreshLists();
+        if (selectedChatId) {
+          await openChat(selectedChatId);
+        }
       }
-      if (res.last_error && res.imported === 0) {
+      if (res.last_error && res.imported === 0 && (res.updated ?? 0) === 0) {
         setErrorMsg(res.last_error);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
       setSyncing(false);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleQuickExport = async () => {
+  const handleExportFormat = async (format: "md" | "md-zip" | "html") => {
     if (!activeChatData) return;
-    const defaultName = `${activeChatData.chat.id}.md`;
-    const targetPath = await client.pickSaveFile(defaultName, ["md"]);
-    if (!targetPath) return;
+    setExportMenuOpen(false);
     try {
-      await client.exportChatMarkdown(
+      await client.downloadChatExport(
         activeChatData.chat.id,
-        targetPath,
-        currentBranchLeafId,
-        true,
+        format,
+        exportThinking,
+        exportImages,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -565,161 +562,108 @@ export function App() {
           </button>
         </div>
 
+        <div className="gem-sidenav-action gem-sync-anchor" ref={syncMenuRef}>
+          <div className="gem-sync-split">
+            <button
+              type="button"
+              className="gem-new-pill gem-sync-main"
+              onClick={() => void handleSyncButton("all", "smart")}
+              title={
+                syncing
+                  ? "Остановить синхронизацию"
+                  : "Синхронизировать все источники и аккаунты"
+              }
+            >
+              {syncing ? <Square size={16} /> : <RefreshCw size={16} />}
+              {!sidebarCollapsed && (
+                <span>
+                  {syncing && syncProgress
+                    ? syncProgress.phase === "listing"
+                      ? `Найдено ${syncProgress.current}...`
+                      : `${syncProgress.current}/${syncProgress.total}`
+                    : syncing
+                      ? "Синхронизация..."
+                      : "Синхронизировать"}
+                </span>
+              )}
+            </button>
+            {!sidebarCollapsed && !syncing && (
+              <button
+                type="button"
+                className="gem-sync-chevron"
+                onClick={() => setSyncMenuOpen((o) => !o)}
+                title="Выбрать источник и режим синхронизации"
+                aria-expanded={syncMenuOpen}
+              >
+                <ChevronDown size={15} />
+              </button>
+            )}
+          </div>
+          {syncMenuOpen && !sidebarCollapsed && (
+            <div className="gem-sync-dropdown" role="menu">
+              <div className="gem-sync-dropdown-section">Источники</div>
+              <button
+                type="button"
+                className="gem-sync-dropdown-item"
+                onClick={() => void handleSyncButton("all", "smart")}
+              >
+                <span>Все источники (все аккаунты)</span>
+              </button>
+              <button
+                type="button"
+                className="gem-sync-dropdown-item"
+                onClick={() => void handleSyncButton("gemini", "smart")}
+              >
+                <span>Только Gemini</span>
+              </button>
+              <button
+                type="button"
+                className="gem-sync-dropdown-item"
+                onClick={() => void handleSyncButton("myactivity", "smart")}
+              >
+                <span>Только MyActivity</span>
+              </button>
+              <div className="gem-sync-dropdown-divider" />
+              <div className="gem-sync-dropdown-section">Режим проверки</div>
+              <button
+                type="button"
+                className="gem-sync-dropdown-item"
+                onClick={() => void handleSyncButton("all", "check_updates")}
+              >
+                <span>Проверить изменения (по хэшу)</span>
+              </button>
+              <button
+                type="button"
+                className="gem-sync-dropdown-item"
+                onClick={() => void handleSyncButton("all", "full")}
+              >
+                <span>Полная пересинхронизация</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="gem-sidenav-action">
           <button
             type="button"
-            className="gem-new-pill"
-            onClick={handleSyncButton}
-            title={syncing ? "Остановить синхронизацию" : "Синхронизировать чаты"}
+            className="gem-nav-item gem-search-trigger"
+            onClick={() => setSearchModalOpen(true)}
+            title="Поиск по чатам (Ctrl+K)"
           >
-            {syncing ? <Square size={16} /> : <RefreshCw size={16} />}
+            <Search size={18} />
             {!sidebarCollapsed && (
-              <span>
-                {syncing && syncProgress
-                  ? syncProgress.phase === "listing"
-                    ? `Найдено ${syncProgress.current}...`
-                    : `${syncProgress.current}/${syncProgress.total}`
-                  : syncing
-                    ? "Синхронизация..."
-                    : "Синхронизировать"}
-              </span>
+              <>
+                <span>Поиск</span>
+                <kbd className="gem-kbd">Ctrl+K</kbd>
+              </>
             )}
           </button>
         </div>
 
-        {sidebarCollapsed ? (
-          <div className="gem-sidenav-action">
-            <button
-              type="button"
-              className="gem-icon-btn"
-              onClick={() => {
-                setSidebarCollapsed(false);
-                setTimeout(() => sidenavSearchInputRef.current?.focus(), 60);
-              }}
-              title="Поиск по чатам"
-            >
-              <Search size={18} />
-            </button>
-          </div>
-        ) : (
-          <div className="gem-sidenav-search">
-            <div className="gem-sidenav-search-box">
-              <Search size={15} className="gem-search-icon" />
-              <input
-                ref={sidenavSearchInputRef}
-                type="text"
-                value={searchText}
-                placeholder="Поиск по чатам..."
-                onFocus={() => setSearchOpen(true)}
-                onChange={(e) => setSearchText(e.target.value)}
-              />
-              {(searchText || providerFilter || tagFilter) && (
-                <button
-                  type="button"
-                  className="gem-icon-btn-xs"
-                  onClick={() => {
-                    setSearchText("");
-                    setProviderFilter("");
-                    setTagFilter("");
-                    setSearchHits(null);
-                    setSearchOpen(false);
-                  }}
-                  title="Очистить поиск"
-                >
-                  <X size={13} />
-                </button>
-              )}
-              <button
-                type="button"
-                className={`gem-icon-btn-xs ${sidenavFiltersOpen || providerFilter || tagFilter ? "active" : ""}`}
-                onClick={() => setSidenavFiltersOpen((v) => !v)}
-                title="Фильтры поиска"
-              >
-                <SlidersHorizontal size={13} />
-              </button>
-            </div>
-
-            {sidenavFiltersOpen && (
-              <div className="gem-sidenav-filters">
-                <select
-                  className="gem-chip-select"
-                  value={providerFilter}
-                  onChange={(e) => setProviderFilter(e.target.value)}
-                >
-                  <option value="">Провайдер: Все</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="chatgpt">ChatGPT</option>
-                  <option value="claude">Claude</option>
-                  <option value="deepseek">DeepSeek</option>
-                </select>
-
-                <select
-                  className="gem-chip-select"
-                  value={tagFilter}
-                  onChange={(e) => setTagFilter(e.target.value)}
-                >
-                  <option value="">Тег: Все</option>
-                  {tags.map((t) => (
-                    <option key={t.tag} value={t.tag}>
-                      #{t.tag} ({t.count})
-                    </option>
-                  ))}
-                </select>
-
-                <div className="gem-sidenav-filter-toggles">
-                  <button
-                    type="button"
-                    className={`gem-filter-chip ${onlyActiveBranch ? "active" : ""}`}
-                    onClick={() => setOnlyActiveBranch((v) => !v)}
-                  >
-                    Активная ветка
-                  </button>
-                  <button
-                    type="button"
-                    className={`gem-filter-chip ${includeThinking ? "active" : ""}`}
-                    onClick={() => setIncludeThinking((v) => !v)}
-                  >
-                    Thinking
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
         {!sidebarCollapsed && (
           <div className="gem-sidenav-recent">
-            {searchHits !== null && (searchText.trim() || providerFilter || tagFilter || searchOpen) ? (
-              <>
-                <div className="gem-section-label">
-                  Найдено ({searchHits.length})
-                </div>
-                <div className="gem-chat-pills">
-                  {searchHits.length === 0 ? (
-                    <div className="gem-empty-hint">
-                      Совпадений в локальном индексе FTS5 не найдено.
-                    </div>
-                  ) : (
-                    searchHits.map((hit, i) => (
-                      <button
-                        key={`${hit.chat_id}_${hit.node_id ?? i}`}
-                        type="button"
-                        className={`gem-search-hit gem-sidenav-hit ${selectedChatId === hit.chat_id ? "active" : ""}`}
-                        onClick={() => openChat(hit.chat_id)}
-                      >
-                        <div className="gem-hit-title">
-                          <span>{hit.custom_title ?? hit.title}</span>
-                          <span className="gem-hit-provider">{hit.provider}</span>
-                        </div>
-                        <div className="gem-hit-snippet">{hit.snippet}</div>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                {pinnedChats.length > 0 && (
+            <>
+              {pinnedChats.length > 0 && (
                   <>
                     <div className="gem-section-label">Закреплённые</div>
                     <div className="gem-chat-pills gem-pinned-pills">
@@ -775,11 +719,23 @@ export function App() {
                   )}
                 </div>
               </>
-            )}
           </div>
         )}
 
         <div className="gem-sidenav-footer">
+          <button
+            type="button"
+            className={`gem-nav-item ${activeTab === "media" ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab((t) => (t === "media" ? "chats" : "media"));
+              setMobileSidebarOpen(false);
+            }}
+            title="Медиа"
+          >
+            <Images size={18} />
+            {!sidebarCollapsed && <span>Медиа</span>}
+          </button>
+
           <button
             type="button"
             className={`gem-nav-item ${activeTab === "graph" ? "active" : ""}`}
@@ -791,6 +747,19 @@ export function App() {
           >
             <Network size={18} />
             {!sidebarCollapsed && <span>Граф связей</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`gem-nav-item ${activeTab === "stats" ? "active" : ""}`}
+            onClick={() => {
+              setActiveTab((t) => (t === "stats" ? "chats" : "stats"));
+              setMobileSidebarOpen(false);
+            }}
+            title="Статистика"
+          >
+            <BarChart3 size={18} />
+            {!sidebarCollapsed && <span>Статистика</span>}
           </button>
 
           <button
@@ -847,8 +816,34 @@ export function App() {
           </div>
 
           <div className="gem-topbar-right">
+            <button
+              type="button"
+              className="gem-icon-btn"
+              onClick={() => setSearchModalOpen(true)}
+              title="Поиск по чатам (Ctrl+K)"
+            >
+              <Search size={18} />
+            </button>
             {activeChatData && (
               <>
+                <div className="gem-info-anchor" ref={chatInfoRef}>
+                  <button
+                    type="button"
+                    className={`gem-icon-btn ${chatInfoOpen ? "active" : ""}`}
+                    onClick={() => setChatInfoOpen((o) => !o)}
+                    title="Информация о чате"
+                  >
+                    <Info size={18} />
+                  </button>
+                  {chatInfoOpen && (
+                    <ChatInfoPopover
+                      chat={activeChatData.chat}
+                      annotation={activeChatData.annotation}
+                      isPinned={activeSummary?.is_pinned ?? false}
+                      onClose={() => setChatInfoOpen(false)}
+                    />
+                  )}
+                </div>
                 <button
                   type="button"
                   className={`gem-icon-btn ${activeSummary?.is_pinned ? "active" : ""}`}
@@ -864,14 +859,62 @@ export function App() {
                 >
                   <Pin size={18} />
                 </button>
-                <button
-                  type="button"
-                  className="gem-icon-btn"
-                  onClick={handleQuickExport}
-                  title="Экспорт в Markdown (Obsidian)"
-                >
-                  <Download size={18} />
-                </button>
+                <div className="gem-export-anchor" ref={exportMenuRef}>
+                  <button
+                    type="button"
+                    className={`gem-icon-btn ${exportMenuOpen ? "active" : ""}`}
+                    onClick={() => setExportMenuOpen((o) => !o)}
+                    title="Скачать чат (MD / ZIP / HTML)"
+                  >
+                    <Download size={18} />
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="gem-export-popover" role="menu">
+                      <div className="gem-export-popover-head">
+                        Экспорт чата
+                      </div>
+                      <label className="gem-export-opt">
+                        <input
+                          type="checkbox"
+                          checked={exportThinking}
+                          onChange={(e) => setExportThinking(e.target.checked)}
+                        />
+                        <span>Включить Thinking</span>
+                      </label>
+                      <label className="gem-export-opt">
+                        <input
+                          type="checkbox"
+                          checked={exportImages}
+                          onChange={(e) => setExportImages(e.target.checked)}
+                        />
+                        <span>Прикрепить картинки</span>
+                      </label>
+                      <div className="gem-export-actions">
+                        <button
+                          type="button"
+                          className="gem-export-btn"
+                          onClick={() => void handleExportFormat("md")}
+                        >
+                          Markdown (.md)
+                        </button>
+                        <button
+                          type="button"
+                          className="gem-export-btn"
+                          onClick={() => void handleExportFormat("md-zip")}
+                        >
+                          Markdown + media (.zip для Obsidian)
+                        </button>
+                        <button
+                          type="button"
+                          className="gem-export-btn"
+                          onClick={() => void handleExportFormat("html")}
+                        >
+                          HTML (.html)
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   className={`gem-icon-btn gem-badge-btn ${annotationsOpen ? "active" : ""}`}
@@ -929,11 +972,10 @@ export function App() {
                   ) : (
                     <div className="gem-account-popover-list">
                       {accounts.map((acc) => (
-                        <button
+                        <div
                           key={acc.id}
-                          type="button"
-                          className={`gem-account-menu-item ${acc.is_active ? "active" : ""}`}
-                          onClick={() => void handleSwitchAccount(acc.id)}
+                          className="gem-account-menu-item"
+                          title="Синхронизируется в единую базу"
                         >
                           <span className="gem-account-menu-avatar">
                             {acc.label.slice(0, 1).toUpperCase()}
@@ -945,8 +987,8 @@ export function App() {
                               {acc.has_myactivity ? " · MyActivity" : ""}
                             </small>
                           </span>
-                          {acc.is_active && <Check size={14} className="gem-status-ok" />}
-                        </button>
+                          <Check size={14} className="gem-status-ok" />
+                        </div>
                       ))}
                     </div>
                   )}
@@ -982,45 +1024,12 @@ export function App() {
 
         {(syncing || syncProgress) && (
           <div className="gem-sync-toast">
-            <div className="gem-sync-toast-row">
-              <span>
-                {syncProgress?.phase === "auth"
-                  ? "Проверка сессии Gemini..."
-                  : syncProgress?.phase === "listing"
-                    ? syncProgress.current > 0
-                      ? `Получение списка чатов (найдено ${syncProgress.current})...`
-                      : "Получение списка чатов..."
-                    : syncProgress?.phase === "done"
-                      ? `Синхронизация завершена: загружено ${syncProgress.imported}, пропущено ${syncProgress.skipped}, ошибок ${syncProgress.errors}`
-                      : syncProgress?.phase === "cancelled"
-                        ? "Синхронизация отменена"
-                        : syncProgress
-                          ? `Синхронизация ${syncProgress.current}/${syncProgress.total} (+${syncProgress.imported}, проп. ${syncProgress.skipped}, ош. ${syncProgress.errors}): ${syncProgress.chat_title ?? ""}`
-                          : "Запуск синхронизации..."}
-              </span>
-              {!syncing && (
-                <button
-                  type="button"
-                  className="gem-icon-btn-xs"
-                  onClick={() => setSyncProgress(null)}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-            {syncProgress?.last_error && (
-              <div className="gem-sync-last-err">{syncProgress.last_error}</div>
-            )}
-            {syncing && syncProgress && syncProgress.total > 0 && (
-              <div className="progress-bar-track">
-                <div
-                  className="progress-bar-fill"
-                  style={{
-                    width: `${Math.round((syncProgress.current / syncProgress.total) * 100)}%`,
-                  }}
-                />
-              </div>
-            )}
+            <SyncProgressPanel
+              progress={syncProgress}
+              syncing={syncing}
+              onCancel={() => void client.cancelGeminiSync()}
+              onDismiss={() => setSyncProgress(null)}
+            />
           </div>
         )}
 
@@ -1034,13 +1043,29 @@ export function App() {
                 void openChat(chatId);
               }}
             />
+          ) : activeTab === "media" ? (
+            <MediaView
+              client={client}
+              refreshSignal={graphRefreshSignal}
+              onSelectChat={(chatId) => {
+                void openChat(chatId);
+              }}
+            />
+          ) : activeTab === "stats" ? (
+            <StatsView
+              client={client}
+              refreshSignal={graphRefreshSignal}
+              onSelectChat={(chatId) => {
+                void openChat(chatId);
+              }}
+            />
           ) : activeChatData ? (
             <ChatView
               chat={activeChatData.chat}
               widgetUrls={activeChatData.widget_urls}
               client={client}
               onActiveLeafChange={setCurrentBranchLeafId}
-              onQuickExport={handleQuickExport}
+              onQuickExport={() => void handleExportFormat("md")}
             />
           ) : (
             <div className="gem-empty-stage">
@@ -1057,7 +1082,7 @@ export function App() {
                 <button
                   type="button"
                   className="gem-suggestion-chip"
-                  onClick={handleSyncButton}
+                  onClick={() => void handleSyncButton("all", "smart")}
                 >
                   <RefreshCw size={14} />
                   <span>Синхронизировать с Gemini</span>
@@ -1078,9 +1103,7 @@ export function App() {
                     type="button"
                     className="gem-suggestion-chip"
                     onClick={() => {
-                      setTagFilter(t.tag);
-                      setSearchOpen(true);
-                      setSidebarCollapsed(false);
+                      setSearchModalOpen(true);
                     }}
                   >
                     <span>#{t.tag}</span>
@@ -1124,12 +1147,11 @@ export function App() {
                     className="gem-plus-item"
                     onClick={() => {
                       setComposerPlusOpen(false);
-                      setSidebarCollapsed(false);
-                      setTimeout(() => sidenavSearchInputRef.current?.focus(), 60);
+                      setSearchModalOpen(true);
                     }}
                   >
                     <Search size={16} />
-                    <span>Поиск по архиву в боковом меню</span>
+                    <span>Открыть окно поиска</span>
                   </button>
                 </div>
               )}
@@ -1230,6 +1252,14 @@ export function App() {
           </div>
         </>
       )}
+
+      <SearchModal
+        open={searchModalOpen}
+        client={client}
+        tags={tags}
+        onClose={() => setSearchModalOpen(false)}
+        onSelectChat={(chatId) => void openChat(chatId)}
+      />
 
       {showSettings && (
         <SettingsModal

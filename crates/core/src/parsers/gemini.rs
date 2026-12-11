@@ -227,7 +227,8 @@ pub fn parse_gemini_chat_list(payload: &Value) -> (Vec<GeminiChatSummary>, Vec<U
         {
             if seen.insert(id.to_string()) {
                 let clean_id = id.strip_prefix("c_").unwrap_or(id);
-                let is_pinned = arr.get(4) == Some(&Value::Bool(true))
+                let is_pinned = arr.get(2) == Some(&Value::Bool(true))
+                    || arr.get(4) == Some(&Value::Bool(true))
                     || arr.get(5) == Some(&Value::Bool(true))
                     || arr.get(5).and_then(Value::as_i64) == Some(1)
                     || arr.get(6) == Some(&Value::Bool(true));
@@ -791,6 +792,7 @@ fn is_gemini_media_url(s: &str) -> bool {
     (s.starts_with("https://lh3.googleusercontent.com/")
         || s.starts_with("https://contribution.usercontent.google.com/download?c=")
         || s.starts_with("https://encrypted-tbn0.gstatic.com/images?"))
+        && !s.starts_with("https://lh3.googleusercontent.com/a/")
         && !s.ends_with("=s72-p")
         && !s.ends_with("=s64")
 }
@@ -839,7 +841,7 @@ fn collect_image_agent_entries(
 
         if let (Some(tag_id), Some(url)) = (tag, thumb_url)
             && (url.starts_with("https://") || url.starts_with("http://"))
-            && seen_urls.insert(url.to_string())
+            && seen_urls.insert(crate::sync::normalize_full_size_media_url(url))
         {
             out.push(AttachmentRef {
                 id: tag_id.to_string(),
@@ -885,7 +887,7 @@ fn collect_gemini_media_attachments(
                 .filter_map(Value::as_str)
                 .find(|s| is_gemini_media_url(s))
             {
-                if seen_urls.insert(url.to_string()) {
+                if seen_urls.insert(crate::sync::normalize_full_size_media_url(url)) {
                     let idx = out.len();
                     let filename = arr
                         .iter()

@@ -204,6 +204,16 @@ impl MyActivityClient {
     }
 
     pub async fn download_media(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
+        let full_url = super::normalize_full_size_media_url(url);
+        if full_url != url {
+            if let Ok(res) = self.download_media_raw(&full_url).await {
+                return Ok(res);
+            }
+        }
+        self.download_media_raw(url).await
+    }
+
+    async fn download_media_raw(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
         let mut current_url = url.to_string();
         for _hop in 0..5 {
             let mut req = self.http.get(&current_url);
@@ -245,6 +255,7 @@ impl MyActivityClient {
                 .trim()
                 .to_string();
             let bytes = resp.bytes().await?.to_vec();
+            super::validate_media_response(&current_url, &mime, &bytes)?;
             return Ok((bytes, mime));
         }
 

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppConfig,
+  ArchiveStats,
   ChatAnnotation,
   ChatDocument,
   ChatSummaryItem,
@@ -12,8 +13,11 @@ import type {
   GoogleAccountSummary,
   GraphData,
   IndexUpdateEvent,
+  MediaItem,
   SearchHit,
   SearchQuery,
+  StartSyncOptions,
+  StatsQuery,
   SyncReport,
   TagCount,
 } from "./types";
@@ -34,9 +38,17 @@ export interface ApiClient {
     branchLeafId?: string | null,
     includeThinking?: boolean,
   ): Promise<string[]>;
+  downloadChatExport(
+    chatId: string,
+    format: "md" | "md-zip" | "html",
+    includeThinking?: boolean,
+    includeImages?: boolean,
+  ): Promise<void>;
   getWidgetSource(sha256: string): Promise<string>;
   getGraph(minWeight?: number): Promise<GraphData>;
+  getStats(query?: StatsQuery): Promise<ArchiveStats>;
   rebuildGraph(): Promise<number>;
+  listMedia(): Promise<MediaItem[]>;
   pickDirectory(title?: string): Promise<string | null>;
   pickFile(title?: string, extensions?: string[]): Promise<string | null>;
   pickSaveFile(defaultName: string, extensions?: string[]): Promise<string | null>;
@@ -57,7 +69,7 @@ export interface ApiClient {
     label: string,
   ): Promise<GoogleAccountSummary[]>;
   logoutGemini(): Promise<void>;
-  startGeminiSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  startGeminiSync(options?: boolean | StartSyncOptions): Promise<GeminiSyncProgress>;
   startMyActivitySync(): Promise<GeminiSyncProgress>;
   cancelGeminiSync(): Promise<void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
@@ -115,6 +127,18 @@ export class TauriApiClient implements ApiClient {
     });
   }
 
+  async downloadChatExport(
+    chatId: string,
+    format: "md" | "md-zip" | "html",
+    includeThinking = true,
+    _includeImages = true,
+  ): Promise<void> {
+    const ext = format === "html" ? "html" : format === "md-zip" ? "zip" : "md";
+    const target = await this.pickSaveFile(`${chatId}.${ext}`, [ext]);
+    if (!target) return;
+    await this.exportChatMarkdown(chatId, target, null, includeThinking);
+  }
+
   getWidgetSource(sha256: string): Promise<string> {
     return invoke<string>("get_widget_source", { sha256 });
   }
@@ -123,8 +147,23 @@ export class TauriApiClient implements ApiClient {
     return invoke<GraphData>("get_graph", { minWeight: minWeight ?? null });
   }
 
+  getStats(query?: StatsQuery): Promise<ArchiveStats> {
+    return invoke<ArchiveStats>("get_archive_stats_cmd", {
+      query: {
+        provider: query?.provider ?? null,
+        tag: query?.tag ?? null,
+        date_from: query?.date_from ?? null,
+        date_to: query?.date_to ?? null,
+      },
+    });
+  }
+
   rebuildGraph(): Promise<number> {
     return invoke<number>("rebuild_graph");
+  }
+
+  listMedia(): Promise<MediaItem[]> {
+    return invoke<MediaItem[]>("list_media");
   }
 
   async pickDirectory(title = "Выберите папку архива"): Promise<string | null> {
@@ -161,6 +200,9 @@ export class TauriApiClient implements ApiClient {
   }
 
   mediaUrl(relativePath: string): string {
+    if (/^https?:\/\//i.test(relativePath)) {
+      return relativePath;
+    }
     const clean = relativePath.replace(/^\/+/, "");
     const encoded = clean
       .split("/")
@@ -227,7 +269,13 @@ export class TauriApiClient implements ApiClient {
     return invoke<void>("logout_gemini");
   }
 
-  startGeminiSync(fullResync = false): Promise<GeminiSyncProgress> {
+  startGeminiSync(
+    options: boolean | StartSyncOptions = false,
+  ): Promise<GeminiSyncProgress> {
+    const fullResync =
+      typeof options === "boolean"
+        ? options
+        : Boolean(options.fullResync || options.mode === "full");
     return invoke<GeminiSyncProgress>("start_gemini_sync", { fullResync });
   }
 
@@ -415,21 +463,43 @@ export class HttpApiClient implements ApiClient {
     chatId: string,
     _targetPath: string,
     _branchLeafId: string | null = null,
-    _includeThinking = true,
+    includeThinking = true,
   ): Promise<string[]> {
-    const res = await this.getChat(chatId);
-    const lines = [`# ${res.annotation?.custom_title ?? res.chat.title}`, ""];
-    for (const node of Object.values(res.chat.nodes)) {
-      lines.push(`## ${node.role.toUpperCase()}`, "", node.content_md, "");
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${chatId}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    await this.downloadChatExport(chatId, "md", includeThinking, true);
     return [`${chatId}.md`];
+  }
+
+  async downloadChatExport(
+    chatId: string,
+    format: "md" | "md-zip" | "html",
+    includeThinking = true,
+    includeImages = true,
+  ): Promise<void> {
+    const token = getStoredApiToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const url = `/api/v1/chats/${encodeURIComponent(chatId)}/export?format=${format}&thinking=${includeThinking}&images=${includeImages}`;
+    const res = await fetch(url, { headers });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+      throw new Error("Требуется токен доступа");
+    }
+    if (!res.ok) {
+      throw new Error(`Ошибка экспорта (${res.status})`);
+    }
+    const blob = await res.blob();
+    const ext = format === "html" ? "html" : format === "md-zip" ? "zip" : "md";
+    const disp = res.headers.get("Content-Disposition");
+    const match = disp?.match(/filename="([^"]+)"/);
+    const filename = match?.[1] ?? `${chatId}.${ext}`;
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(objUrl);
   }
 
   getWidgetSource(sha256: string): Promise<string> {
@@ -443,8 +513,22 @@ export class HttpApiClient implements ApiClient {
     return this.request<GraphData>(`/api/v1/graph${qs}`);
   }
 
+  getStats(query?: StatsQuery): Promise<ArchiveStats> {
+    const params = new URLSearchParams();
+    if (query?.provider) params.set("provider", query.provider);
+    if (query?.tag) params.set("tag", query.tag);
+    if (query?.date_from) params.set("date_from", query.date_from);
+    if (query?.date_to) params.set("date_to", query.date_to);
+    const qs = params.toString();
+    return this.request<ArchiveStats>(`/api/v1/stats${qs ? `?${qs}` : ""}`);
+  }
+
   rebuildGraph(): Promise<number> {
     return this.request<number>("/api/v1/graph/rebuild", { method: "POST" });
+  }
+
+  listMedia(): Promise<MediaItem[]> {
+    return this.request<MediaItem[]>("/api/v1/media");
   }
 
   async pickDirectory(): Promise<string | null> {
@@ -460,6 +544,9 @@ export class HttpApiClient implements ApiClient {
   }
 
   mediaUrl(relativePath: string): string {
+    if (/^https?:\/\//i.test(relativePath)) {
+      return relativePath;
+    }
     const clean = relativePath.replace(/^\/+/, "");
     const token = getStoredApiToken();
     const qs = token ? `?token=${encodeURIComponent(token)}` : "";
@@ -543,10 +630,20 @@ export class HttpApiClient implements ApiClient {
     return this.request<void>("/api/v1/sync/gemini/logout", { method: "POST" });
   }
 
-  startGeminiSync(fullResync = false): Promise<GeminiSyncProgress> {
-    return this.request<GeminiSyncProgress>("/api/v1/sync/gemini", {
+  startGeminiSync(
+    options: boolean | StartSyncOptions = false,
+  ): Promise<GeminiSyncProgress> {
+    const body =
+      typeof options === "boolean"
+        ? { full_resync: options, mode: options ? "full" : "smart", sources: ["all"] }
+        : {
+            full_resync: Boolean(options.fullResync || options.mode === "full"),
+            mode: options.mode ?? (options.fullResync ? "full" : "smart"),
+            sources: options.sources ?? ["all"],
+          };
+    return this.request<GeminiSyncProgress>("/api/v1/sync", {
       method: "POST",
-      body: JSON.stringify({ full_resync: fullResync }),
+      body: JSON.stringify(body),
     });
   }
 

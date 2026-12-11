@@ -5,15 +5,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use connectome_core::{ArchiveStore, ChatAnnotation, ChatDocument};
 use connectome_index::{
-    ArchiveWatcher, GraphConfig, GraphData, IndexDb, IndexStats, SearchQuery, SyncReport, TagCount,
-    get_graph, rebuild_graph_edges, search_archive, sync_from_archive,
+    ArchiveStats, ArchiveWatcher, GraphConfig, GraphData, IndexDb, IndexStats, MediaItem,
+    SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph, list_media_items,
+    rebuild_graph_edges, search_archive, sync_from_archive,
 };
 use connectome_widgets::{WIDGET_CSP, WidgetServer};
 use futures_util::stream::Stream;
@@ -362,12 +363,43 @@ pub async fn toggle_pin_chat(
     Path(chat_id): Path<String>,
     Json(req): Json<PinRequest>,
 ) -> ApiResult<serde_json::Value> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let cid = chat_id.clone();
-    tokio::task::spawn_blocking(move || db.set_chat_pinned(&cid, req.pinned))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let pinned = req.pinned;
+    tokio::task::spawn_blocking(move || {
+        if let Some(store) = store {
+            let mut ann = store.read_annotation(&cid).ok().flatten().unwrap_or_else(|| {
+                connectome_core::ChatAnnotation {
+                    schema_version: connectome_core::CURRENT_ANNOTATION_SCHEMA,
+                    chat_id: cid.clone(),
+                    custom_title: None,
+                    tags: Vec::new(),
+                    pinned: false,
+                    remote_pinned: false,
+                    pinned_node_ids: Vec::new(),
+                    notes_md: String::new(),
+                    manual_links: Vec::new(),
+                    updated_at: chrono::Utc::now(),
+                }
+            });
+            ann.pinned = pinned;
+            if !pinned {
+                ann.remote_pinned = false;
+            }
+            ann.updated_at = chrono::Utc::now();
+            store.write_annotation(&ann).map_err(|e| e.to_string())?;
+            db.set_chat_pinned(&cid, ann.is_pinned())
+                .map_err(|e| e.to_string())
+        } else {
+            db.set_chat_pinned(&cid, pinned).map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let _ = state
         .events_tx
@@ -401,6 +433,18 @@ pub async fn get_graph_route(
     Ok(Json(graph))
 }
 
+pub async fn get_stats_route(
+    State(state): State<AppState>,
+    Query(q): Query<StatsQuery>,
+) -> ApiResult<ArchiveStats> {
+    let db = state.runtime.read().await.db.clone();
+    let stats = tokio::task::spawn_blocking(move || get_archive_stats(&db, &q))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(stats))
+}
+
 pub async fn rebuild_graph_route(State(state): State<AppState>) -> ApiResult<usize> {
     let (db, store) = {
         let rt = state.runtime.read().await;
@@ -417,6 +461,21 @@ pub async fn rebuild_graph_route(State(state): State<AppState>) -> ApiResult<usi
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(count))
+}
+
+pub async fn list_media_route(State(state): State<AppState>) -> ApiResult<Vec<MediaItem>> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        let Some(store) = rt.store.clone() else {
+            return Ok(Json(Vec::new()));
+        };
+        (rt.db.clone(), store)
+    };
+    let items = tokio::task::spawn_blocking(move || list_media_items(&db, &store))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(items))
 }
 
 pub async fn serve_media(
@@ -535,6 +594,104 @@ pub async fn get_widget_source(
     let src = fs::read_to_string(&path)
         .map_err(|_| api_err(StatusCode::NOT_FOUND, "Widget source not found"))?;
     Ok(Json(src))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExportChatParams {
+    pub format: Option<String>,
+    pub thinking: Option<bool>,
+    pub images: Option<bool>,
+}
+
+pub async fn export_chat(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+    Query(params): Query<ExportChatParams>,
+) -> Result<Response, (StatusCode, Json<ApiErrorBody>)> {
+    let store = {
+        let rt = state.runtime.read().await;
+        rt.store
+            .clone()
+            .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Archive directory not configured"))?
+    };
+
+    let chat_path = store
+        .resolve_safe(&format!("chats/{chat_id}.json"))
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let chat_bytes = fs::read(&chat_path)
+        .map_err(|_| api_err(StatusCode::NOT_FOUND, format!("Chat not found: {chat_id}")))?;
+    let chat: ChatDocument = serde_json::from_slice(&chat_bytes)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let annotation = store.read_annotation(&chat_id).ok().flatten();
+
+    let include_thinking = params.thinking.unwrap_or(true);
+    let include_images = params.images.unwrap_or(true);
+    let format = params.format.as_deref().unwrap_or("md");
+
+    let safe_slug: String = chat
+        .title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(48)
+        .collect();
+    let base_name = if safe_slug.trim_matches('_').is_empty() {
+        chat.id.clone()
+    } else {
+        safe_slug.trim_matches('_').to_string()
+    };
+
+    let md_opts = connectome_core::MarkdownExportOptions {
+        include_thinking,
+        ..connectome_core::MarkdownExportOptions::default()
+    };
+
+    let (bytes, mime, ext): (Vec<u8>, &'static str, &'static str) = match format {
+        "html" => {
+            let html = connectome_core::export_chat_to_html(
+                &chat,
+                annotation.as_ref(),
+                Some(&store),
+                include_thinking,
+                include_images,
+            )
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            (html.into_bytes(), "text/html; charset=utf-8", "html")
+        }
+        "md-zip" | "zip" => {
+            let zip = connectome_core::export_chat_to_obsidian_zip(
+                &chat,
+                annotation.as_ref(),
+                Some(&store),
+                &md_opts,
+                include_images,
+            )
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            (zip, "application/zip", "zip")
+        }
+        _ => {
+            let md = connectome_core::export_chat_to_markdown_with_images(
+                &chat,
+                annotation.as_ref(),
+                Some(&store),
+                &md_opts,
+                include_images,
+            )
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            (md.into_bytes(), "text/markdown; charset=utf-8", "md")
+        }
+    };
+
+    let mut resp = Response::new(axum::body::Body::from(bytes));
+    *resp.status_mut() = StatusCode::OK;
+    if let Ok(ct) = HeaderValue::from_str(mime) {
+        resp.headers_mut().insert(CONTENT_TYPE, ct);
+    }
+    if let Ok(cd) = HeaderValue::from_str(&format!(
+        "attachment; filename=\"{base_name}.{ext}\""
+    )) {
+        resp.headers_mut().insert(CONTENT_DISPOSITION, cd);
+    }
+    Ok(resp)
 }
 
 pub async fn sse_events(

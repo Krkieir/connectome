@@ -3,13 +3,13 @@ use std::fs;
 use std::time::Duration;
 
 use connectome_core::{
-    ArchiveStore, CURRENT_ANNOTATION_SCHEMA, CURRENT_CHAT_SCHEMA, ChatAnnotation, ChatDocument,
-    ManualEdge, MessageNode, Provider, Role,
+    ArchiveStore, AttachmentRef, CURRENT_ANNOTATION_SCHEMA, CURRENT_CHAT_SCHEMA, ChatAnnotation,
+    ChatDocument, ManualEdge, MessageNode, Provider, Role,
 };
 use connectome_index::{
     ArchiveWatcher, EdgeType, EmbeddingEngine, GraphConfig, IndexDb, NoopEmbeddingEngine,
-    SearchQuery, get_graph, get_related_chats, rebuild_graph_edges, reciprocal_rank_fusion,
-    search_archive, sync_from_archive,
+    SearchQuery, get_graph, get_related_chats, list_media_items, rebuild_graph_edges,
+    reciprocal_rank_fusion, search_archive, sync_from_archive,
 };
 use chrono::{TimeZone, Utc};
 use serde_json::Value;
@@ -117,6 +117,8 @@ fn sync_search_update_delete_and_fts_integrity() {
         chat_id: chat1.id.clone(),
         custom_title: Some("Замётка о полётах".to_string()),
         tags: vec!["aviation".to_string(), "cpp".to_string()],
+        pinned: false,
+        remote_pinned: false,
         pinned_node_ids: Vec::new(),
         notes_md: "Пчёлы тоже летают".to_string(),
         manual_links: Vec::new(),
@@ -279,6 +281,8 @@ fn graph_builder_semantic_tag_manual_and_dangling_fk() {
         chat_id: c1.id.clone(),
         custom_title: None,
         tags: vec!["rust".to_string()],
+        pinned: false,
+        remote_pinned: false,
         pinned_node_ids: Vec::new(),
         notes_md: String::new(),
         manual_links: vec![
@@ -300,6 +304,8 @@ fn graph_builder_semantic_tag_manual_and_dangling_fk() {
         chat_id: c2.id.clone(),
         custom_title: None,
         tags: vec!["rust".to_string()],
+        pinned: false,
+        remote_pinned: false,
         pinned_node_ids: Vec::new(),
         notes_md: String::new(),
         manual_links: Vec::new(),
@@ -400,4 +406,62 @@ fn embeddings_noop_and_rrf() {
     let fused = reciprocal_rank_fusion(&[&fts, &vec], 60.0);
     assert_eq!(fused[0].0, "chat_b");
     assert_eq!(fused[1].0, "chat_a");
+}
+
+#[test]
+fn list_media_items_filters_and_sorts() {
+    let temp_root = std::env::temp_dir().join(format!("connectome_media_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_root);
+    let archive_dir = temp_root.join("archive");
+    let store = ArchiveStore::new(&archive_dir);
+    store.ensure_layout().unwrap();
+
+    let mut chat1 = make_chat(
+        "media_chat_1",
+        Provider::Gemini,
+        "Chat with images",
+        vec![("u1", None, Role::User, "Look at this", None)],
+        "u1",
+    );
+    chat1.nodes.get_mut("u1").unwrap().attachments = vec![
+        AttachmentRef {
+            id: "a1".to_string(),
+            sha256: "abc123".to_string(),
+            filename: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            size_bytes: 2048,
+            relative_path: "assets/media/abc123.png".to_string(),
+        },
+        // Duplicate sha256 in same chat should be deduplicated
+        AttachmentRef {
+            id: "a2".to_string(),
+            sha256: "abc123".to_string(),
+            filename: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            size_bytes: 2048,
+            relative_path: "assets/media/abc123.png".to_string(),
+        },
+        // Remote synthetic placeholder should be excluded
+        AttachmentRef {
+            id: "a3".to_string(),
+            sha256: String::new(),
+            filename: "image_1.jpg".to_string(),
+            mime_type: "image/jpeg".to_string(),
+            size_bytes: 0,
+            relative_path: "https://example.com/image_1.jpg".to_string(),
+        },
+    ];
+    chat1.content_hash = chat1.compute_content_hash().unwrap();
+    store.write_chat(&chat1).unwrap();
+
+    let db = IndexDb::open_in_memory().unwrap();
+    sync_from_archive(&db, &store).unwrap();
+
+    let items = list_media_items(&db, &store).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].chat_id, chat1.id);
+    assert_eq!(items[0].filename, "photo.png");
+    assert_eq!(items[0].provider, "gemini");
+
+    let _ = fs::remove_dir_all(&temp_root);
 }
