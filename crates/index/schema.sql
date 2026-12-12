@@ -132,13 +132,27 @@ CREATE TABLE IF NOT EXISTS graph_edges (
 
 CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(target_chat_id);
 
--- Задел под Фазу 5 (локальные векторы: fastembed-rs / sqlite-vec)
+-- Локальные векторы сообщений (для гибридного поиска и семантического отбора)
 CREATE TABLE IF NOT EXISTS embedding_meta (
     chat_id      TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
     node_id      TEXT NOT NULL,
+    chunk_idx    INTEGER NOT NULL DEFAULT 0,
+    role         TEXT NOT NULL DEFAULT '',
     model_name   TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     dim          INTEGER NOT NULL,
     vector_blob  BLOB NOT NULL,
-    PRIMARY KEY (chat_id, node_id, model_name)
+    PRIMARY KEY (chat_id, node_id, chunk_idx, model_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_embedding_meta_model ON embedding_meta(model_name);
+
+-- Кэш Map-выжимок и извлечённых цитат для Scoped Map-Reduce (привязан к content_hash)
+CREATE TABLE IF NOT EXISTS ai_chat_summaries (
+    chat_id      TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,
+    model_name   TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    PRIMARY KEY (chat_id, content_hash, model_name)
 );

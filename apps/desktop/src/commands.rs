@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use connectome_core::{
-    ArchiveStore, CHROME_USER_AGENT, ChatAnnotation, ChatDocument, GeminiIndexMap,
+    ArchiveStore, ChatAnnotation, ChatDocument, GeminiIndexMap,
     GeminiSyncClient, MarkdownExportOptions, MyActivityClient, WidgetKind, WidgetRef,
     export_chat_to_file, myactivity_entry_to_chat_document, parse_gemini_fixture_json,
     write_atomic,
@@ -512,7 +512,6 @@ pub struct GeminiSyncProgress {
     #[serde(default)]
     pub accounts_total: Option<usize>,
     pub last_error: Option<String>,
-        ..Default::default()
 }
 
 #[tauri::command]
@@ -575,7 +574,6 @@ pub async fn open_gemini_login(
     let win = WebviewWindowBuilder::new(&app, "gemini-login", WebviewUrl::External(url))
         .title(&win_title)
         .data_directory(profile_dir)
-        .user_agent(CHROME_USER_AGENT)
         .inner_size(1024.0, 760.0)
         .build()
         .map_err(|e| e.to_string())?;
@@ -882,7 +880,6 @@ async fn ensure_myactivity_cookies(
         WebviewWindowBuilder::new(app, "myactivity-auth", WebviewUrl::External(url))
             .title("Вход в Google MyActivity (для истории Gemini)")
             .data_directory(profile_dir)
-            .user_agent(CHROME_USER_AGENT)
             .inner_size(1024.0, 760.0)
             .visible(false)
             .build()
@@ -1094,7 +1091,10 @@ pub async fn toggle_pin_chat(
 ) -> Result<(), String> {
     let (db, store) = {
         let rt = state.runtime.read().await;
-        (rt.db.clone(), rt.store.clone())
+        let Some(store) = rt.store.clone() else {
+            return Err("Archive directory not configured".to_string());
+        };
+        (rt.db.clone(), store)
     };
     let cid = chat_id.clone();
     tokio::task::spawn_blocking(move || {
@@ -1703,6 +1703,7 @@ pub async fn start_gemini_sync(
         errors,
         media_downloaded,
         last_error,
+        ..Default::default()
     };
     emit_progress(&done);
     Ok(done)
@@ -1999,4 +2000,367 @@ pub async fn start_myactivity_sync(
     };
     emit_progress(&done);
     Ok(done)
+}
+
+fn desktop_ai_config_path(cache_dir: &std::path::Path) -> PathBuf {
+    cache_dir.join("ai_config.json")
+}
+
+#[tauri::command]
+pub async fn get_ai_config(state: State<'_, AppState>) -> Result<connectome_ai::AiConfig, String> {
+    let path = {
+        let rt = state.runtime.read().await;
+        desktop_ai_config_path(&rt.local_cache_dir)
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&path).map_err(|e| e.to_string())?;
+    Ok(cfg.masked())
+}
+
+#[tauri::command]
+pub async fn save_ai_config(
+    state: State<'_, AppState>,
+    config: connectome_ai::AiConfig,
+) -> Result<connectome_ai::AiConfig, String> {
+    let path = {
+        let rt = state.runtime.read().await;
+        desktop_ai_config_path(&rt.local_cache_dir)
+    };
+    let existing = connectome_ai::AiConfig::load_or_default(&path).map_err(|e| e.to_string())?;
+    let merged = connectome_ai::AiConfig::merge_from_client(&existing, config);
+    merged.save(&path).map_err(|e| e.to_string())?;
+    Ok(merged.masked())
+}
+
+#[tauri::command]
+pub async fn list_ai_models(
+    state: State<'_, AppState>,
+    mut profile: connectome_ai::AiProviderProfile,
+) -> Result<Vec<String>, String> {
+    if profile
+        .api_key
+        .as_deref()
+        .map(|k| k.contains("***"))
+        .unwrap_or(false)
+    {
+        let path = {
+            let rt = state.runtime.read().await;
+            desktop_ai_config_path(&rt.local_cache_dir)
+        };
+        let existing =
+            connectome_ai::AiConfig::load_or_default(&path).map_err(|e| e.to_string())?;
+        profile.api_key = existing
+            .profiles
+            .into_iter()
+            .find(|p| p.id == profile.id)
+            .and_then(|p| p.api_key);
+    }
+    let client = connectome_ai::LlmClient::new(profile).map_err(|e| e.to_string())?;
+    client.list_models().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_agent(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: connectome_ai::AgentRequest,
+) -> Result<connectome_ai::AgentResponse, String> {
+    let (cfg_path, store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (
+            desktop_ai_config_path(&rt.local_cache_dir),
+            store,
+            rt.db.clone(),
+        )
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    connectome_ai::agent_turn(
+        &cfg,
+        &store,
+        &db,
+        &req,
+        |delta| {
+            let _ = app.emit("ai-stream-delta", delta);
+        },
+        |status| {
+            let _ = app.emit("ai-agent-status", status);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_ask(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: connectome_ai::AskRequest,
+) -> Result<connectome_ai::AskResponse, String> {
+    let (cfg_path, store_opt, db) = {
+        let rt = state.runtime.read().await;
+        (
+            desktop_ai_config_path(&rt.local_cache_dir),
+            rt.store.clone(),
+            rt.db.clone(),
+        )
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let mut resp = connectome_ai::ask_archive(&cfg, &db, &req, |delta| {
+        let _ = app.emit("ai-stream-delta", delta);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if req.persist {
+        if let Some(store) = &store_opt {
+            if let Ok(saved_id) = connectome_ai::persist_connectome_exchange_auto_title(
+                &cfg,
+                store,
+                &db,
+                req.chat_id.as_deref(),
+                &req.question,
+                &resp.answer,
+                &resp.model,
+                serde_json::json!({
+                    "model": resp.model,
+                    "citations": resp.citations,
+                }),
+            )
+            .await {
+                resp.saved_chat_id = Some(saved_id);
+            }
+        }
+    }
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn ai_synthesize(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: connectome_ai::SynthesizeRequest,
+) -> Result<connectome_ai::AskResponse, String> {
+    let (cfg_path, store_opt, db) = {
+        let rt = state.runtime.read().await;
+        (
+            desktop_ai_config_path(&rt.local_cache_dir),
+            rt.store.clone(),
+            rt.db.clone(),
+        )
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let mut resp = connectome_ai::synthesize_scope(&cfg, &db, &req, |delta| {
+        let _ = app.emit("ai-stream-delta", delta);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if req.persist {
+        if let Some(store) = &store_opt {
+            if let Ok(saved_id) = connectome_ai::persist_connectome_exchange_auto_title(
+                &cfg,
+                store,
+                &db,
+                req.chat_id.as_deref(),
+                &req.prompt,
+                &resp.answer,
+                &resp.model,
+                serde_json::json!({
+                    "model": resp.model,
+                    "citations": resp.citations,
+                }),
+            )
+            .await {
+                resp.saved_chat_id = Some(saved_id);
+            }
+        }
+    }
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn ai_batch_tag_preview(
+    state: State<'_, AppState>,
+    req: connectome_ai::BatchTagPreviewRequest,
+) -> Result<Vec<connectome_ai::BatchTagCandidate>, String> {
+    let (cfg_path, db) = {
+        let rt = state.runtime.read().await;
+        (desktop_ai_config_path(&rt.local_cache_dir), rt.db.clone())
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    connectome_ai::preview_batch_tag(&cfg, &db, &req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_batch_tag_apply(
+    state: State<'_, AppState>,
+    req: connectome_ai::BatchTagApplyRequest,
+) -> Result<usize, String> {
+    let (store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (store, rt.db.clone())
+    };
+    tokio::task::spawn_blocking(move || connectome_ai::apply_batch_tag(&store, &db, &req))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_chat_action(
+    state: State<'_, AppState>,
+    req: connectome_ai::ChatActionRequest,
+) -> Result<connectome_ai::ChatActionResponse, String> {
+    let (cfg_path, store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (
+            desktop_ai_config_path(&rt.local_cache_dir),
+            store,
+            rt.db.clone(),
+        )
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    connectome_ai::run_chat_action(&cfg, &store, &db, &req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn fork_chat_cmd(
+    state: State<'_, AppState>,
+    chat_id: String,
+    target_node_id: Option<String>,
+    new_title: Option<String>,
+) -> Result<String, String> {
+    let (store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (store, rt.db.clone())
+    };
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let src_path = store
+            .resolve_safe(&format!("chats/{chat_id}.json"))
+            .map_err(|e| e.to_string())?;
+        let src_doc: ChatDocument = serde_json::from_slice(
+            &fs::read(&src_path).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let (forked, edge) = connectome_core::fork_chat(
+            &src_doc,
+            target_node_id.as_deref(),
+            new_title,
+        )
+        .map_err(|e| e.to_string())?;
+        let out_chat = store
+            .resolve_safe(&format!("chats/{}.json", forked.id))
+            .map_err(|e| e.to_string())?;
+        write_atomic(
+            &out_chat,
+            &serde_json::to_vec_pretty(&forked).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+
+        let ann = ChatAnnotation {
+            schema_version: connectome_core::CURRENT_ANNOTATION_SCHEMA,
+            chat_id: forked.id.clone(),
+            custom_title: None,
+            tags: Vec::new(),
+            pinned: false,
+            remote_pinned: false,
+            pinned_node_ids: Vec::new(),
+            notes_md: String::new(),
+            manual_links: vec![edge],
+            updated_at: chrono::Utc::now(),
+        };
+        let out_ann = store
+            .resolve_safe(&format!("annotations/{}.json", forked.id))
+            .map_err(|e| e.to_string())?;
+        write_atomic(
+            &out_ann,
+            &serde_json::to_vec_pretty(&ann).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        sync_from_archive(&db, &store).map_err(|e| e.to_string())?;
+        Ok(forked.id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn ai_continue_chat(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: connectome_ai::ContinueChatRequest,
+) -> Result<connectome_ai::ContinueChatResponse, String> {
+    let (cfg_path, store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (
+            desktop_ai_config_path(&rt.local_cache_dir),
+            store,
+            rt.db.clone(),
+        )
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    connectome_ai::continue_connectome_chat(&cfg, &store, &db, &req, |delta| {
+        let _ = app.emit("ai-stream-delta", delta);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_embedding_status(
+    state: State<'_, AppState>,
+) -> Result<connectome_index::EmbeddingStatus, String> {
+    let (cfg_path, db) = {
+        let rt = state.runtime.read().await;
+        (desktop_ai_config_path(&rt.local_cache_dir), rt.db.clone())
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let model_name = match cfg.roles.embeddings {
+        connectome_ai::EmbeddingConfig::Http { model, .. } => model,
+        connectome_ai::EmbeddingConfig::Off => "off".to_string(),
+    };
+    connectome_index::get_embedding_status(&db, &model_name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ai_rebuild_embeddings(
+    state: State<'_, AppState>,
+    app: AppHandle,
+) -> Result<connectome_index::EmbeddingStatus, String> {
+    let (cfg_path, db) = {
+        let rt = state.runtime.read().await;
+        (desktop_ai_config_path(&rt.local_cache_dir), rt.db.clone())
+    };
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    connectome_ai::rebuild_embeddings(&cfg, &db, |embedded_chats, total_chats| {
+        let _ = app.emit(
+            "ai-embedding-progress",
+            serde_json::json!({ "embedded_chats": embedded_chats, "total_chats": total_chats }),
+        );
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

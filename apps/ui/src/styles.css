@@ -164,6 +164,7 @@ html, body, #root {
 .gem-sidenav-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   height: 40px;
 }
 
@@ -905,6 +906,7 @@ html, body, #root {
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: 20;
   padding: 24px 20px 18px;
   background: linear-gradient(to bottom, transparent, var(--gem-sys-color--surface) 38%);
   pointer-events: none;
@@ -2388,6 +2390,7 @@ html, body, #root {
 
 /* Bottom Gemini Composer Bar */
 .gem-composer-capsule {
+  pointer-events: auto;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
@@ -2486,6 +2489,7 @@ html, body, #root {
 }
 
 .gem-composer-toast {
+  pointer-events: auto;
   align-self: center;
   margin-bottom: 8px;
   padding: 6px 14px;
@@ -2499,6 +2503,7 @@ html, body, #root {
 }
 
 .gem-plus-popover {
+  pointer-events: auto;
   width: 100%;
   max-width: 340px;
   margin: 0 auto 8px;
@@ -4434,4 +4439,247 @@ html, body, #root {
   font-weight: 600;
   color: var(--gem-sys-color--on-surface-variant);
   margin-top: 4px;
+}
+
+/* AI Settings & Native Composer Integration */
+.ai-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
+}
+
+.ai-preset-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--gem-sys-color--primary);
+}
+
+.ai-profile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--gem-sys-color--surface-container);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+.ai-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-profile-name {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 2px 0;
+  outline: none;
+}
+
+.ai-profile-name:focus {
+  border-bottom-color: var(--gem-sys-color--primary);
+}
+
+.ai-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ai-input,
+.ai-select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface);
+  color: var(--gem-sys-color--on-surface);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.ai-input:focus,
+.ai-select:focus {
+  border-color: var(--gem-sys-color--primary);
+}
+
+@media (max-width: 600px) {
+  .ai-profile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gem-composer-pill-select,
+.gem-composer-pill-input,
+.gem-composer-pill-toggle {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-family: inherit;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  outline: none;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill), color var(--gem-transition-pill);
+}
+
+.gem-composer-pill-input {
+  width: 130px;
+  cursor: text;
+}
+
+.gem-composer-pill-toggle.active {
+  background: var(--gem-sys-color--primary-container);
+  color: var(--gem-sys-color--on-primary-container);
+  border-color: transparent;
+}
+
+.gem-composer-pill-select:hover,
+.gem-composer-pill-toggle:hover {
+  background: var(--hover-bg);
+  color: var(--gem-sys-color--on-surface);
+}
+
+.ai-session-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  max-width: 724px;
+  margin: 0 auto 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+.ai-citations-wrap {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-citations-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gem-sys-color--on-surface-low);
+}
+
+.ai-citations-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.ai-citation-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color var(--gem-transition-pill), background var(--gem-transition-pill);
+}
+
+.ai-citation-card:hover {
+  border-color: var(--gem-sys-color--primary);
+  background: var(--gem-sys-color--surface-container-high);
+}
+
+.ai-citation-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gem-sys-color--primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-citation-snippet {
+  font-size: 11.5px;
+  color: var(--gem-sys-color--on-surface-variant);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ai-batch-card {
+  background: var(--gem-sys-color--surface-container);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 18px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ai-batch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--gem-sys-color--surface);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+.ai-batch-row-title {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--gem-sys-color--on-surface);
+  cursor: pointer;
+  text-align: left;
+}
+
+.ai-batch-row-title:hover {
+  color: var(--gem-sys-color--primary);
+}
+
+.ai-batch-reason {
+  font-size: 12px;
+  color: var(--gem-sys-color--on-surface-variant);
+  margin-top: 3px;
+}
+
+.ai-annotation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
 }

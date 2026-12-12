@@ -3,6 +3,7 @@ import { FileUp, FolderOpen, RefreshCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppConfig, ChatDocument } from "../api/types";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
+import { AiSettingsSection } from "./AiSettingsSection";
 
 export function SettingsModal({
   config,
@@ -140,6 +141,8 @@ export function SettingsModal({
               onConfigUpdated(cfg);
             }}
           />
+
+          <AiSettingsSection client={client} />
 
           <div className="settings-actions">
             <button

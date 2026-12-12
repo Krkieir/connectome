@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Link2, Plus, Trash2, X } from "lucide-react";
+import { Download, Link2, Loader2, Plus, Sparkles, Trash2, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { ChatAnnotation, ChatDocument, ChatSummaryItem } from "../api/types";
+import type {
+  ChatActionKind,
+  ChatAnnotation,
+  ChatDocument,
+  ChatSummaryItem,
+} from "../api/types";
 
 function emptyAnnotation(chatId: string): ChatAnnotation {
   return {
@@ -39,7 +44,38 @@ export function AnnotationPanel({
   const [linkLabel, setLinkLabel] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const skipNextAutoSave = useRef(true);
+
+  async function runAiAction(action: ChatActionKind) {
+    if (aiBusy) return;
+    setAiBusy(true);
+    setExportMsg(null);
+    try {
+      const res = await client.aiChatAction({
+        chat_id: chat.id,
+        action,
+        apply: true,
+      });
+      const refreshed = await client.getChat(chat.id);
+      if (refreshed.annotation) {
+        skipNextAutoSave.current = true;
+        setDraft(refreshed.annotation);
+        onSaved(refreshed.annotation);
+      }
+      setExportMsg(
+        action === "summarize_to_notes"
+          ? "Выжимка добавлена в заметки"
+          : action === "suggest_tags"
+            ? `Добавлены теги: ${res.suggested_tags.join(", ") || "нет новых"}`
+            : `Найдено связей: ${res.suggested_links.length}`,
+      );
+    } catch (err) {
+      setExportMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   useEffect(() => {
     skipNextAutoSave.current = true;
@@ -140,6 +176,36 @@ export function AnnotationPanel({
                 ? "Ошибка"
                 : ""}
         </span>
+      </div>
+
+      <div className="ai-annotation-actions">
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={aiBusy}
+          onClick={() => void runAiAction("summarize_to_notes")}
+        >
+          {aiBusy ? <Loader2 size={12} className="spin" /> : <Sparkles size={12} />}
+          <span>Выжимка</span>
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={aiBusy}
+          onClick={() => void runAiAction("suggest_tags")}
+        >
+          <Sparkles size={12} />
+          <span>Авто-теги</span>
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={aiBusy}
+          onClick={() => void runAiAction("suggest_links")}
+        >
+          <Sparkles size={12} />
+          <span>Найти связи</span>
+        </button>
       </div>
 
       <div className="field-group">

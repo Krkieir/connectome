@@ -38,9 +38,10 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 ## Code Map
 - `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/MyActivity parsers), `sync/` (`GeminiSyncClient`, `MyActivityClient`), `export/markdown.rs`.
 - `crates/widgets/src/` — `VendorHarvester`, HTML URL rewriter (`lol_html`), isolated Axum `WidgetServer` (`127.0.0.1:0` + per-session token).
-- `crates/index/src/` — `IndexDb` (`cache.sqlite`), FTS5 `search.rs`, incremental `sync.rs`, `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs`, `EmbeddingEngine` trait (`embeddings.rs`).
-- `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` (`run_stdio_loop` in `lib.rs`, CLI in `main.rs`).
-- `crates/server/src/` — headless Axum REST/SSE server (`routes/{api,sync}.rs`), Bearer/`?token=` auth (`auth.rs`), `rust-embed` UI (`assets.rs`).
+- `crates/index/src/` — `IndexDb` (`cache.sqlite`), FTS5 `search.rs`, incremental `sync.rs`, `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs`, vector/hybrid search (`embeddings.rs`).
+- `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`.
+- `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` (`run_stdio_loop` in `lib.rs`, CLI in `main.rs`, `--allow-write`).
+- `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,sync}.rs`), Bearer/`?token=` auth (`auth.rs`), `rust-embed` UI (`assets.rs`).
 - `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`.
 - `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`).
 - `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/gemini.ts`, `utils/batchexecute.ts`, CLI `index.ts`).

@@ -13,8 +13,17 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { AttachmentRef, ChatDocument, MessageNode } from "../api/types";
+import type {
+  AttachmentRef,
+  ChatDocument,
+  MessageNode,
+  VerifiedCitation,
+} from "../api/types";
 import { extractElicitations } from "../utils/elicitations";
+import {
+  BatchTagPreviewCard,
+  type BatchTagMetadataPayload,
+} from "./BatchTagPreviewCard";
 import { GeminiSparkle } from "./GeminiSparkle";
 import { MarkdownView } from "./MarkdownView";
 import { WidgetFrame } from "./WidgetFrame";
@@ -225,12 +234,16 @@ export function ChatView({
   client,
   onActiveLeafChange,
   onQuickExport,
+  onOpenChat,
+  onBatchTagApplied,
 }: {
   chat: ChatDocument;
   widgetUrls: Record<string, string>;
   client: ApiClient;
   onActiveLeafChange?: (leafId: string | null) => void;
   onQuickExport?: () => void;
+  onOpenChat?: (chatId: string) => void;
+  onBatchTagApplied?: () => void;
 }) {
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
@@ -593,6 +606,59 @@ export function ChatView({
                       ))}
                     </div>
                   )}
+
+                  {(() => {
+                    const meta =
+                      typeof node.metadata === "object" && node.metadata !== null
+                        ? (node.metadata as Record<string, unknown>)
+                        : null;
+                    const batchTagMeta = meta?.batch_tag as
+                      | BatchTagMetadataPayload
+                      | undefined;
+                    const citationsMeta = Array.isArray(meta?.citations)
+                      ? (meta?.citations as VerifiedCitation[])
+                      : [];
+                    return (
+                      <>
+                        {citationsMeta.length > 0 && (
+                          <div className="ai-citations-wrap">
+                            <div className="ai-citations-label">
+                              Проверенные источники ({citationsMeta.length}):
+                            </div>
+                            <div className="ai-citations-grid">
+                              {citationsMeta.map((c, idx) => (
+                                <button
+                                  key={`${c.chat_id}_${c.node_id ?? idx}`}
+                                  type="button"
+                                  className="ai-citation-card"
+                                  onClick={() => onOpenChat?.(c.chat_id)}
+                                >
+                                  <span className="ai-citation-title">{c.title}</span>
+                                  <span className="ai-citation-snippet">
+                                    {c.snippet}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {batchTagMeta &&
+                          Array.isArray(batchTagMeta.candidates) &&
+                          batchTagMeta.candidates.length > 0 && (
+                            <div style={{ marginTop: 12 }}>
+                              <BatchTagPreviewCard
+                                client={client}
+                                topic={batchTagMeta.topic}
+                                tag={batchTagMeta.tag}
+                                candidates={batchTagMeta.candidates}
+                                onOpenChat={onOpenChat}
+                                onApplied={onBatchTagApplied}
+                              />
+                            </div>
+                          )}
+                      </>
+                    );
+                  })()}
 
                   <div className="gem-model-actions">
                     <button

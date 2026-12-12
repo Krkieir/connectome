@@ -13,7 +13,7 @@ pub use export::{
 pub use model::{
     AttachmentRef, ChatAnnotation, ChatDocument, ChatId, CURRENT_ANNOTATION_SCHEMA,
     CURRENT_CHAT_SCHEMA, CURRENT_MANIFEST_SCHEMA, Manifest, ManualEdge, MessageNode, NodeId,
-    Provider, Role, Sha256Hex, UnknownBlock, WidgetKind, WidgetRef,
+    Provider, Role, Sha256Hex, UnknownBlock, WidgetKind, WidgetRef, fork_chat,
 };
 pub use parsers::{
     BatchExecuteFrame, GeminiChatSummary, GeminiDomFallback, GeminiFixture, GeminiIndexMap,

@@ -41,6 +41,8 @@ pub enum ServerEvent {
     ArchiveUpdated(IndexUpdateEvent),
     #[serde(rename = "gemini-sync-progress")]
     SyncProgress(GeminiSyncProgress),
+    #[serde(rename = "ai-embedding-progress")]
+    AiEmbeddingProgress { embedded_chats: i64, total_chats: i64 },
 }
 
 pub struct ServerRuntime {

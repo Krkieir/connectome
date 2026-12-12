@@ -11,6 +11,9 @@ pub enum CoreError {
     #[error("Invalid relative path (path traversal rejected): {0}")]
     InvalidPath(String),
 
+    #[error("Invalid node reference: {0}")]
+    InvalidNode(String),
+
     #[error("Unsupported schema version {found} for {entity} (max supported: {max_supported})")]
     UnsupportedSchemaVersion {
         entity: &'static str,

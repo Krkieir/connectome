@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+connectome-ai = { path = "../ai" }
 connectome-core = { path = "../core" }
 connectome-index = { path = "../index" }
 connectome-mcp = { path = "../mcp" }

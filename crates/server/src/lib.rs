@@ -23,7 +23,7 @@ use tower_http::trace::TraceLayer;
 use crate::assets::serve_spa;
 use crate::auth::require_auth;
 use crate::config::load_or_init_config;
-use crate::routes::{api, sync};
+use crate::routes::{ai, api, sync};
 use crate::state::{AppState, ServerEvent, ServerRuntime};
 
 #[derive(Debug, Clone)]
@@ -140,6 +140,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sync/gemini/logout", post(sync::logout_gemini))
         .route("/sync/myactivity", post(sync::start_myactivity_sync))
         .route("/sync/status", get(sync::get_sync_status))
+        .route("/ai/config", get(ai::get_ai_config).post(ai::save_ai_config))
+        .route("/ai/models", post(ai::list_ai_models))
+        .route("/ai/agent", post(ai::ai_agent_sse))
+        .route("/ai/ask", post(ai::ai_ask_sse))
+        .route("/ai/synthesize", post(ai::ai_synthesize_sse))
+        .route("/ai/batch-tag/preview", post(ai::ai_batch_tag_preview))
+        .route("/ai/batch-tag/apply", post(ai::ai_batch_tag_apply))
+        .route("/ai/chat/{id}/action", post(ai::ai_chat_action))
+        .route("/ai/chat/{id}/fork", post(ai::fork_chat_route))
+        .route("/ai/chat/{id}/continue", post(ai::ai_continue_chat_sse))
+        .route("/ai/embeddings/status", get(ai::ai_embedding_status))
+        .route("/ai/embeddings/rebuild", post(ai::ai_rebuild_embeddings))
         .route("/events", get(api::sse_events))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 

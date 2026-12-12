@@ -8,6 +8,7 @@ license.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+connectome-ai = { path = "../../crates/ai" }
 connectome-core = { path = "../../crates/core" }
 connectome-index = { path = "../../crates/index" }
 connectome-widgets = { path = "../../crates/widgets" }

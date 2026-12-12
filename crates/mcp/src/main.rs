@@ -17,7 +17,7 @@ fn default_cache_dir() -> PathBuf {
     PathBuf::from(".local_cache")
 }
 
-fn parse_args() -> Result<(PathBuf, PathBuf), String> {
+fn parse_args() -> Result<(PathBuf, PathBuf, bool), String> {
     let mut archive_dir = std::env::var("CONNECTOME_ARCHIVE_DIR")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -28,6 +28,7 @@ fn parse_args() -> Result<(PathBuf, PathBuf), String> {
         .map(PathBuf::from)
         .unwrap_or_else(default_cache_dir);
 
+    let mut allow_write = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -39,9 +40,12 @@ fn parse_args() -> Result<(PathBuf, PathBuf), String> {
             "--cache-dir" => {
                 cache_dir = PathBuf::from(args.next().ok_or("--cache-dir requires a value")?);
             }
+            "--allow-write" => {
+                allow_write = true;
+            }
             "--help" | "-h" => {
                 eprintln!(
-                    "connectome-mcp\n\nUsage:\n  connectome-mcp --archive-dir PATH [--cache-dir PATH]"
+                    "connectome-mcp\n\nUsage:\n  connectome-mcp --archive-dir PATH [--cache-dir PATH] [--allow-write]"
                 );
                 std::process::exit(0);
             }
@@ -51,7 +55,7 @@ fn parse_args() -> Result<(PathBuf, PathBuf), String> {
 
     let archive = archive_dir
         .ok_or_else(|| "Missing --archive-dir (or CONNECTOME_ARCHIVE_DIR)".to_string())?;
-    Ok((archive, cache_dir))
+    Ok((archive, cache_dir, allow_write))
 }
 
 #[tokio::main]
@@ -64,7 +68,7 @@ async fn main() {
         )
         .init();
 
-    let (archive_dir, cache_dir) = match parse_args() {
+    let (archive_dir, cache_dir, allow_write) = match parse_args() {
         Ok(paths) => paths,
         Err(e) => {
             eprintln!("connectome-mcp error: {e}");
@@ -73,7 +77,7 @@ async fn main() {
     };
 
     let ctx = match McpContext::open(archive_dir, cache_dir) {
-        Ok(c) => c,
+        Ok(c) => c.with_allow_write(allow_write),
         Err(e) => {
             eprintln!("Failed to open archive: {e}");
             std::process::exit(1);

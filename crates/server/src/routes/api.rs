@@ -705,6 +705,7 @@ pub async fn sse_events(
                     let event_name = match &evt {
                         ServerEvent::ArchiveUpdated(_) => "archive-updated",
                         ServerEvent::SyncProgress(_) => "gemini-sync-progress",
+                        ServerEvent::AiEmbeddingProgress { .. } => "ai-embedding-progress",
                     };
                     let data = match &evt {
                         ServerEvent::ArchiveUpdated(p) => {
@@ -713,6 +714,14 @@ pub async fn sse_events(
                         ServerEvent::SyncProgress(p) => {
                             serde_json::to_string(p).unwrap_or_default()
                         }
+                        ServerEvent::AiEmbeddingProgress {
+                            embedded_chats,
+                            total_chats,
+                        } => serde_json::json!({
+                            "embedded_chats": embedded_chats,
+                            "total_chats": total_chats,
+                        })
+                        .to_string(),
                     };
                     let sse_evt = Event::default().event(event_name).data(data);
                     return Some((Ok(sse_evt), rx));

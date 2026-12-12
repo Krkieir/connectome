@@ -1,4 +1,4 @@
-export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "other";
+export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "connectome" | "other";
 export type Role = "user" | "assistant" | "system" | "tool";
 export type WidgetKind = "html" | "svg" | "canvas" | "other";
 
@@ -376,4 +376,182 @@ export interface ArchiveStats {
   graph_stats: GraphOverviewStats;
   available_providers: string[];
   available_tags: string[];
+}
+
+export type AiProviderKind = "open_ai_compatible" | "anthropic" | "gemini";
+
+export interface AiProviderProfile {
+  id: string;
+  name: string;
+  kind: AiProviderKind;
+  base_url: string;
+  api_key?: string | null;
+  default_model: string;
+  embedding_model?: string | null;
+}
+
+export type EmbeddingConfig =
+  | { mode: "off" }
+  | { mode: "http"; profile_id: string; model: string };
+
+export interface AiRoleAssignments {
+  chat_profile_id?: string | null;
+  chat_model?: string | null;
+  fast_profile_id?: string | null;
+  fast_model?: string | null;
+  embeddings: EmbeddingConfig;
+}
+
+export interface AiConfig {
+  profiles: AiProviderProfile[];
+  roles: AiRoleAssignments;
+}
+
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export type AskScope =
+  | { type: "all" }
+  | {
+      type: "filtered";
+      provider?: string | null;
+      tags?: string[];
+      date_from?: string | null;
+      date_to?: string | null;
+    }
+  | { type: "around_chat"; chat_id: string };
+
+export interface AskRequest {
+  question: string;
+  chat_id?: string | null;
+  persist?: boolean;
+  scope?: AskScope;
+  history?: AiChatMessage[];
+  only_user_messages?: boolean;
+  max_context_chats?: number;
+}
+
+export interface VerifiedCitation {
+  chat_id: string;
+  node_id: string | null;
+  title: string;
+  updated_at: string;
+  snippet: string;
+}
+
+export interface AskResponse {
+  answer: string;
+  model: string;
+  citations: VerifiedCitation[];
+  used_chat_ids: string[];
+  saved_chat_id?: string | null;
+}
+
+export interface SynthesizeRequest {
+  prompt: string;
+  chat_id?: string | null;
+  persist?: boolean;
+  scope?: AskScope;
+  query_hint?: string | null;
+  max_chats?: number;
+}
+
+export interface BatchTagPreviewRequest {
+  topic: string;
+  target_tag: string;
+  max_candidates?: number;
+}
+
+export interface BatchTagCandidate {
+  chat_id: string;
+  title: string;
+  existing_tags: string[];
+  matched: boolean;
+  confidence: string;
+  reason: string;
+}
+
+export interface BatchTagApplyRequest {
+  chat_ids: string[];
+  tag: string;
+}
+
+export type ChatActionKind =
+  | "summarize_to_notes"
+  | "suggest_tags"
+  | "suggest_title"
+  | "suggest_links";
+
+export interface ChatActionRequest {
+  chat_id: string;
+  action: ChatActionKind;
+  apply?: boolean;
+}
+
+export interface SuggestedLink {
+  target_chat_id: string;
+  target_title: string;
+  label: string;
+}
+
+export interface ChatActionResponse {
+  chat_id: string;
+  action: ChatActionKind;
+  result_text: string;
+  suggested_tags: string[];
+  suggested_title: string | null;
+  suggested_links: SuggestedLink[];
+  applied: boolean;
+}
+
+export interface ContinueChatRequest {
+  chat_id: string;
+  target_node_id?: string | null;
+  user_message: string;
+  new_title?: string | null;
+}
+
+export interface ContinueChatResponse {
+  chat_id: string;
+  forked_from: string | null;
+  user_node_id: string;
+  assistant_node_id: string;
+  assistant_content: string;
+  model: string;
+}
+
+export interface EmbeddingStatus {
+  model_name: string;
+  embedded_chats: number;
+  total_chats: number;
+  embedded_chunks: number;
+}
+
+export interface AgentRequest {
+  message: string;
+  chat_id?: string | null;
+  persist?: boolean;
+  scope?: AskScope;
+  history?: AiChatMessage[];
+  only_user_messages?: boolean;
+}
+
+export type AgentResultKind =
+  | "answer"
+  | "batch_tag_preview"
+  | "annotation_updated";
+
+export interface AgentResponse {
+  kind: AgentResultKind;
+  answer: string;
+  model: string;
+  citations: VerifiedCitation[];
+  used_chat_ids: string[];
+  tool_steps: string[];
+  saved_chat_id?: string | null;
+  batch_tag_topic?: string | null;
+  batch_tag_name?: string | null;
+  batch_tag_candidates: BatchTagCandidate[];
 }

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use connectome_core::{
-    ArchiveStore, ChatAnnotation, ChatDocument, MarkdownExportOptions, export_chat_to_markdown,
+    ArchiveStore, CURRENT_ANNOTATION_SCHEMA, ChatAnnotation, ChatDocument, MarkdownExportOptions,
+    export_chat_to_markdown, write_atomic,
 };
 use connectome_index::{
     IndexDb, SearchQuery, get_related_chats, search_archive, sync_from_archive,
@@ -21,6 +22,7 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct McpContext {
     pub store: ArchiveStore,
     pub db: Arc<IndexDb>,
+    pub allow_write: bool,
 }
 
 impl McpContext {
@@ -29,7 +31,16 @@ impl McpContext {
         let store = ArchiveStore::new(&archive_dir);
         let db = Arc::new(IndexDb::open(cache_dir.join("cache.sqlite")).map_err(|e| e.to_string())?);
         sync_from_archive(&db, &store).map_err(|e| e.to_string())?;
-        Ok(Self { store, db })
+        Ok(Self {
+            store,
+            db,
+            allow_write: false,
+        })
+    }
+
+    pub fn with_allow_write(mut self, allow: bool) -> Self {
+        self.allow_write = allow;
+        self
     }
 }
 
@@ -132,7 +143,7 @@ pub async fn handle_jsonrpc_line(line: &str, ctx: &McpContext) -> Option<String>
             }),
         ),
         "ping" => JsonRpcResponse::ok(id, json!({})),
-        "tools/list" => JsonRpcResponse::ok(id, json!({ "tools": tool_definitions() })),
+        "tools/list" => JsonRpcResponse::ok(id, json!({ "tools": tool_definitions(ctx.allow_write) })),
         "tools/call" => handle_tool_call(id, req.params, ctx).await,
         other => JsonRpcResponse::err(id, -32601, format!("Method not found: {other}")),
     };
@@ -140,9 +151,9 @@ pub async fn handle_jsonrpc_line(line: &str, ctx: &McpContext) -> Option<String>
     serde_json::to_string(&resp).ok()
 }
 
-fn tool_definitions() -> Value {
-    json!([
-        {
+fn tool_definitions(allow_write: bool) -> Value {
+    let mut tools = vec![
+        json!({
             "name": "search_chats",
             "description": "Full-text search (FTS5) across the Connectome chat archive.",
             "inputSchema": {
@@ -153,8 +164,8 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["query"]
             }
-        },
-        {
+        }),
+        json!({
             "name": "read_chat",
             "description": "Export a chat dialogue to Markdown by chat_id.",
             "inputSchema": {
@@ -164,16 +175,16 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["chat_id"]
             }
-        },
-        {
+        }),
+        json!({
             "name": "list_tags",
             "description": "List all tags in the archive with usage counts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
             }
-        },
-        {
+        }),
+        json!({
             "name": "get_related_chats",
             "description": "Find related chats from the semantic/manual/tag knowledge graph.",
             "inputSchema": {
@@ -183,8 +194,35 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["chat_id"]
             }
-        }
-    ])
+        }),
+    ];
+    if allow_write {
+        tools.push(json!({
+            "name": "add_tags",
+            "description": "Add tags to a chat's annotation (annotations/<chat_id>.json).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat_id": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["chat_id", "tags"]
+            }
+        }));
+        tools.push(json!({
+            "name": "append_note",
+            "description": "Append Markdown text to a chat's annotation notes_md.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat_id": { "type": "string" },
+                    "note_md": { "type": "string" }
+                },
+                "required": ["chat_id", "note_md"]
+            }
+        }));
+    }
+    Value::Array(tools)
 }
 
 async fn handle_tool_call(id: Value, params: Value, ctx: &McpContext) -> JsonRpcResponse {
@@ -290,6 +328,100 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
                 .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
             let related = get_related_chats(&ctx.db, chat_id, 20).map_err(|e| e.to_string())?;
             serde_json::to_string_pretty(&related).map_err(|e| e.to_string())
+        }
+        "add_tags" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let chat_id = args
+                .get("chat_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
+            let tags: Vec<String> = args
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| "Missing required argument 'tags'".to_string())?
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect();
+
+            let ann_path = ctx
+                .store
+                .resolve_safe(&format!("annotations/{chat_id}.json"))
+                .map_err(|e| e.to_string())?;
+            let mut ann = if ann_path.exists() {
+                let b = fs::read(&ann_path).map_err(|e| e.to_string())?;
+                serde_json::from_slice::<ChatAnnotation>(&b).map_err(|e| e.to_string())?
+            } else {
+                ChatAnnotation {
+                    schema_version: CURRENT_ANNOTATION_SCHEMA,
+                    chat_id: chat_id.to_string(),
+                    custom_title: None,
+                    tags: Vec::new(),
+                    pinned: false,
+                    remote_pinned: false,
+                    pinned_node_ids: Vec::new(),
+                    notes_md: String::new(),
+                    manual_links: Vec::new(),
+                    updated_at: chrono::Utc::now(),
+                }
+            };
+            for t in tags {
+                if !ann.tags.contains(&t) {
+                    ann.tags.push(t);
+                }
+            }
+            ann.updated_at = chrono::Utc::now();
+            let json = serde_json::to_vec_pretty(&ann).map_err(|e| e.to_string())?;
+            write_atomic(&ann_path, &json).map_err(|e| e.to_string())?;
+            sync_from_archive(&ctx.db, &ctx.store).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&ann.tags).map_err(|e| e.to_string())
+        }
+        "append_note" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let chat_id = args
+                .get("chat_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
+            let note_md = args
+                .get("note_md")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'note_md'".to_string())?;
+
+            let ann_path = ctx
+                .store
+                .resolve_safe(&format!("annotations/{chat_id}.json"))
+                .map_err(|e| e.to_string())?;
+            let mut ann = if ann_path.exists() {
+                let b = fs::read(&ann_path).map_err(|e| e.to_string())?;
+                serde_json::from_slice::<ChatAnnotation>(&b).map_err(|e| e.to_string())?
+            } else {
+                ChatAnnotation {
+                    schema_version: CURRENT_ANNOTATION_SCHEMA,
+                    chat_id: chat_id.to_string(),
+                    custom_title: None,
+                    tags: Vec::new(),
+                    pinned: false,
+                    remote_pinned: false,
+                    pinned_node_ids: Vec::new(),
+                    notes_md: String::new(),
+                    manual_links: Vec::new(),
+                    updated_at: chrono::Utc::now(),
+                }
+            };
+            if ann.notes_md.trim().is_empty() {
+                ann.notes_md = note_md.to_string();
+            } else {
+                ann.notes_md = format!("{}\n\n{}", ann.notes_md.trim_end(), note_md);
+            }
+            ann.updated_at = chrono::Utc::now();
+            let json = serde_json::to_vec_pretty(&ann).map_err(|e| e.to_string())?;
+            write_atomic(&ann_path, &json).map_err(|e| e.to_string())?;
+            sync_from_archive(&ctx.db, &ctx.store).map_err(|e| e.to_string())?;
+            Ok("Note appended.".to_string())
         }
         other => Err(format!("Unknown tool: {other}")),
     }

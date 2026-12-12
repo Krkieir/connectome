@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   BarChart3,
   Bookmark,
   Check,
@@ -20,7 +21,9 @@ import {
   Search,
   SendHorizontal,
   Settings,
+  Sparkles,
   Square,
+  SquarePen,
   StickyNote,
   Sun,
   UserPlus,
@@ -34,6 +37,8 @@ import {
 } from "./api/client";
 import type {
   AppConfig,
+  AskScope,
+  BatchTagCandidate,
   ChatAnnotation,
   ChatDocument,
   ChatSummaryItem,
@@ -46,6 +51,10 @@ import type {
   TagCount,
 } from "./api/types";
 import { AnnotationPanel } from "./components/AnnotationPanel";
+import {
+  AiHomeSessionView,
+  type AiSessionTurn,
+} from "./components/AiHomeSessionView";
 import { ChatInfoPopover } from "./components/ChatInfoPopover";
 import { SearchModal } from "./components/SearchModal";
 import { SyncProgressPanel } from "./components/SyncProgressPanel";
@@ -86,6 +95,24 @@ export function App() {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [activeChatData, setActiveChatData] = useState<GetChatResponse | null>(null);
   const [currentBranchLeafId, setCurrentBranchLeafId] = useState<string | null>(null);
+  const [aiContinueBusy, setAiContinueBusy] = useState(false);
+  const [chatComposerMode, setChatComposerMode] = useState<"ai" | "note">("note");
+  const [aiHomeMode, setAiHomeMode] = useState<
+    "auto" | "rag" | "synthesize" | "batch_tag"
+  >("auto");
+  const [aiScopeTag, setAiScopeTag] = useState("");
+  const [aiOnlyUser, setAiOnlyUser] = useState(false);
+  const [aiTargetTag, setAiTargetTag] = useState("");
+  const [aiTurns, setAiTurns] = useState<AiSessionTurn[]>([]);
+  const [aiSessionChatId, setAiSessionChatId] = useState<string | null>(null);
+  const [returnToChatId, setReturnToChatId] = useState<string | null>(null);
+  const [aiStreaming, setAiStreaming] = useState(false);
+  const [aiStatusText, setAiStatusText] = useState<string | null>(null);
+  const [aiBatchTag, setAiBatchTag] = useState<{
+    topic: string;
+    tag: string;
+    candidates: BatchTagCandidate[];
+  } | null>(null);
 
   // Sidenav search state handled by SearchModal
 
@@ -128,7 +155,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if ((e.metaKey || e.ctrlKey) && (e.code === "KeyK" || e.key.toLowerCase() === "k")) {
         e.preventDefault();
         setSearchModalOpen((v) => !v);
       }
@@ -353,6 +380,58 @@ export function App() {
     if (!text) return;
 
     if (activeChatData) {
+      if (chatComposerMode === "ai") {
+        if (aiContinueBusy) return;
+        setAiContinueBusy(true);
+        showComposerNotice("Генерация ответа AI...");
+        try {
+          const isForked =
+            typeof activeChatData.chat.metadata === "object" &&
+            activeChatData.chat.metadata !== null &&
+            "forked_from" in activeChatData.chat.metadata;
+          if (activeChatData.chat.provider === "connectome" && !isForked) {
+            const branchHistory = Object.values(activeChatData.chat.nodes)
+              .filter((n) => n.content_md.trim().length > 0)
+              .slice(-12)
+              .map((n) => ({
+                role: (n.role === "assistant" ? "assistant" : "user") as
+                  | "user"
+                  | "assistant",
+                content: n.content_md,
+              }));
+            const res = await client.aiAgent({
+              message: text,
+              chat_id: activeChatData.chat.id,
+              persist: true,
+              history: branchHistory,
+            });
+            setComposerText("");
+            void refreshLists();
+            await openChat(res.saved_chat_id ?? activeChatData.chat.id);
+            showComposerNotice("Ответ AI сохранён в чат");
+          } else {
+            const res = await client.aiContinueChat({
+              chat_id: activeChatData.chat.id,
+              target_node_id: currentBranchLeafId,
+              user_message: text,
+            });
+            setComposerText("");
+            void refreshLists();
+            await openChat(res.chat_id);
+            showComposerNotice(
+              res.forked_from
+                ? "Чат форкнут в Connectome и дополнен"
+                : "Ответ AI добавлен",
+            );
+          }
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : String(err));
+        } finally {
+          setAiContinueBusy(false);
+        }
+        return;
+      }
+
       const existing = activeChatData.annotation;
       const prevNotes = existing?.notes_md?.trim() ?? "";
       const stamp = new Date().toLocaleString("ru-RU");
@@ -380,9 +459,161 @@ export function App() {
       return;
     }
 
-    setSearchModalOpen(true);
+    if (aiStreaming) return;
+    if (aiHomeMode === "batch_tag") {
+      const tag = aiTargetTag.trim();
+      if (!tag) {
+        showComposerNotice("Укажите целевой #тег рядом со строкой ввода");
+        return;
+      }
+      setAiStreaming(true);
+      setAiTurns([]);
+      setAiBatchTag({
+        topic: text,
+        tag,
+        candidates: [],
+      });
+      setComposerText("");
+      try {
+        const list = await client.aiBatchTagPreview({
+          topic: text,
+          target_tag: tag,
+          max_candidates: 50,
+        });
+        setAiBatchTag({
+          topic: text,
+          tag,
+          candidates: list,
+        });
+      } catch (err) {
+        showComposerNotice(err instanceof Error ? err.message : String(err));
+        setAiBatchTag(null);
+      } finally {
+        setAiStreaming(false);
+      }
+      return;
+    }
+
+    const scope: AskScope = aiScopeTag
+      ? { type: "filtered", tags: [aiScopeTag] }
+      : { type: "all" };
+    const userTurnId = `u_${Date.now()}`;
+    const assistantTurnId = `a_${Date.now()}`;
+    const history = aiTurns.map((t) => ({
+      role: t.role,
+      content: t.content,
+    }));
+
+    setAiBatchTag(null);
+    setAiStatusText(null);
+    setAiTurns((prev) => [
+      ...prev,
+      { id: userTurnId, role: "user", content: text },
+      { id: assistantTurnId, role: "assistant", content: "" },
+    ]);
     setComposerText("");
-    showComposerNotice("Открыт поиск по архиву");
+    setAiStreaming(true);
+
+    try {
+      const onDelta = (delta: string) => {
+        setAiTurns((prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId ? { ...t, content: t.content + delta } : t,
+          ),
+        );
+      };
+
+      if (aiHomeMode === "auto") {
+        const res = await client.aiAgent(
+          {
+            message: text,
+            chat_id: aiSessionChatId,
+            persist: true,
+            scope,
+            history,
+            only_user_messages: aiOnlyUser,
+          },
+          onDelta,
+          (status) => setAiStatusText(status),
+        );
+        setAiTurns((prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId
+              ? {
+                  ...t,
+                  content: res.answer,
+                  citations: res.citations,
+                  model: res.model,
+                }
+              : t,
+          ),
+        );
+        if (res.saved_chat_id) {
+          setAiSessionChatId(res.saved_chat_id);
+          void refreshLists();
+        }
+        if (res.kind === "batch_tag_preview" && res.batch_tag_name) {
+          setAiBatchTag({
+            topic: res.batch_tag_topic ?? text,
+            tag: res.batch_tag_name,
+            candidates: res.batch_tag_candidates,
+          });
+        } else if (res.kind === "annotation_updated") {
+          void refreshLists();
+        }
+      } else {
+        const res =
+          aiHomeMode === "rag"
+            ? await client.aiAsk(
+                {
+                  question: text,
+                  chat_id: aiSessionChatId,
+                  persist: true,
+                  scope,
+                  history,
+                  only_user_messages: aiOnlyUser,
+                  max_context_chats: 10,
+                },
+                onDelta,
+              )
+            : await client.aiSynthesize(
+                {
+                  prompt: text,
+                  chat_id: aiSessionChatId,
+                  persist: true,
+                  scope,
+                  max_chats: 40,
+                },
+                onDelta,
+              );
+        setAiTurns((prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId
+              ? {
+                  ...t,
+                  content: res.answer,
+                  citations: res.citations,
+                  model: res.model,
+                }
+              : t,
+          ),
+        );
+        if (res.saved_chat_id) {
+          setAiSessionChatId(res.saved_chat_id);
+          void refreshLists();
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiTurns((prev) =>
+        prev.map((t) =>
+          t.id === assistantTurnId ? { ...t, content: `Ошибка AI: ${msg}` } : t,
+        ),
+      );
+    } finally {
+      setAiStreaming(false);
+      setAiStatusText(null);
+    }
   };
 
   const handleImportFixtureQuick = async () => {
@@ -418,15 +649,34 @@ export function App() {
     }
   };
 
+  const goHome = useCallback(() => {
+    setActiveTab("chats");
+    setSelectedChatId(null);
+    setActiveChatData(null);
+    setCurrentBranchLeafId(null);
+    setAiTurns([]);
+    setAiSessionChatId(null);
+    setReturnToChatId(null);
+    setAiBatchTag(null);
+    setMobileSidebarOpen(false);
+  }, []);
+
   const openChat = useCallback(
-    async (chatId: string) => {
+    async (chatId: string, returnChatId?: string | null) => {
       setSelectedChatId(chatId);
       setActiveTab("chats");
+      setAiTurns([]);
+      setAiSessionChatId(null);
+      setAiBatchTag(null);
+      setReturnToChatId(returnChatId ?? null);
       setMobileSidebarOpen(false);
       setSearchModalOpen(false);
       try {
         const data = await client.getChat(chatId);
         setActiveChatData(data);
+        setChatComposerMode(
+          data.chat.provider === "connectome" ? "ai" : "note",
+        );
         setErrorMsg(null);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -561,6 +811,16 @@ export function App() {
           >
             <Menu size={20} />
           </button>
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              className="gem-icon-btn"
+              onClick={goHome}
+              title="Новый чат / На главную"
+            >
+              <SquarePen size={18} />
+            </button>
+          )}
         </div>
 
         <div className="gem-sidenav-action gem-sync-anchor" ref={syncMenuRef}>
@@ -810,6 +1070,30 @@ export function App() {
             >
               <Menu size={20} />
             </button>
+            {(activeChatData !== null ||
+              activeTab !== "chats" ||
+              aiTurns.length > 0 ||
+              aiBatchTag !== null) && (
+              <button
+                type="button"
+                className="gem-icon-btn"
+                onClick={goHome}
+                title="Новый чат / На главную"
+              >
+                <SquarePen size={18} />
+              </button>
+            )}
+            {returnToChatId && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void openChat(returnToChatId)}
+                title="Вернуться к предыдущему AI-чату"
+              >
+                <ArrowLeft size={14} />
+                <span>Назад к AI</span>
+              </button>
+            )}
             <span className="gem-topbar-title">{activeTitle}</span>
             {activeChatData?.chat.model && (
               <span className="gem-model-badge">{activeChatData.chat.model}</span>
@@ -1067,6 +1351,31 @@ export function App() {
               client={client}
               onActiveLeafChange={setCurrentBranchLeafId}
               onQuickExport={() => void handleExportFormat("md")}
+              onOpenChat={(cid) => {
+                void openChat(cid, activeChatData.chat.id);
+              }}
+              onBatchTagApplied={() => {
+                void refreshLists();
+              }}
+            />
+          ) : aiTurns.length > 0 || aiBatchTag !== null || aiStreaming ? (
+            <AiHomeSessionView
+              client={client}
+              turns={aiTurns}
+              streaming={aiStreaming}
+              statusText={aiStatusText}
+              batchTag={aiBatchTag}
+              onBatchTagApplied={() => {
+                void refreshLists();
+              }}
+              onOpenChat={(chatId) => {
+                void openChat(chatId, aiSessionChatId);
+              }}
+              onClear={() => {
+                setAiTurns([]);
+                setAiSessionChatId(null);
+                setAiBatchTag(null);
+              }}
             />
           ) : (
             <HomePage
@@ -1103,6 +1412,49 @@ export function App() {
                     <button
                       type="button"
                       className="gem-plus-item"
+                      disabled={aiContinueBusy || !composerText.trim()}
+                      onClick={() => {
+                        const msg = composerText.trim();
+                        if (!msg || aiContinueBusy) return;
+                        setComposerPlusOpen(false);
+                        setAiContinueBusy(true);
+                        showComposerNotice("Генерация ответа AI (с авто-форком)...");
+                        void client
+                          .aiContinueChat({
+                            chat_id: activeChatData.chat.id,
+                            target_node_id: currentBranchLeafId,
+                            user_message: msg,
+                          })
+                          .then((res) => {
+                            setComposerText("");
+                            void refreshLists();
+                            void openChat(res.chat_id);
+                            showComposerNotice(
+                              res.forked_from
+                                ? "Чат форкнут в Connectome и дополнен"
+                                : "Ответ добавлен",
+                            );
+                          })
+                          .catch((err) => {
+                            showComposerNotice(
+                              err instanceof Error ? err.message : String(err),
+                            );
+                          })
+                          .finally(() => setAiContinueBusy(false));
+                      }}
+                    >
+                      <Sparkles size={16} />
+                      <span>
+                        {activeChatData.chat.provider === "connectome"
+                          ? "Отправить в AI (продолжить чат)"
+                          : "Продолжить с AI (авто-Fork в Connectome)"}
+                      </span>
+                    </button>
+                  )}
+                  {activeChatData && (
+                    <button
+                      type="button"
+                      className="gem-plus-item"
                       onClick={() => {
                         setComposerPlusOpen(false);
                         setAnnotationsOpen(true);
@@ -1133,8 +1485,18 @@ export function App() {
                   value={composerText}
                   placeholder={
                     activeChatData
-                      ? "Спросите Gemini или добавьте заметку к чату..."
-                      : "Спросите Gemini..."
+                      ? chatComposerMode === "ai"
+                        ? activeChatData.chat.provider === "connectome"
+                          ? "Продолжите переписку с AI..."
+                          : "Продолжить ветку с AI (авто-Fork в Connectome)..."
+                        : "Добавьте заметку к чату..."
+                      : aiHomeMode === "batch_tag"
+                        ? "Опишите тему для авто-тегирования (напр. Психологическая рефлексия)..."
+                        : aiHomeMode === "synthesize"
+                          ? "Запрос для глубокого синтеза по архиву (Map-Reduce)..."
+                          : aiHomeMode === "rag"
+                            ? "Спросите по локальному архиву..."
+                            : "Напишите задачу: «сколько чатов про...», «протегай чаты о...», «составь портрет по...»"
                   }
                   onChange={(e) => setComposerText(e.target.value)}
                   onKeyDown={(e) => {
@@ -1155,6 +1517,82 @@ export function App() {
                     >
                       <Plus size={18} />
                     </button>
+
+                    {activeChatData ? (
+                      <button
+                        type="button"
+                        className={`gem-composer-pill-toggle ${chatComposerMode === "ai" ? "active" : ""}`}
+                        onClick={() =>
+                          setChatComposerMode((m) => (m === "ai" ? "note" : "ai"))
+                        }
+                        title="Переключить: ответ AI (с авто-форком) или заметка"
+                      >
+                        <Sparkles size={13} />
+                        <span>
+                          {chatComposerMode === "ai"
+                            ? activeChatData.chat.provider === "connectome"
+                              ? "Ответить AI"
+                              : "AI (авто-Fork)"
+                            : "Заметка"}
+                        </span>
+                      </button>
+                    ) : (
+                      <>
+                        <select
+                          className="gem-composer-pill-select"
+                          value={aiHomeMode}
+                          onChange={(e) =>
+                            setAiHomeMode(
+                              e.target.value as
+                                | "auto"
+                                | "rag"
+                                | "synthesize"
+                                | "batch_tag",
+                            )
+                          }
+                        >
+                          <option value="auto">Агент (Авто)</option>
+                          <option value="rag">Быстрый поиск (RAG)</option>
+                          <option value="synthesize">Синтез (Map-Reduce)</option>
+                          <option value="batch_tag">Тегировать по теме</option>
+                        </select>
+
+                        {aiHomeMode === "batch_tag" ? (
+                          <input
+                            className="gem-composer-pill-input"
+                            value={aiTargetTag}
+                            onChange={(e) => setAiTargetTag(e.target.value)}
+                            placeholder="#тег (напр. рефлексия)"
+                          />
+                        ) : (
+                          <>
+                            <select
+                              className="gem-composer-pill-select"
+                              value={aiScopeTag}
+                              onChange={(e) => setAiScopeTag(e.target.value)}
+                            >
+                              <option value="">Весь архив</option>
+                              {tags.map((t) => (
+                                <option key={t.tag} value={t.tag}>
+                                  #{t.tag} ({t.count})
+                                </option>
+                              ))}
+                            </select>
+
+                            {(aiHomeMode === "auto" || aiHomeMode === "rag") && (
+                              <button
+                                type="button"
+                                className={`gem-composer-pill-toggle ${aiOnlyUser ? "active" : ""}`}
+                                onClick={() => setAiOnlyUser((v) => !v)}
+                                title="Искать только по вашим сообщениям (role: user)"
+                              >
+                                <span>Мои реплики</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </>
+                    )}
                   </div>
 
                   <div className="gem-composer-tools-right">

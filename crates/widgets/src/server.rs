@@ -16,7 +16,7 @@ use tracing::debug;
 use crate::WidgetError;
 use crate::harvester::is_allowed_vendor_ext;
 
-pub const WIDGET_CSP: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* tauri://localhost https://tauri.localhost;";
+pub const WIDGET_CSP: &str = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* http://tauri.localhost tauri://localhost https://tauri.localhost;";
 
 static X_CONTENT_TYPE_OPTIONS: HeaderName = HeaderName::from_static("x-content-type-options");
 

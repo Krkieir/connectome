@@ -440,6 +440,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "connectome-ai"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "connectome-core",
+ "connectome-index",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "connectome-core"
 version = "0.1.0"
 dependencies = [
@@ -459,6 +474,7 @@ name = "connectome-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "connectome-ai",
  "connectome-core",
  "connectome-index",
  "connectome-widgets",
@@ -512,6 +528,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "connectome-ai",
  "connectome-core",
  "connectome-index",
  "connectome-mcp",

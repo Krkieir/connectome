@@ -1,0 +1,446 @@
+import { useEffect, useState } from "react";
+import { Database, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import type { ApiClient } from "../api/client";
+import type {
+  AiConfig,
+  AiProviderKind,
+  AiProviderProfile,
+  EmbeddingStatus,
+} from "../api/types";
+
+const PROVIDER_PRESETS: Array<{
+  label: string;
+  kind: AiProviderKind;
+  base_url: string;
+  default_model: string;
+  embedding_model?: string;
+}> = [
+  {
+    label: "Ollama",
+    kind: "open_ai_compatible",
+    base_url: "http://127.0.0.1:11434/v1",
+    default_model: "qwen2.5:14b",
+    embedding_model: "bge-m3",
+  },
+  {
+    label: "LM Studio",
+    kind: "open_ai_compatible",
+    base_url: "http://127.0.0.1:1234/v1",
+    default_model: "local-model",
+  },
+  {
+    label: "OpenAI",
+    kind: "open_ai_compatible",
+    base_url: "https://api.openai.com/v1",
+    default_model: "gpt-4o-mini",
+    embedding_model: "text-embedding-3-small",
+  },
+  {
+    label: "OpenRouter",
+    kind: "open_ai_compatible",
+    base_url: "https://openrouter.ai/api/v1",
+    default_model: "anthropic/claude-3.5-sonnet",
+  },
+  {
+    label: "DeepSeek",
+    kind: "open_ai_compatible",
+    base_url: "https://api.deepseek.com/v1",
+    default_model: "deepseek-chat",
+  },
+  {
+    label: "Anthropic",
+    kind: "anthropic",
+    base_url: "https://api.anthropic.com/v1",
+    default_model: "claude-3-5-sonnet-latest",
+  },
+  {
+    label: "Gemini API",
+    kind: "gemini",
+    base_url: "https://generativelanguage.googleapis.com/v1beta",
+    default_model: "gemini-2.5-flash",
+    embedding_model: "text-embedding-004",
+  },
+];
+
+export function AiSettingsSection({ client }: { client: ApiClient }) {
+  const [aiConfig, setAiConfig] = useState<AiConfig>({
+    profiles: [],
+    roles: { embeddings: { mode: "off" } },
+  });
+  const [embStatus, setEmbStatus] = useState<EmbeddingStatus | null>(null);
+  const [modelsByProfile, setModelsByProfile] = useState<Record<string, string[]>>({});
+  const [manualModelIds, setManualModelIds] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([client.getAiConfig(), client.aiEmbeddingStatus()])
+      .then(([cfg, emb]) => {
+        if (!mounted) return;
+        setAiConfig(cfg);
+        setEmbStatus(emb);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [client]);
+
+  const addPresetProfile = (idx: number) => {
+    const p = PROVIDER_PRESETS[idx];
+    const id = `prof_${Date.now().toString(36)}`;
+    const next: AiProviderProfile = {
+      id,
+      name: p.label,
+      kind: p.kind,
+      base_url: p.base_url,
+      api_key: null,
+      default_model: p.default_model,
+      embedding_model: p.embedding_model ?? null,
+    };
+    setAiConfig((prev) => ({
+      ...prev,
+      profiles: [...prev.profiles, next],
+      roles: {
+        ...prev.roles,
+        chat_profile_id: prev.roles.chat_profile_id ?? id,
+      },
+    }));
+  };
+
+  const handleFetchModels = async (profile: AiProviderProfile) => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const models = await client.listAiModels(profile);
+      setModelsByProfile((prev) => ({ ...prev, [profile.id]: models }));
+      setManualModelIds((prev) => ({ ...prev, [profile.id]: false }));
+      setStatus(`Загружено моделей (${profile.name}): ${models.length}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const saved = await client.saveAiConfig(aiConfig);
+      setAiConfig(saved);
+      const emb = await client.aiEmbeddingStatus();
+      setEmbStatus(emb);
+      setStatus("Настройки AI сохранены в локальный кэш.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRebuildEmbeddings = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus("Индексация векторных эмбеддингов...");
+    try {
+      await client.saveAiConfig(aiConfig);
+      const next = await client.aiRebuildEmbeddings();
+      setEmbStatus(next);
+      setStatus(
+        `Векторы обновлены: ${next.embedded_chats}/${next.total_chats} чатов (${next.embedded_chunks} чанков).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="gemini-sync-card">
+      <div className="gemini-sync-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <Sparkles size={16} />
+          <strong>Нейросети и API (RAG / Синтез / Векторы)</strong>
+        </div>
+        {embStatus && (
+          <span className="stat-label">
+            Векторы ({embStatus.model_name}): {embStatus.embedded_chats}/{embStatus.total_chats}
+          </span>
+        )}
+      </div>
+
+      <div className="ai-preset-row">
+        {PROVIDER_PRESETS.map((p, idx) => (
+          <button
+            key={p.label}
+            type="button"
+            className="ai-preset-btn"
+            onClick={() => addPresetProfile(idx)}
+          >
+            <Plus size={12} />
+            <span>{p.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {aiConfig.profiles.map((prof, idx) => (
+        <div key={prof.id} className="ai-profile-card">
+          <div className="ai-profile-head">
+            <input
+              className="ai-profile-name"
+              value={prof.name}
+              onChange={(e) => {
+                const next = [...aiConfig.profiles];
+                next[idx] = { ...prof, name: e.target.value };
+                setAiConfig({ ...aiConfig, profiles: next });
+              }}
+            />
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy}
+              onClick={() => void handleFetchModels(prof)}
+            >
+              <RefreshCw size={13} />
+              <span>Модели</span>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="Удалить профиль"
+              onClick={() =>
+                setAiConfig({
+                  ...aiConfig,
+                  profiles: aiConfig.profiles.filter((p) => p.id !== prof.id),
+                })
+              }
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+
+          <div className="ai-profile-grid">
+            <input
+              className="ai-input"
+              value={prof.base_url}
+              placeholder="Base URL"
+              onChange={(e) => {
+                const next = [...aiConfig.profiles];
+                next[idx] = { ...prof, base_url: e.target.value };
+                setAiConfig({ ...aiConfig, profiles: next });
+              }}
+            />
+            <input
+              className="ai-input"
+              type="password"
+              value={prof.api_key ?? ""}
+              placeholder="API Key (опц. для локальных)"
+              onChange={(e) => {
+                const next = [...aiConfig.profiles];
+                next[idx] = { ...prof, api_key: e.target.value || null };
+                setAiConfig({ ...aiConfig, profiles: next });
+              }}
+            />
+            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              {modelsByProfile[prof.id]?.length && !manualModelIds[prof.id] ? (
+                <select
+                  className="ai-select"
+                  value={prof.default_model}
+                  onChange={(e) => {
+                    const next = [...aiConfig.profiles];
+                    next[idx] = { ...prof, default_model: e.target.value };
+                    setAiConfig({ ...aiConfig, profiles: next });
+                  }}
+                >
+                  {!modelsByProfile[prof.id].includes(prof.default_model) &&
+                    prof.default_model && (
+                      <option value={prof.default_model}>
+                        {prof.default_model}
+                      </option>
+                    )}
+                  {modelsByProfile[prof.id].map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="ai-input"
+                  value={prof.default_model}
+                  placeholder="Модель"
+                  onChange={(e) => {
+                    const next = [...aiConfig.profiles];
+                    next[idx] = { ...prof, default_model: e.target.value };
+                    setAiConfig({ ...aiConfig, profiles: next });
+                  }}
+                />
+              )}
+              {modelsByProfile[prof.id]?.length ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={
+                    manualModelIds[prof.id]
+                      ? "Выбрать из списка"
+                      : "Ввести вручную"
+                  }
+                  onClick={() =>
+                    setManualModelIds((prev) => ({
+                      ...prev,
+                      [prof.id]: !prev[prof.id],
+                    }))
+                  }
+                >
+                  <Pencil size={13} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ))}
+
+      {aiConfig.profiles.length > 0 && (
+        <div className="ai-profile-grid">
+          <div>
+            <span className="stat-label">Основная модель (чат / синтез)</span>
+            <select
+              className="ai-select"
+              value={aiConfig.roles.chat_profile_id ?? ""}
+              onChange={(e) =>
+                setAiConfig({
+                  ...aiConfig,
+                  roles: { ...aiConfig.roles, chat_profile_id: e.target.value || null },
+                })
+              }
+            >
+              <option value="">Первый профиль</option>
+              {aiConfig.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.default_model})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <span className="stat-label">Быстрая (теги / Map-фильтр)</span>
+            <select
+              className="ai-select"
+              value={aiConfig.roles.fast_profile_id ?? ""}
+              onChange={(e) =>
+                setAiConfig({
+                  ...aiConfig,
+                  roles: { ...aiConfig.roles, fast_profile_id: e.target.value || null },
+                })
+              }
+            >
+              <option value="">Как основная</option>
+              {aiConfig.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.default_model})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <span className="stat-label">Эмбеддинги</span>
+            <div style={{ display: "flex", gap: 6 }}>
+              <select
+                className="ai-select"
+                value={
+                  aiConfig.roles.embeddings.mode === "http"
+                    ? aiConfig.roles.embeddings.profile_id
+                    : ""
+                }
+                onChange={(e) => {
+                  const pid = e.target.value;
+                  if (!pid) {
+                    setAiConfig({
+                      ...aiConfig,
+                      roles: { ...aiConfig.roles, embeddings: { mode: "off" } },
+                    });
+                  } else {
+                    const prof = aiConfig.profiles.find((p) => p.id === pid);
+                    setAiConfig({
+                      ...aiConfig,
+                      roles: {
+                        ...aiConfig.roles,
+                        embeddings: {
+                          mode: "http",
+                          profile_id: pid,
+                          model: prof?.embedding_model || "bge-m3",
+                        },
+                      },
+                    });
+                  }
+                }}
+              >
+                <option value="">Выкл. (FTS5)</option>
+                {aiConfig.profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {aiConfig.roles.embeddings.mode === "http" && (
+                <input
+                  className="ai-input"
+                  style={{ width: 105 }}
+                  value={aiConfig.roles.embeddings.model}
+                  onChange={(e) =>
+                    setAiConfig({
+                      ...aiConfig,
+                      roles: {
+                        ...aiConfig.roles,
+                        embeddings: {
+                          mode: "http",
+                          profile_id:
+                            aiConfig.roles.embeddings.mode === "http"
+                              ? aiConfig.roles.embeddings.profile_id
+                              : "",
+                          model: e.target.value,
+                        },
+                      },
+                    })
+                  }
+                  placeholder="bge-m3"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="settings-actions">
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={busy}
+          onClick={() => void handleSave()}
+        >
+          <span>Сохранить AI API</span>
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy || aiConfig.roles.embeddings.mode === "off"}
+          onClick={() => void handleRebuildEmbeddings()}
+        >
+          <Database size={14} />
+          <span>Индексировать векторы</span>
+        </button>
+      </div>
+
+      {status && <div className="status-banner">{status}</div>}
+      {error && <div className="error-banner">{error}</div>}
+    </div>
+  );
+}

@@ -37,7 +37,7 @@ pub struct TagCount {
     pub count: i64,
 }
 
-pub const INDEX_SCHEMA_VERSION: &str = "3";
+pub const INDEX_SCHEMA_VERSION: &str = "4";
 
 /// Normalizes Cyrillic `'ё'` / `'Ё'` to `'е'` / `'Е'` for consistent FTS5 indexing and querying.
 pub fn normalize_yo(input: &str) -> String {

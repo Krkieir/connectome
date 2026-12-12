@@ -19,7 +19,14 @@ pub use db::{
     ChatSummaryItem, ChatSyncMarker, INDEX_SCHEMA_VERSION, IndexDb, IndexStats, TagCount,
     normalize_yo,
 };
-pub use embeddings::{EmbeddingEngine, NoopEmbeddingEngine, reciprocal_rank_fusion};
+pub use embeddings::{
+    AiChatMessageRow, EmbeddingEngine, EmbeddingPendingItem, EmbeddingRecord, EmbeddingStatus,
+    NoopEmbeddingEngine, VerifiedCitation, chunk_text, cosine_similarity, decode_f32_vec,
+    encode_f32_vec, get_cached_ai_summary, get_embedding_status, hybrid_search,
+    list_pending_embedding_chats, load_active_messages_for_ai, load_chat_chunks_for_embedding,
+    reciprocal_rank_fusion, replace_chat_embeddings, upsert_ai_summary, vector_search,
+    verify_citation,
+};
 pub use error::IndexError;
 pub use graph::{
     EdgeType, GraphConfig, GraphData, GraphEdge, GraphNode, RelatedChat, get_graph,

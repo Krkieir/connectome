@@ -2,11 +2,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  AgentRequest,
+  AgentResponse,
+  AiConfig,
+  AiProviderProfile,
   AppConfig,
   ArchiveStats,
+  AskRequest,
+  AskResponse,
+  BatchTagApplyRequest,
+  BatchTagCandidate,
+  BatchTagPreviewRequest,
+  ChatActionRequest,
+  ChatActionResponse,
   ChatAnnotation,
   ChatDocument,
   ChatSummaryItem,
+  ContinueChatRequest,
+  ContinueChatResponse,
+  EmbeddingStatus,
   GeminiAuthStatus,
   GeminiSyncProgress,
   GetChatResponse,
@@ -19,6 +33,7 @@ import type {
   StartSyncOptions,
   StatsQuery,
   SyncReport,
+  SynthesizeRequest,
   TagCount,
 } from "./types";
 
@@ -74,6 +89,33 @@ export interface ApiClient {
   cancelGeminiSync(): Promise<void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
+  getAiConfig(): Promise<AiConfig>;
+  saveAiConfig(config: AiConfig): Promise<AiConfig>;
+  listAiModels(profile: AiProviderProfile): Promise<string[]>;
+  aiAgent(
+    req: AgentRequest,
+    onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
+  ): Promise<AgentResponse>;
+  aiAsk(req: AskRequest, onDelta?: (delta: string) => void): Promise<AskResponse>;
+  aiSynthesize(
+    req: SynthesizeRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<AskResponse>;
+  aiBatchTagPreview(req: BatchTagPreviewRequest): Promise<BatchTagCandidate[]>;
+  aiBatchTagApply(req: BatchTagApplyRequest): Promise<number>;
+  aiChatAction(req: ChatActionRequest): Promise<ChatActionResponse>;
+  forkChat(
+    chatId: string,
+    targetNodeId?: string | null,
+    newTitle?: string | null,
+  ): Promise<string>;
+  aiContinueChat(
+    req: ContinueChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse>;
+  aiEmbeddingStatus(): Promise<EmbeddingStatus>;
+  aiRebuildEmbeddings(): Promise<EmbeddingStatus>;
 }
 
 export class TauriApiClient implements ApiClient {
@@ -301,6 +343,111 @@ export class TauriApiClient implements ApiClient {
       },
     );
     return unlisten;
+  }
+
+  getAiConfig(): Promise<AiConfig> {
+    return invoke<AiConfig>("get_ai_config");
+  }
+
+  saveAiConfig(config: AiConfig): Promise<AiConfig> {
+    return invoke<AiConfig>("save_ai_config", { config });
+  }
+
+  listAiModels(profile: AiProviderProfile): Promise<string[]> {
+    return invoke<string[]>("list_ai_models", { profile });
+  }
+
+  async aiAgent(
+    req: AgentRequest,
+    onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
+  ): Promise<AgentResponse> {
+    const unlistenDelta = onDelta
+      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
+      : null;
+    const unlistenStatus = onStatus
+      ? await listen<string>("ai-agent-status", (e) => onStatus(e.payload))
+      : null;
+    try {
+      return await invoke<AgentResponse>("ai_agent", { req });
+    } finally {
+      unlistenDelta?.();
+      unlistenStatus?.();
+    }
+  }
+
+  async aiAsk(
+    req: AskRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<AskResponse> {
+    const unlisten = onDelta
+      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
+      : null;
+    try {
+      return await invoke<AskResponse>("ai_ask", { req });
+    } finally {
+      unlisten?.();
+    }
+  }
+
+  async aiSynthesize(
+    req: SynthesizeRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<AskResponse> {
+    const unlisten = onDelta
+      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
+      : null;
+    try {
+      return await invoke<AskResponse>("ai_synthesize", { req });
+    } finally {
+      unlisten?.();
+    }
+  }
+
+  aiBatchTagPreview(req: BatchTagPreviewRequest): Promise<BatchTagCandidate[]> {
+    return invoke<BatchTagCandidate[]>("ai_batch_tag_preview", { req });
+  }
+
+  aiBatchTagApply(req: BatchTagApplyRequest): Promise<number> {
+    return invoke<number>("ai_batch_tag_apply", { req });
+  }
+
+  aiChatAction(req: ChatActionRequest): Promise<ChatActionResponse> {
+    return invoke<ChatActionResponse>("ai_chat_action", { req });
+  }
+
+  forkChat(
+    chatId: string,
+    targetNodeId?: string | null,
+    newTitle?: string | null,
+  ): Promise<string> {
+    return invoke<string>("fork_chat_cmd", {
+      chatId,
+      targetNodeId: targetNodeId ?? null,
+      newTitle: newTitle ?? null,
+    });
+  }
+
+  async aiContinueChat(
+    req: ContinueChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse> {
+    const unlisten = onDelta
+      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
+      : null;
+    try {
+      return await invoke<ContinueChatResponse>("ai_continue_chat", { req });
+    } finally {
+      unlisten?.();
+    }
+  }
+
+  aiEmbeddingStatus(): Promise<EmbeddingStatus> {
+    return invoke<EmbeddingStatus>("ai_embedding_status");
+  }
+
+  aiRebuildEmbeddings(): Promise<EmbeddingStatus> {
+    return invoke<EmbeddingStatus>("ai_rebuild_embeddings");
   }
 }
 
@@ -673,6 +820,178 @@ export class HttpApiClient implements ApiClient {
       this.syncListeners.delete(handler);
       this.cleanupEventSourceIfIdle();
     };
+  }
+
+  private async postSse<T>(
+    path: string,
+    body: unknown,
+    onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
+  ): Promise<T> {
+    const token = getStoredApiToken();
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    const resp = await fetch(`${this.baseUrl}${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    if (resp.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+    }
+    if (!resp.ok || !resp.body) {
+      const text = await resp.text().catch(() => "");
+      throw new Error(text || `HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let currentEvent = "message";
+    let finalResult: T | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf("\n");
+      while (nl !== -1) {
+        const line = buffer.slice(0, nl).trimEnd();
+        buffer = buffer.slice(nl + 1);
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const dataStr = line.slice(5).trim();
+          if (dataStr) {
+            const parsed = JSON.parse(dataStr);
+            if (currentEvent === "delta" && parsed.delta && onDelta) {
+              onDelta(parsed.delta as string);
+            } else if (currentEvent === "status" && parsed.status && onStatus) {
+              onStatus(parsed.status as string);
+            } else if (currentEvent === "done") {
+              finalResult = parsed as T;
+            } else if (currentEvent === "error") {
+              throw new Error((parsed.error as string) || "AI stream error");
+            }
+          }
+        } else if (line === "") {
+          currentEvent = "message";
+        }
+        nl = buffer.indexOf("\n");
+      }
+    }
+
+    if (finalResult === null) {
+      throw new Error("Stream ended without final response");
+    }
+    return finalResult;
+  }
+
+  getAiConfig(): Promise<AiConfig> {
+    return this.request<AiConfig>("/api/v1/ai/config");
+  }
+
+  saveAiConfig(config: AiConfig): Promise<AiConfig> {
+    return this.request<AiConfig>("/api/v1/ai/config", {
+      method: "POST",
+      body: JSON.stringify(config),
+    });
+  }
+
+  listAiModels(profile: AiProviderProfile): Promise<string[]> {
+    return this.request<string[]>("/api/v1/ai/models", {
+      method: "POST",
+      body: JSON.stringify({ profile }),
+    });
+  }
+
+  aiAgent(
+    req: AgentRequest,
+    onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
+  ): Promise<AgentResponse> {
+    return this.postSse<AgentResponse>(
+      "/api/v1/ai/agent",
+      req,
+      onDelta,
+      onStatus,
+    );
+  }
+
+  aiAsk(req: AskRequest, onDelta?: (delta: string) => void): Promise<AskResponse> {
+    return this.postSse<AskResponse>("/api/v1/ai/ask", req, onDelta);
+  }
+
+  aiSynthesize(
+    req: SynthesizeRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<AskResponse> {
+    return this.postSse<AskResponse>("/api/v1/ai/synthesize", req, onDelta);
+  }
+
+  aiBatchTagPreview(req: BatchTagPreviewRequest): Promise<BatchTagCandidate[]> {
+    return this.request<BatchTagCandidate[]>("/api/v1/ai/batch-tag/preview", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  async aiBatchTagApply(req: BatchTagApplyRequest): Promise<number> {
+    const res = await this.request<{ updated: number }>("/api/v1/ai/batch-tag/apply", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+    return res.updated;
+  }
+
+  aiChatAction(req: ChatActionRequest): Promise<ChatActionResponse> {
+    return this.request<ChatActionResponse>(
+      `/api/v1/ai/chat/${encodeURIComponent(req.chat_id)}/action`,
+      {
+        method: "POST",
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  async forkChat(
+    chatId: string,
+    targetNodeId?: string | null,
+    newTitle?: string | null,
+  ): Promise<string> {
+    const res = await this.request<{ chat_id: string }>(
+      `/api/v1/ai/chat/${encodeURIComponent(chatId)}/fork`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          target_node_id: targetNodeId ?? null,
+          new_title: newTitle ?? null,
+        }),
+      },
+    );
+    return res.chat_id;
+  }
+
+  aiContinueChat(
+    req: ContinueChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse> {
+    return this.postSse<ContinueChatResponse>(
+      `/api/v1/ai/chat/${encodeURIComponent(req.chat_id)}/continue`,
+      req,
+      onDelta,
+    );
+  }
+
+  aiEmbeddingStatus(): Promise<EmbeddingStatus> {
+    return this.request<EmbeddingStatus>("/api/v1/ai/embeddings/status");
+  }
+
+  aiRebuildEmbeddings(): Promise<EmbeddingStatus> {
+    return this.request<EmbeddingStatus>("/api/v1/ai/embeddings/rebuild", {
+      method: "POST",
+    });
   }
 }
 

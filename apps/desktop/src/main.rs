@@ -116,6 +116,19 @@ fn main() {
             commands::start_myactivity_sync,
             commands::cancel_gemini_sync,
             commands::toggle_pin_chat,
+            commands::get_ai_config,
+            commands::save_ai_config,
+            commands::list_ai_models,
+            commands::ai_agent,
+            commands::ai_ask,
+            commands::ai_synthesize,
+            commands::ai_batch_tag_preview,
+            commands::ai_batch_tag_apply,
+            commands::ai_chat_action,
+            commands::fork_chat_cmd,
+            commands::ai_continue_chat,
+            commands::ai_embedding_status,
+            commands::ai_rebuild_embeddings,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {
