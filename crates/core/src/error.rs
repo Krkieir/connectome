@@ -24,9 +24,9 @@ pub enum CoreError {
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
 
-    #[error("Gemini auth error: {0}")]
+    #[error("Auth error: {0}")]
     Auth(String),
 
-    #[error("Gemini sync error: {0}")]
+    #[error("Sync error: {0}")]
     Sync(String),
 }

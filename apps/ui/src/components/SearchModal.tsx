@@ -8,6 +8,7 @@ import type {
   TagCount,
 } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
+import { ProviderSelect } from "./ProviderSelect";
 import {
   type AccountOption,
   accountsForProviderFilter,
@@ -199,21 +200,15 @@ export function SearchModal({
 
         {filtersOpen && (
           <div className="gem-search-modal-filters">
-            <select
+            <ProviderSelect
               className="gem-chip-select"
               value={providerFilter}
-              onChange={(e) => {
-                setProviderFilter(e.target.value);
+              allLabel="Провайдер: Все"
+              onChange={(val) => {
+                setProviderFilter(val);
                 setAccountFilter("");
               }}
-            >
-              <option value="">Провайдер: Все</option>
-              <option value="gemini">Gemini</option>
-              <option value="chatgpt">ChatGPT</option>
-              <option value="claude">Claude</option>
-              <option value="deepseek">DeepSeek</option>
-              <option value="connectome">Connectome</option>
-            </select>
+            />
 
             <AccountSelect
               className="gem-chip-select"

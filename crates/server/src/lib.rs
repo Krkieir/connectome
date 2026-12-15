@@ -138,6 +138,21 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sync/gemini/accounts/remove", post(sync::remove_google_account))
         .route("/sync/gemini/accounts/rename", post(sync::rename_google_account))
         .route("/sync/gemini/logout", post(sync::logout_gemini))
+        .route("/sync/chatgpt", post(sync::start_chatgpt_sync))
+        .route("/sync/chatgpt/cancel", post(sync::cancel_chatgpt_sync))
+        .route(
+            "/sync/chatgpt/auth",
+            get(sync::get_chatgpt_auth).post(sync::set_chatgpt_auth),
+        )
+        .route("/sync/chatgpt/logout", post(sync::logout_chatgpt))
+        .route("/providers", get(sync::get_providers))
+        .route("/providers/health", get(sync::get_providers_health))
+        .route("/sync/provider/{provider}", post(sync::start_provider_sync))
+        .route(
+            "/sync/provider/{provider}/cancel",
+            post(sync::cancel_provider_sync),
+        )
+        .route("/import/chatgpt", post(sync::import_chatgpt_json))
         .route("/sync/myactivity", post(sync::start_myactivity_sync))
         .route("/sync/status", get(sync::get_sync_status))
         .route("/ai/config", get(ai::get_ai_config).post(ai::save_ai_config))

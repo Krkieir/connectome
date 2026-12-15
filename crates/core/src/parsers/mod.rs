@@ -1,6 +1,12 @@
+pub mod chatgpt;
 pub mod gemini;
 pub mod myactivity;
 
+pub use chatgpt::{
+    ChatGptAssetRef, ChatGptChatSummary, ChatGptListPage, ParsedChatGptConversation,
+    extract_chatgpt_file_id, parse_chatgpt_conversation, parse_chatgpt_conversation_list,
+    parse_chatgpt_conversations_export,
+};
 pub use gemini::{
     BatchExecuteFrame, GeminiChatSummary, GeminiDomFallback, GeminiFixture, GeminiIndexMap,
     GeminiRawCapture, parse_batchexecute_response, parse_gemini_chat_list,

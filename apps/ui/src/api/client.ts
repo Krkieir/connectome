@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  AccountHealthStatus,
   AgentRequest,
   AgentResponse,
   AiConfig,
@@ -17,6 +18,7 @@ import type {
   ChatActionResponse,
   ChatAnnotation,
   ChatDocument,
+  ChatGptAuthStatus,
   ChatSummaryItem,
   ContinueChatRequest,
   ContinueChatResponse,
@@ -26,8 +28,10 @@ import type {
   GetChatResponse,
   GoogleAccountSummary,
   GraphData,
+  ImportChatGptJsonResult,
   IndexUpdateEvent,
   MediaItem,
+  ProvidersSnapshot,
   SearchHit,
   SearchQuery,
   StartSyncOptions,
@@ -87,6 +91,25 @@ export interface ApiClient {
   startGeminiSync(options?: boolean | StartSyncOptions): Promise<GeminiSyncProgress>;
   startMyActivitySync(): Promise<GeminiSyncProgress>;
   cancelGeminiSync(): Promise<void>;
+  getChatGptAuthStatus(): Promise<ChatGptAuthStatus>;
+  openChatGptLogin(): Promise<void>;
+  setChatGptManualAuth(
+    cookieHeader: string,
+    accessToken?: string,
+    userAgent?: string,
+  ): Promise<ChatGptAuthStatus>;
+  logoutChatGpt(): Promise<void>;
+  startChatGptSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  cancelChatGptSync(): Promise<void>;
+  importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  listProviders(): Promise<ProvidersSnapshot>;
+  checkProvidersHealth(): Promise<AccountHealthStatus[]>;
+  openProviderLogin(provider: string): Promise<void>;
+  startProviderSync(
+    provider: string,
+    options?: boolean | StartSyncOptions,
+  ): Promise<GeminiSyncProgress>;
+  cancelProviderSync(provider: string): Promise<void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
   onAuthUpdated(handler: () => void): Promise<() => void>;
@@ -311,6 +334,104 @@ export class TauriApiClient implements ApiClient {
 
   logoutGemini(): Promise<void> {
     return invoke<void>("logout_gemini");
+  }
+
+  getChatGptAuthStatus(): Promise<ChatGptAuthStatus> {
+    return invoke<ChatGptAuthStatus>("check_chatgpt_auth");
+  }
+
+  openChatGptLogin(): Promise<void> {
+    return invoke<void>("open_chatgpt_login");
+  }
+
+  setChatGptManualAuth(
+    cookieHeader: string,
+    accessToken?: string,
+    userAgent?: string,
+  ): Promise<ChatGptAuthStatus> {
+    return invoke<ChatGptAuthStatus>("set_chatgpt_manual_auth", {
+      cookieHeader,
+      accessToken: accessToken ?? null,
+      userAgent: userAgent ?? null,
+    });
+  }
+
+  logoutChatGpt(): Promise<void> {
+    return invoke<void>("logout_chatgpt");
+  }
+
+  startChatGptSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return invoke<GeminiSyncProgress>("start_chatgpt_sync", { fullResync }).then(
+      () => ({
+        phase: "done",
+        current: 0,
+        total: 0,
+        imported: 0,
+        skipped: 0,
+        errors: 0,
+        chat_title: null,
+        last_error: null,
+        provider: "chatgpt",
+      }),
+    );
+  }
+
+  cancelChatGptSync(): Promise<void> {
+    return invoke<void>("cancel_chatgpt_sync");
+  }
+
+  importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_chatgpt_json", { jsonText });
+  }
+
+  listProviders(): Promise<ProvidersSnapshot> {
+    return invoke<ProvidersSnapshot>("list_providers");
+  }
+
+  checkProvidersHealth(): Promise<AccountHealthStatus[]> {
+    return invoke<AccountHealthStatus[]>("check_providers_health");
+  }
+
+  openProviderLogin(provider: string): Promise<void> {
+    return invoke<void>("open_provider_login", { provider });
+  }
+
+  startProviderSync(
+    provider: string,
+    options: boolean | StartSyncOptions = false,
+  ): Promise<GeminiSyncProgress> {
+    const fullResync =
+      typeof options === "boolean"
+        ? options
+        : Boolean(options.fullResync || options.mode === "full");
+    const mode =
+      typeof options === "boolean"
+        ? options
+          ? "full"
+          : "smart"
+        : (options.mode ?? (options.fullResync ? "full" : "smart"));
+    const sources =
+      typeof options === "boolean" ? undefined : options.sources;
+    return invoke<void>("start_provider_sync", {
+      provider,
+      fullResync,
+      mode,
+      sources: sources ?? null,
+    }).then(() => ({
+      phase: "done",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: null,
+      last_error: null,
+      provider,
+    }));
+  }
+
+  cancelProviderSync(_provider: string): Promise<void> {
+    return invoke<void>("cancel_provider_sync");
   }
 
   startGeminiSync(
@@ -797,6 +918,95 @@ export class HttpApiClient implements ApiClient {
 
   logoutGemini(): Promise<void> {
     return this.request<void>("/api/v1/sync/gemini/logout", { method: "POST" });
+  }
+
+  getChatGptAuthStatus(): Promise<ChatGptAuthStatus> {
+    return this.request<ChatGptAuthStatus>("/api/v1/sync/chatgpt/auth");
+  }
+
+  openChatGptLogin(): Promise<void> {
+    return Promise.reject(
+      new Error("Вход через встроенное окно доступен только в десктопном приложении. Вставьте cookie или accessToken вручную."),
+    );
+  }
+
+  setChatGptManualAuth(
+    cookieHeader: string,
+    accessToken?: string,
+    userAgent?: string,
+  ): Promise<ChatGptAuthStatus> {
+    return this.request<ChatGptAuthStatus>("/api/v1/sync/chatgpt/auth", {
+      method: "POST",
+      body: JSON.stringify({
+        cookie_header: cookieHeader,
+        access_token: accessToken ?? null,
+        user_agent: userAgent ?? null,
+      }),
+    });
+  }
+
+  logoutChatGpt(): Promise<void> {
+    return this.request<void>("/api/v1/sync/chatgpt/logout", { method: "POST" });
+  }
+
+  startChatGptSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/chatgpt", {
+      method: "POST",
+      body: JSON.stringify({ full_resync: fullResync }),
+    });
+  }
+
+  cancelChatGptSync(): Promise<void> {
+    return this.request<void>("/api/v1/sync/chatgpt/cancel", { method: "POST" });
+  }
+
+  importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/chatgpt", {
+      method: "POST",
+      body: JSON.stringify({ json_text: jsonText }),
+    });
+  }
+
+  listProviders(): Promise<ProvidersSnapshot> {
+    return this.request<ProvidersSnapshot>("/api/v1/providers");
+  }
+
+  checkProvidersHealth(): Promise<AccountHealthStatus[]> {
+    return this.request<AccountHealthStatus[]>("/api/v1/providers/health");
+  }
+
+  openProviderLogin(_provider: string): Promise<void> {
+    return Promise.reject(
+      new Error("Вход через встроенное окно доступен только в десктопном приложении."),
+    );
+  }
+
+  startProviderSync(
+    provider: string,
+    options: boolean | StartSyncOptions = false,
+  ): Promise<GeminiSyncProgress> {
+    const body =
+      typeof options === "boolean"
+        ? { full_resync: options, mode: options ? "full" : "smart", sources: [provider] }
+        : {
+            full_resync: Boolean(options.fullResync || options.mode === "full"),
+            mode: options.mode ?? (options.fullResync ? "full" : "smart"),
+            sources: options.sources ?? [provider],
+          };
+    return this.request<GeminiSyncProgress>(
+      `/api/v1/sync/provider/${encodeURIComponent(provider)}`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  cancelProviderSync(provider: string): Promise<void> {
+    return this.request<void>(
+      `/api/v1/sync/provider/${encodeURIComponent(provider)}/cancel`,
+      { method: "POST" },
+    );
   }
 
   startGeminiSync(

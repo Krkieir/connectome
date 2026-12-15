@@ -27,10 +27,11 @@ import type {
   TopChatItem,
 } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
+import { ProviderSelect } from "./ProviderSelect";
+import { getProviderColor } from "../utils/providers";
 import {
   accountsForProviderFilter,
   buildAccountCatalog,
-  providerDisplayName,
 } from "../utils/accounts";
 
 interface StatsViewProps {
@@ -48,11 +49,13 @@ type ProviderMetric = "chats" | "messages" | "chars";
 type TopChatTab = "messages" | "chars" | "branches" | "media";
 
 const PROVIDER_COLORS: Record<string, string> = {
-  gemini: "#4285f4",
-  chatgpt: "#10a37f",
-  claude: "#d97757",
-  deepseek: "#5b6ef5",
-  other: "#8e918f",
+  gemini: getProviderColor("gemini"),
+  chatgpt: getProviderColor("chatgpt"),
+  claude: getProviderColor("claude"),
+  deepseek: getProviderColor("deepseek"),
+  perplexity: getProviderColor("perplexity"),
+  connectome: getProviderColor("connectome"),
+  other: getProviderColor("other"),
 };
 
 const MODEL_PALETTE = [
@@ -417,22 +420,15 @@ export function StatsView({
             ))}
           </div>
 
-          <select
+          <ProviderSelect
             className="gem-stats-select"
             value={selectedProvider}
-            onChange={(e) => {
-              setSelectedProvider(e.target.value);
+            availableProviders={stats.available_providers}
+            onChange={(val) => {
+              setSelectedProvider(val);
               setSelectedAccount("");
             }}
-            title="Фильтр по провайдеру"
-          >
-            <option value="">Все провайдеры</option>
-            {stats.available_providers.map((p) => (
-              <option key={p} value={p}>
-                {providerDisplayName(p)}
-              </option>
-            ))}
-          </select>
+          />
 
           <AccountSelect
             className="gem-stats-select"

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { FileUp, FolderOpen, RefreshCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppConfig, ChatDocument } from "../api/types";
-import { GeminiSyncWidget } from "./GeminiSyncWidget";
+import { ServicesSyncWidget } from "./ServicesSyncWidget";
 import { AiSettingsSection } from "./AiSettingsSection";
 
 export function SettingsModal({
@@ -133,7 +133,7 @@ export function SettingsModal({
             </div>
           )}
 
-          <GeminiSyncWidget
+          <ServicesSyncWidget
             client={client}
             archiveReady={Boolean(config?.archive_dir)}
             onSyncFinished={async () => {

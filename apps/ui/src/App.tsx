@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
   Bookmark,
@@ -36,22 +37,26 @@ import {
   setStoredApiToken,
 } from "./api/client";
 import type {
+  AccountHealthStatus,
   AppConfig,
   AskScope,
   BatchTagCandidate,
   ChatAnnotation,
   ChatDocument,
+  ChatGptAuthStatus,
   ChatSummaryItem,
   GeminiAuthStatus,
   GeminiSyncProgress,
   GetChatResponse,
   GoogleAccountSummary,
+  ProvidersSnapshot,
   SyncMode,
   SyncSource,
   TagCount,
 } from "./api/types";
 import { AnnotationPanel } from "./components/AnnotationPanel";
 import { AccountSelect } from "./components/AccountSelect";
+import { ProviderSelect } from "./components/ProviderSelect";
 import {
   AiHomeSessionView,
   type AiSessionTurn,
@@ -69,10 +74,14 @@ import {
   buildAccountCatalog,
   extractChatMetadataAccount,
   matchesAccountFilter,
-  providerDisplayName,
   resolveChatAccountLabel,
 } from "./utils/accounts";
+import {
+  DEFAULT_PROVIDER_DESCRIPTORS,
+  getProviderLabel,
+} from "./utils/providers";
 import { SettingsModal } from "./components/SettingsModal";
+import { AccountsHealthModal } from "./components/AccountsHealthModal";
 import { StatsView } from "./components/StatsView";
 
 type ActiveTab = "chats" | "graph" | "media" | "stats";
@@ -92,6 +101,7 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAccountsHealth, setShowAccountsHealth] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("chats");
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -133,13 +143,24 @@ export function App() {
   const composerRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
-  // Gemini Auth, Accounts & Sync state
+  // Providers Auth, Accounts & Sync state
   const [geminiAuth, setGeminiAuth] = useState<GeminiAuthStatus | null>(null);
+  const [chatgptAuth, setChatgptAuth] = useState<ChatGptAuthStatus | null>(null);
+  const [providersSnapshot, setProvidersSnapshot] = useState<ProvidersSnapshot>({
+    providers: DEFAULT_PROVIDER_DESCRIPTORS,
+    accounts: [],
+  });
+  const [accountsHealth, setAccountsHealth] = useState<AccountHealthStatus[]>([]);
   const [accounts, setAccounts] = useState<GoogleAccountSummary[]>([]);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [addAccountMenuOpen, setAddAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const [syncMenuOpen, setSyncMenuOpen] = useState(false);
+  const [syncProviderSubmenu, setSyncProviderSubmenu] = useState<string | null>(
+    null,
+  );
   const syncMenuRef = useRef<HTMLDivElement>(null);
+  const chatgptImportInputRef = useRef<HTMLInputElement>(null);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const chatInfoRef = useRef<HTMLDivElement>(null);
@@ -206,18 +227,24 @@ export function App() {
 
   const refreshLists = useCallback(async () => {
     try {
-      const [chatList, tagList, cfg, auth, accs] = await Promise.all([
+      const [chatList, tagList, cfg, auth, gptAuth, accs, provSnap, health] = await Promise.all([
         client.listChats(5000, 0),
         client.listTags(),
         client.getAppConfig(),
         client.getGeminiAuthStatus().catch(() => null),
+        client.getChatGptAuthStatus().catch(() => null),
         client.listGoogleAccounts().catch(() => [] as GoogleAccountSummary[]),
+        client.listProviders().catch(() => null),
+        client.checkProvidersHealth().catch(() => [] as AccountHealthStatus[]),
       ]);
       setChats(chatList);
       setTags(tagList);
       setConfig(cfg);
       if (auth) setGeminiAuth(auth);
+      setChatgptAuth(gptAuth);
       setAccounts(accs);
+      if (provSnap) setProvidersSnapshot(provSnap);
+      setAccountsHealth(health);
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -654,8 +681,9 @@ export function App() {
     }
   };
 
-  const handleAddAccount = async () => {
+  const handleAddAccount = async (provider = "gemini") => {
     setAccountMenuOpen(false);
+    setAddAccountMenuOpen(false);
     if (
       typeof window !== "undefined" &&
       !("__TAURI_INTERNALS__" in window) &&
@@ -665,7 +693,7 @@ export function App() {
       return;
     }
     try {
-      await client.openGeminiLogin("new");
+      await client.openProviderLogin(provider);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
@@ -724,21 +752,82 @@ export function App() {
     [openChat, refreshLists],
   );
 
+  const handleSyncChatGpt = async (fullResync = false) => {
+    setSyncMenuOpen(false);
+    setSyncProviderSubmenu(null);
+    if (!config?.archive_dir) {
+      setShowSettings(true);
+      return;
+    }
+    if (syncing) {
+      await client.cancelChatGptSync().catch(() => {});
+      return;
+    }
+    const gpt = await client.getChatGptAuthStatus().catch(() => null);
+    setChatgptAuth(gpt);
+    if (!gpt?.authenticated) {
+      setShowSettings(true);
+      return;
+    }
+    setErrorMsg(null);
+    setSyncing(true);
+    setSyncProgress({
+      phase: "listing",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: "Загрузка списка чатов ChatGPT...",
+      last_error: null,
+      provider: "chatgpt",
+    });
+    try {
+      await client.startChatGptSync(fullResync);
+    } catch (err) {
+      setSyncing(false);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImportChatGptJsonFile = async (file: File) => {
+    setSyncMenuOpen(false);
+    setSyncProviderSubmenu(null);
+    setErrorMsg(null);
+    try {
+      const text = await file.text();
+      await client.importChatGptJson(text);
+      await refreshLists();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSyncButton = async (
     source: SyncSource = "all",
     mode: SyncMode = "smart",
   ) => {
     setSyncMenuOpen(false);
+    setSyncProviderSubmenu(null);
     if (!config?.archive_dir) {
       setShowSettings(true);
       return;
     }
     if (syncing) {
       await client.cancelGeminiSync().catch(() => {});
+      await client.cancelChatGptSync().catch(() => {});
       return;
     }
-    const auth = await client.getGeminiAuthStatus().catch(() => null);
+    const [auth, gpt] = await Promise.all([
+      client.getGeminiAuthStatus().catch(() => null),
+      client.getChatGptAuthStatus().catch(() => null),
+    ]);
     setGeminiAuth(auth);
+    setChatgptAuth(gpt);
+    if (source === "all" && !auth?.authenticated && gpt?.authenticated) {
+      await handleSyncChatGpt(mode === "full");
+      return;
+    }
     if (!auth?.authenticated) {
       setShowSettings(true);
       return;
@@ -932,6 +1021,17 @@ export function App() {
               </button>
             )}
           </div>
+          <input
+            ref={chatgptImportInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleImportChatGptJsonFile(f);
+              e.target.value = "";
+            }}
+          />
           {syncMenuOpen && !sidebarCollapsed && (
             <div className="gem-sync-dropdown" role="menu">
               <div className="gem-sync-dropdown-section">Источники</div>
@@ -942,20 +1042,75 @@ export function App() {
               >
                 <span>Все источники (все аккаунты)</span>
               </button>
-              <button
-                type="button"
-                className="gem-sync-dropdown-item"
-                onClick={() => void handleSyncButton("gemini", "smart")}
-              >
-                <span>Только Gemini</span>
-              </button>
-              <button
-                type="button"
-                className="gem-sync-dropdown-item"
-                onClick={() => void handleSyncButton("myactivity", "smart")}
-              >
-                <span>Только MyActivity</span>
-              </button>
+
+              <div className="gem-sync-dropdown-divider" />
+              <div className="gem-sync-dropdown-section">Провайдеры</div>
+
+              {providersSnapshot.providers
+                .filter((p) => p.id !== "connectome" && p.id !== "other")
+                .map((prov) =>
+                  prov.coming_soon || !prov.supports_sync ? (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      className="gem-sync-dropdown-item gem-sync-dropdown-muted"
+                      onClick={() => {
+                        setSyncMenuOpen(false);
+                        setShowSettings(true);
+                      }}
+                    >
+                      <span>{prov.label} (скоро)</span>
+                    </button>
+                  ) : (
+                    <div key={prov.id} className="gem-sync-provider-group">
+                      <button
+                        type="button"
+                        className={`gem-sync-dropdown-item gem-sync-provider-trigger ${syncProviderSubmenu === prov.id ? "active" : ""}`}
+                        onClick={() =>
+                          setSyncProviderSubmenu((p) =>
+                            p === prov.id ? null : prov.id,
+                          )
+                        }
+                      >
+                        <span>{prov.label}</span>
+                        <ChevronDown size={13} />
+                      </button>
+                      {syncProviderSubmenu === prov.id && (
+                        <div className="gem-sync-submenu">
+                          {prov.sync_sources.map((src) => (
+                            <button
+                              key={src.id}
+                              type="button"
+                              className="gem-sync-dropdown-item"
+                              onClick={() => {
+                                if (prov.id === "chatgpt") {
+                                  void handleSyncChatGpt(false);
+                                } else {
+                                  void handleSyncButton(
+                                    src.id as SyncSource,
+                                    "smart",
+                                  );
+                                }
+                              }}
+                            >
+                              <span>{src.label}</span>
+                            </button>
+                          ))}
+                          {prov.supports_json_import && prov.id === "chatgpt" && (
+                            <button
+                              type="button"
+                              className="gem-sync-dropdown-item"
+                              onClick={() => chatgptImportInputRef.current?.click()}
+                            >
+                              <span>Импорт из JSON</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ),
+                )}
+
               <div className="gem-sync-dropdown-divider" />
               <div className="gem-sync-dropdown-section">Режим проверки</div>
               <button
@@ -1001,23 +1156,16 @@ export function App() {
                   sidebarAccountGroups.historical.length >
                   0) && (
                 <div className="gem-sidebar-filters">
-                  <select
+                  <ProviderSelect
                     className="gem-sidebar-select"
                     value={sidebarProviderFilter}
-                    onChange={(e) => {
-                      setSidebarProviderFilter(e.target.value);
+                    availableProviders={sidebarProviders}
+                    descriptors={providersSnapshot.providers}
+                    onChange={(val) => {
+                      setSidebarProviderFilter(val);
                       setSidebarAccountFilter("");
                     }}
-                    title="Фильтр по провайдеру"
-                    aria-label="Фильтр по провайдеру"
-                  >
-                    <option value="">Все провайдеры</option>
-                    {sidebarProviders.map((p) => (
-                      <option key={p} value={p}>
-                        {providerDisplayName(p)}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <AccountSelect
                     className="gem-sidebar-select gem-sidebar-account-select"
                     value={sidebarAccountFilter}
@@ -1187,26 +1335,54 @@ export function App() {
             {!sidebarCollapsed && <span>Настройки</span>}
           </button>
 
-          <button
-            type="button"
-            className="gem-nav-item gem-auth-pill"
-            onClick={() => setShowSettings(true)}
-            title={
-              geminiAuth?.authenticated
-                ? `Gemini подключён (${geminiAuth.source})`
-                : "Войти в Gemini"
-            }
-          >
-            <CheckCircle2
-              size={16}
-              className={geminiAuth?.authenticated ? "gem-status-ok" : "gem-status-off"}
-            />
-            {!sidebarCollapsed && (
-              <span>
-                {geminiAuth?.authenticated ? "Gemini подключён" : "Войти в Gemini"}
-              </span>
-            )}
-          </button>
+          {(() => {
+            const hasAnyConnected =
+              providersSnapshot.accounts.length > 0 ||
+              Boolean(geminiAuth?.authenticated) ||
+              Boolean(chatgptAuth?.authenticated);
+            const hasError = accountsHealth.some(
+              (h) => h.status === "expired" || h.status === "error",
+            );
+            const hasCaptcha = accountsHealth.some((h) => h.status === "captcha");
+            const activeLabels = Array.from(
+              new Set(
+                providersSnapshot.accounts.map((a) =>
+                  getProviderLabel(a.provider, providersSnapshot.providers),
+                ),
+              ),
+            );
+            const tooltip = !hasAnyConnected
+              ? "Подключить сервисы"
+              : hasError
+                ? `Есть проблемы с аккаунтами (${activeLabels.join(", ")}) — нажмите для проверки`
+                : hasCaptcha
+                  ? `Требуется капча / проверка (${activeLabels.join(", ")}) — нажмите для проверки`
+                  : `Подключено (${activeLabels.join(", ")}) — нажмите для проверки`;
+
+            return (
+              <button
+                type="button"
+                className="gem-nav-item gem-auth-pill"
+                onClick={() => setShowAccountsHealth(true)}
+                title={tooltip}
+              >
+                {!hasAnyConnected ? (
+                  <CheckCircle2 size={16} className="gem-status-off" />
+                ) : hasError ? (
+                  <AlertTriangle size={16} className="gem-status-err" />
+                ) : hasCaptcha ? (
+                  <AlertTriangle size={16} className="gem-status-warn" />
+                ) : (
+                  <CheckCircle2 size={16} className="gem-status-ok" />
+                )}
+                {!sidebarCollapsed && (
+                  <span>
+                    {hasAnyConnected ? "Подключено" : "Подключить сервисы"}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
         </div>
       </aside>
 
@@ -1407,31 +1583,63 @@ export function App() {
                     </button>
                   </div>
 
-                  {accounts.length === 0 ? (
+                  {providersSnapshot.accounts.length === 0 &&
+                  accounts.length === 0 &&
+                  !chatgptAuth?.authenticated ? (
                     <div className="gem-empty-hint" style={{ padding: "6px 8px" }}>
                       Нет подключённых аккаунтов
                     </div>
                   ) : (
                     <div className="gem-account-popover-list">
-                      {accounts.map((acc) => (
-                        <div
-                          key={acc.id}
-                          className="gem-account-menu-item"
-                          title="Синхронизируется в единую базу"
-                        >
-                          <span className="gem-account-menu-avatar">
-                            {acc.label.slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="gem-account-menu-info">
-                            <strong>{acc.label}</strong>
-                            <small>
-                              {acc.source}
-                              {acc.has_myactivity ? " · MyActivity" : ""}
-                            </small>
-                          </span>
-                          <Check size={14} className="gem-status-ok" />
-                        </div>
-                      ))}
+                      {(providersSnapshot.accounts.length > 0
+                        ? providersSnapshot.accounts
+                        : [
+                            ...accounts.map((a) => ({
+                              id: a.id,
+                              provider: "gemini",
+                              label: a.label,
+                              source: a.source,
+                              authenticated: true,
+                              has_myactivity: a.has_myactivity,
+                            })),
+                            ...(chatgptAuth?.authenticated
+                              ? [
+                                  {
+                                    id: "chatgpt_default",
+                                    provider: "chatgpt",
+                                    label: "ChatGPT",
+                                    source: chatgptAuth.source ?? "сессия",
+                                    authenticated: true,
+                                    has_myactivity: false,
+                                  },
+                                ]
+                              : []),
+                          ]
+                      ).map((acc) => {
+                        const provLabel = getProviderLabel(
+                          acc.provider,
+                          providersSnapshot.providers,
+                        );
+                        return (
+                          <div
+                            key={`${acc.provider}:${acc.id}`}
+                            className="gem-account-menu-item"
+                            title={`${provLabel} — синхронизируется в единую базу`}
+                          >
+                            <span className="gem-account-menu-avatar">
+                              {acc.label.slice(0, 1).toUpperCase()}
+                            </span>
+                            <span className="gem-account-menu-info">
+                              <strong>{acc.label}</strong>
+                              <small>
+                                {provLabel} · {acc.source}
+                                {acc.has_myactivity ? " · MyActivity" : ""}
+                              </small>
+                            </span>
+                            <Check size={14} className="gem-status-ok" />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -1439,11 +1647,39 @@ export function App() {
                     <button
                       type="button"
                       className="gem-account-menu-item"
-                      onClick={() => void handleAddAccount()}
+                      onClick={() => setAddAccountMenuOpen((v) => !v)}
                     >
                       <UserPlus size={15} />
-                      <span>Добавить аккаунт Google</span>
+                      <span>Добавить аккаунт</span>
+                      <ChevronDown size={13} style={{ marginLeft: "auto" }} />
                     </button>
+                    {addAccountMenuOpen && (
+                      <div className="gem-sync-submenu">
+                        {providersSnapshot.providers
+                          .filter((p) => p.supports_webview_login)
+                          .map((prov) => (
+                            <button
+                              key={prov.id}
+                              type="button"
+                              className="gem-account-menu-item"
+                              onClick={() => void handleAddAccount(prov.id)}
+                            >
+                              <span>{prov.label}</span>
+                            </button>
+                          ))}
+                        <button
+                          type="button"
+                          className="gem-account-menu-item"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setAddAccountMenuOpen(false);
+                            setShowSettings(true);
+                          }}
+                        >
+                          <span>Все сервисы в Настройках…</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1786,7 +2022,7 @@ export function App() {
               </div>
 
               <div className="gem-composer-disclaimer">
-                Connectome работает с локальным архивом · Ответы Gemini могут содержать неточности
+                Connectome · Локальная память ваших ИИ-диалогов
               </div>
             </div>
           )}
@@ -1843,6 +2079,16 @@ export function App() {
             void refreshLists();
           }}
           onFixtureImported={handleFixtureImported}
+        />
+      )}
+
+      {showAccountsHealth && (
+        <AccountsHealthModal
+          client={client}
+          descriptors={providersSnapshot.providers}
+          onClose={() => setShowAccountsHealth(false)}
+          onOpenSettings={() => setShowSettings(true)}
+          onHealthUpdated={(items) => setAccountsHealth(items)}
         />
       )}
 

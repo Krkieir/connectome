@@ -1,22 +1,25 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use connectome_core::{
-    ArchiveStore, ChatAnnotation, ChatDocument, GeminiIndexMap, GeminiSyncClient,
-    GoogleAccountRecord, GoogleAccountSummary, MarkdownExportOptions, MyActivityClient, WidgetKind,
-    WidgetRef, account_profile_dir, chat_matches_local_with_cached_media, collect_sync_accounts,
-    detect_google_account_email, export_chat_to_file, is_default_account_label,
+    AccountHealthStatus, ArchiveStore, AttachmentRef, ChatAnnotation, ChatDocument,
+    ChatGptSyncClient, GeminiIndexMap, GeminiSyncClient, GoogleAccountRecord, GoogleAccountSummary,
+    MarkdownExportOptions, MyActivityClient, ProvidersSnapshot, WidgetKind, WidgetRef,
+    account_profile_dir, build_providers_snapshot, chat_matches_local_with_cached_media,
+    check_all_accounts_health, collect_sync_accounts, detect_google_account_email,
+    export_chat_to_file, is_default_account_label, load_chatgpt_session_file,
     load_gemini_session_file, load_google_accounts, myactivity_entry_to_chat_document,
-    next_new_account_id_and_label, parse_gemini_fixture_json, save_google_accounts,
-    set_account_myactivity_cookies, summarize_google_accounts, update_account_label_if_default,
-    upsert_google_account_cookies, write_atomic,
+    next_new_account_id_and_label, parse_chatgpt_conversations_export, parse_gemini_fixture_json,
+    remove_chatgpt_session_file, save_chatgpt_session_file, save_google_accounts,
+    set_account_myactivity_cookies, store_downloaded_attachment, summarize_google_accounts,
+    update_account_label_if_default, upsert_google_account_cookies, write_atomic,
 };
 use connectome_index::{
-    ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexUpdateEvent, SearchHit, SearchQuery,
-    StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph as query_graph,
+    ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexDb, IndexUpdateEvent, SearchHit,
+    SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph as query_graph,
     list_media_items, rebuild_graph_edges, search_archive as query_search, sync_from_archive,
 };
 use connectome_widgets::VendorHarvester;
@@ -2281,4 +2284,501 @@ pub async fn ai_rebuild_embeddings(
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatGptAuthStatus {
+    pub authenticated: bool,
+    pub has_access_token: bool,
+    pub source: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportChatGptJsonResult {
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+fn collect_chatgpt_cookies_from_window(win: &tauri::WebviewWindow) -> Option<String> {
+    let url = "https://chatgpt.com/".parse::<tauri::Url>().ok()?;
+    let cookies = win.cookies_for_url(url).ok()?;
+    let parts: Vec<String> = cookies
+        .into_iter()
+        .map(|c| format!("{}={}", c.name(), c.value()))
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("; "))
+    }
+}
+
+#[tauri::command]
+pub async fn open_chatgpt_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+
+    if let Some(existing) = app.get_webview_window("chatgpt-login") {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let profile_dir = local_cache_dir.join("profiles/chatgpt");
+    fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+
+    let url = "https://chatgpt.com/"
+        .parse::<tauri::Url>()
+        .map_err(|e| e.to_string())?;
+
+    let app_for_close = app.clone();
+    let cache_for_close = local_cache_dir.clone();
+
+    let win = WebviewWindowBuilder::new(&app, "chatgpt-login", WebviewUrl::External(url))
+        .title("Вход в ChatGPT")
+        .data_directory(profile_dir)
+        .inner_size(1024.0, 760.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let win_clone = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { .. } = event
+            && let Some(header) = collect_chatgpt_cookies_from_window(&win_clone)
+        {
+            let _ = save_chatgpt_session_file(&cache_for_close, &header, None, None, "webview");
+            let _ = app_for_close.emit("chatgpt-auth-updated", ());
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_chatgpt_auth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatGptAuthStatus, String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+
+    if let Some(win) = app.get_webview_window("chatgpt-login")
+        && let Some(header) = collect_chatgpt_cookies_from_window(&win)
+    {
+        let _ = save_chatgpt_session_file(&local_cache_dir, &header, None, None, "webview");
+    }
+
+    Ok(match load_chatgpt_session_file(&local_cache_dir) {
+        Some(s) => ChatGptAuthStatus {
+            authenticated: !s.cookie_header.is_empty() || s.access_token.is_some(),
+            has_access_token: s.access_token.as_deref().is_some_and(|t| !t.is_empty()),
+            source: Some(s.source),
+            updated_at: Some(s.updated_at),
+        },
+        None => ChatGptAuthStatus {
+            authenticated: false,
+            has_access_token: false,
+            source: None,
+            updated_at: None,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn set_chatgpt_manual_auth(
+    cookie_header: String,
+    access_token: Option<String>,
+    user_agent: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ChatGptAuthStatus, String> {
+    let cookie = cookie_header.trim();
+    let token = access_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if cookie.is_empty() && token.is_none() {
+        return Err("Укажите Cookie или accessToken от ChatGPT".to_string());
+    }
+
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    save_chatgpt_session_file(
+        &local_cache_dir,
+        cookie,
+        token,
+        user_agent.as_deref(),
+        "manual",
+    )?;
+
+    check_chatgpt_auth(app, state).await
+}
+
+#[tauri::command]
+pub async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    if let Some(win) = app.get_webview_window("chatgpt-login") {
+        let _ = win.close();
+    }
+    remove_chatgpt_session_file(&local_cache_dir)
+}
+
+#[tauri::command]
+pub async fn cancel_chatgpt_sync(state: State<'_, AppState>) -> Result<(), String> {
+    state.sync_cancel.store(true, Ordering::Release);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_chatgpt_sync(
+    full_resync: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let full = full_resync.unwrap_or(false);
+    if state.sync_in_progress.swap(true, Ordering::AcqRel) {
+        return Err("Синхронизация уже выполняется".to_string());
+    }
+    state.sync_cancel.store(false, Ordering::Release);
+
+    let (local_cache_dir, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                state.sync_in_progress.store(false, Ordering::Release);
+                return Err("Папка архива не настроена".to_string());
+            }
+        };
+        (rt.local_cache_dir.clone(), store)
+    };
+
+    if let Some(win) = app.get_webview_window("chatgpt-login")
+        && let Some(header) = collect_chatgpt_cookies_from_window(&win)
+    {
+        let _ = save_chatgpt_session_file(&local_cache_dir, &header, None, None, "webview");
+    }
+
+    let Some(session) = load_chatgpt_session_file(&local_cache_dir) else {
+        if let Ok(rt) = state.runtime.try_read()
+            && let Some(w) = &rt.watcher
+        {
+            w.set_paused(false);
+        }
+        state.sync_in_progress.store(false, Ordering::Release);
+        return Err("Сессия ChatGPT не настроена".to_string());
+    };
+
+    let res = run_desktop_chatgpt_sync(
+        &app,
+        &state,
+        &local_cache_dir,
+        &store,
+        &session.cookie_header,
+        session.access_token.as_deref(),
+        session.user_agent.as_deref(),
+        full,
+    )
+    .await;
+
+    if let Ok(rt) = state.runtime.try_read()
+        && let Some(w) = &rt.watcher
+    {
+        w.set_paused(false);
+    }
+    state.sync_in_progress.store(false, Ordering::Release);
+
+    if let Err(ref err_msg) = res {
+        let err_prog = GeminiSyncProgress {
+            phase: "error".to_string(),
+            errors: 1,
+            last_error: Some(err_msg.clone()),
+            provider: Some("chatgpt".to_string()),
+            ..Default::default()
+        };
+        let _ = app.emit("gemini-sync-progress", &err_prog);
+    }
+
+    res
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_desktop_chatgpt_sync(
+    app: &AppHandle,
+    state: &AppState,
+    local_cache_dir: &Path,
+    store: &ArchiveStore,
+    cookie_header: &str,
+    access_token: Option<&str>,
+    user_agent: Option<&str>,
+    full_resync: bool,
+) -> Result<(), String> {
+    let _ = app.emit(
+        "gemini-sync-progress",
+        GeminiSyncProgress {
+            phase: "listing".to_string(),
+            chat_title: Some("Загрузка списка чатов ChatGPT...".to_string()),
+            provider: Some("chatgpt".to_string()),
+            ..Default::default()
+        },
+    );
+
+    let client = ChatGptSyncClient::new(cookie_header, access_token, user_agent)
+        .map_err(|e| e.to_string())?;
+    let token = client
+        .resolve_access_token()
+        .await
+        .map_err(|e| e.to_string())?;
+    let chats = client
+        .list_conversations(&token)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let total = chats.len();
+    let mut synced = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = 0usize;
+    let mut last_error: Option<String> = None;
+
+    for (idx, summary) in chats.iter().enumerate() {
+        if state.sync_cancel.load(Ordering::Acquire) {
+            break;
+        }
+
+        let chat_id = format!("chatgpt_{}", summary.external_id);
+        let _ = app.emit(
+            "gemini-sync-progress",
+            GeminiSyncProgress {
+                phase: "syncing".to_string(),
+                current: idx + 1,
+                total,
+                imported: synced,
+                skipped,
+                errors,
+                chat_title: Some(summary.title.clone()),
+                last_error: last_error.clone(),
+                provider: Some("chatgpt".to_string()),
+                ..Default::default()
+            },
+        );
+
+        let existing = store.read_chat(&chat_id).ok().flatten();
+        if !full_resync
+            && let Some(ref ex) = existing
+            && ex.updated_at == summary.updated_at
+        {
+            skipped += 1;
+            continue;
+        }
+
+        match client
+            .fetch_conversation(&token, &summary.external_id, Some(&summary.title))
+            .await
+        {
+            Ok(mut parsed) => {
+                for asset_ref in &parsed.asset_refs {
+                    if let Ok((bytes, mime, fname)) =
+                        client.download_asset(&token, &asset_ref.file_id).await
+                    {
+                        let fallback_name = asset_ref
+                            .filename
+                            .as_deref()
+                            .or(fname.as_deref())
+                            .unwrap_or(&asset_ref.file_id);
+                        let mut att = AttachmentRef {
+                            id: asset_ref.file_id.clone(),
+                            sha256: String::new(),
+                            filename: fallback_name.to_string(),
+                            mime_type: mime.clone(),
+                            size_bytes: 0,
+                            relative_path: fallback_name.to_string(),
+                        };
+                        if store_downloaded_attachment(store, &mut att, &bytes, mime).is_ok()
+                            && let Some(node) = parsed.document.nodes.get_mut(&asset_ref.node_id)
+                        {
+                            node.attachments.push(att);
+                        }
+                    }
+                }
+                if !parsed.asset_refs.is_empty() {
+                    let _ = parsed.document.refresh_content_hash();
+                }
+
+                if let Some(ref ex) = existing
+                    && chat_matches_local_with_cached_media(ex, &parsed.document, store)
+                {
+                    skipped += 1;
+                    continue;
+                }
+
+                if let Err(e) = store.write_chat(&parsed.document) {
+                    errors += 1;
+                    last_error = Some(e.to_string());
+                } else {
+                    synced += 1;
+                }
+            }
+            Err(e) => {
+                errors += 1;
+                last_error = Some(e.to_string());
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    if synced > 0 {
+        let store_clone = store.clone();
+        let db_path = local_cache_dir.join("cache.sqlite");
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = IndexDb::open(db_path) {
+                let _ = sync_from_archive(&db, &store_clone);
+            }
+        })
+        .await;
+    }
+
+    let done_phase = if state.sync_cancel.load(Ordering::Acquire) {
+        "cancelled"
+    } else {
+        "done"
+    };
+    let _ = app.emit(
+        "gemini-sync-progress",
+        GeminiSyncProgress {
+            phase: done_phase.to_string(),
+            current: total,
+            total,
+            imported: synced,
+            skipped,
+            errors,
+            chat_title: None,
+            last_error,
+            provider: Some("chatgpt".to_string()),
+            ..Default::default()
+        },
+    );
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_chatgpt_json(
+    json_text: String,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let raw: serde_json::Value = serde_json::from_str(&json_text)
+        .map_err(|e| format!("Некорректный JSON: {e}"))?;
+    let parsed_list = parse_chatgpt_conversations_export(&raw).map_err(|e| e.to_string())?;
+
+    let (local_cache_dir, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err("Папка архива не настроена".to_string());
+            }
+        };
+        (rt.local_cache_dir.clone(), store)
+    };
+
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for parsed in parsed_list {
+        if let Ok(Some(ex)) = store.read_chat(&parsed.document.id)
+            && chat_matches_local_with_cached_media(&ex, &parsed.document, &store)
+        {
+            skipped += 1;
+            continue;
+        }
+        store
+            .write_chat(&parsed.document)
+            .map_err(|e| e.to_string())?;
+        imported += 1;
+    }
+
+    if imported > 0 {
+        let store_clone = store.clone();
+        let db_path = local_cache_dir.join("cache.sqlite");
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = IndexDb::open(db_path) {
+                let _ = sync_from_archive(&db, &store_clone);
+            }
+        })
+        .await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(ImportChatGptJsonResult { imported, skipped })
+}
+
+#[tauri::command]
+pub async fn list_providers(state: State<'_, AppState>) -> Result<ProvidersSnapshot, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    Ok(build_providers_snapshot(&cache_dir))
+}
+
+#[tauri::command]
+pub async fn check_providers_health(
+    state: State<'_, AppState>,
+) -> Result<Vec<AccountHealthStatus>, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    Ok(check_all_accounts_health(&cache_dir).await)
+}
+
+#[tauri::command]
+pub async fn open_provider_login(
+    provider: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    match provider.to_ascii_lowercase().as_str() {
+        "gemini" => open_gemini_login(Some("new".to_string()), app, state).await,
+        "chatgpt" => open_chatgpt_login(app, state).await,
+        other => Err(format!(
+            "Вход для провайдера '{other}' пока не поддерживается"
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn start_provider_sync(
+    provider: String,
+    full_resync: Option<bool>,
+    mode: Option<String>,
+    sources: Option<Vec<String>>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    match provider.to_ascii_lowercase().as_str() {
+        "gemini" | "myactivity" => {
+            start_gemini_sync(full_resync, mode, sources, app, state)
+                .await
+                .map(|_| ())
+        }
+        "chatgpt" => start_chatgpt_sync(full_resync, app, state).await,
+        other => Err(format!(
+            "Провайдер '{other}' пока не поддерживает онлайн-синхронизацию"
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_provider_sync(state: State<'_, AppState>) -> Result<(), String> {
+    state.sync_cancel.store(true, Ordering::Release);
+    Ok(())
 }

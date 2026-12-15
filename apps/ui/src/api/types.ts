@@ -1,4 +1,4 @@
-export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "connectome" | "other";
+export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "connectome" | "other";
 export type Role = "user" | "assistant" | "system" | "tool";
 export type WidgetKind = "html" | "svg" | "canvas" | "other";
 
@@ -572,4 +572,61 @@ export interface AgentResponse {
   batch_tag_topic?: string | null;
   batch_tag_name?: string | null;
   batch_tag_candidates: BatchTagCandidate[];
+}
+
+export interface ChatGptAuthStatus {
+  authenticated: boolean;
+  has_access_token: boolean;
+  source: string | null;
+  updated_at: string | null;
+}
+
+export interface ImportChatGptJsonResult {
+  imported: number;
+  skipped: number;
+}
+
+export interface ProviderSyncSource {
+  id: string;
+  label: string;
+}
+
+export interface ProviderDescriptor {
+  id: string;
+  label: string;
+  color: string;
+  supports_sync: boolean;
+  supports_webview_login: boolean;
+  supports_manual_auth: boolean;
+  supports_json_import: boolean;
+  supports_multi_account: boolean;
+  coming_soon: boolean;
+  sync_sources: ProviderSyncSource[];
+}
+
+export interface ServiceAccountSummary {
+  id: string;
+  provider: string;
+  label: string;
+  source: string;
+  authenticated: boolean;
+  has_myactivity: boolean;
+  updated_at?: string | null;
+}
+
+export interface ProvidersSnapshot {
+  providers: ProviderDescriptor[];
+  accounts: ServiceAccountSummary[];
+}
+
+export interface AccountHealthStatus {
+  id: string;
+  provider: string;
+  label: string;
+  status: "ok" | "expired" | "captcha" | "error";
+  message: string;
+  source: string;
+  has_myactivity: boolean;
+  updated_at?: string | null;
+  needs_reauth: boolean;
 }

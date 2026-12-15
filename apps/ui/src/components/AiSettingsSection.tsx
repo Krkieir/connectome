@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Database, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { ChevronDown, Database, Pencil, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type {
   AiConfig,
@@ -69,6 +69,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
   });
   const [embStatus, setEmbStatus] = useState<EmbeddingStatus | null>(null);
   const [modelsByProfile, setModelsByProfile] = useState<Record<string, string[]>>({});
+  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const [manualModelIds, setManualModelIds] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -175,18 +176,56 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
         )}
       </div>
 
-      <div className="ai-preset-row">
-        {PROVIDER_PRESETS.map((p, idx) => (
-          <button
-            key={p.label}
-            type="button"
-            className="ai-preset-btn"
-            onClick={() => addPresetProfile(idx)}
-          >
-            <Plus size={12} />
-            <span>{p.label}</span>
-          </button>
-        ))}
+      <div className="ai-add-service-wrap">
+        <button
+          type="button"
+          className="btn-secondary ai-add-service-btn"
+          onClick={() => setProviderMenuOpen((v) => !v)}
+        >
+          <Plus size={14} />
+          <span>Добавить сервис / API</span>
+          <ChevronDown size={14} />
+        </button>
+
+        {providerMenuOpen && (
+          <div className="ai-provider-submenu">
+            <div className="ai-provider-submenu-group">Локальные</div>
+            {PROVIDER_PRESETS.map((p, idx) =>
+              p.label === "Ollama" || p.label === "LM Studio" ? (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="ai-provider-submenu-item"
+                  onClick={() => {
+                    addPresetProfile(idx);
+                    setProviderMenuOpen(false);
+                  }}
+                >
+                  <span>{p.label}</span>
+                  <small>{p.default_model}</small>
+                </button>
+              ) : null,
+            )}
+            <div className="ai-provider-submenu-divider" />
+            <div className="ai-provider-submenu-group">Облачные API</div>
+            {PROVIDER_PRESETS.map((p, idx) =>
+              p.label !== "Ollama" && p.label !== "LM Studio" ? (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="ai-provider-submenu-item"
+                  onClick={() => {
+                    addPresetProfile(idx);
+                    setProviderMenuOpen(false);
+                  }}
+                >
+                  <span>{p.label}</span>
+                  <small>{p.default_model}</small>
+                </button>
+              ) : null,
+            )}
+          </div>
+        )}
       </div>
 
       {aiConfig.profiles.map((prof, idx) => (

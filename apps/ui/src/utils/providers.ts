@@ -1,0 +1,131 @@
+import type { ProviderDescriptor } from "../api/types";
+
+export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
+  {
+    id: "gemini",
+    label: "Gemini",
+    color: "#4285f4",
+    supports_sync: true,
+    supports_webview_login: true,
+    supports_manual_auth: true,
+    supports_json_import: false,
+    supports_multi_account: true,
+    coming_soon: false,
+    sync_sources: [
+      { id: "gemini", label: "DOM / API (Gemini)" },
+      { id: "myactivity", label: "Только MyActivity" },
+    ],
+  },
+  {
+    id: "chatgpt",
+    label: "ChatGPT",
+    color: "#10a37f",
+    supports_sync: true,
+    supports_webview_login: true,
+    supports_manual_auth: true,
+    supports_json_import: true,
+    supports_multi_account: false,
+    coming_soon: false,
+    sync_sources: [{ id: "chatgpt", label: "Синхронизация (сессия)" }],
+  },
+  {
+    id: "perplexity",
+    label: "Perplexity",
+    color: "#22b8cf",
+    supports_sync: false,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: true,
+    sync_sources: [],
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    color: "#4d6bfe",
+    supports_sync: false,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: true,
+    sync_sources: [],
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    color: "#d97757",
+    supports_sync: false,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: true,
+    sync_sources: [],
+  },
+  {
+    id: "connectome",
+    label: "Connectome",
+    color: "#a855f7",
+    supports_sync: false,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: false,
+    sync_sources: [],
+  },
+  {
+    id: "other",
+    label: "Другое",
+    color: "#9aa0a6",
+    supports_sync: false,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: false,
+    sync_sources: [],
+  },
+];
+
+export function getProviderDescriptor(
+  id: string,
+  descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
+): ProviderDescriptor | undefined {
+  const lower = id.toLowerCase();
+  return (
+    descriptors.find((d) => d.id === lower) ??
+    DEFAULT_PROVIDER_DESCRIPTORS.find((d) => d.id === lower)
+  );
+}
+
+export function getProviderLabel(
+  id: string,
+  descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
+): string {
+  return getProviderDescriptor(id, descriptors)?.label ?? id;
+}
+
+export function getProviderColor(
+  id: string,
+  descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
+): string {
+  return getProviderDescriptor(id, descriptors)?.color ?? "#9aa0a6";
+}
+
+export function getFilterableProviderIds(
+  availableProviders?: string[],
+  descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
+): string[] {
+  if (availableProviders && availableProviders.length > 0) {
+    const order = new Map(descriptors.map((d, i) => [d.id, i]));
+    return Array.from(new Set(availableProviders)).sort((a, b) => {
+      const ia = order.get(a) ?? Number.MAX_SAFE_INTEGER;
+      const ib = order.get(b) ?? Number.MAX_SAFE_INTEGER;
+      return ia !== ib ? ia - ib : a.localeCompare(b);
+    });
+  }
+  return descriptors.map((d) => d.id);
+}

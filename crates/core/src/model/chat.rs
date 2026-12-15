@@ -19,6 +19,7 @@ pub enum Provider {
     ChatGpt,
     Claude,
     DeepSeek,
+    Perplexity,
     Connectome,
     Other,
 }
@@ -30,6 +31,7 @@ impl Provider {
             Self::ChatGpt => "chatgpt",
             Self::Claude => "claude",
             Self::DeepSeek => "deepseek",
+            Self::Perplexity => "perplexity",
             Self::Connectome => "connectome",
             Self::Other => "other",
         }

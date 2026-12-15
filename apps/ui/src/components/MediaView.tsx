@@ -16,11 +16,11 @@ import {
 import type { ApiClient } from "../api/client";
 import type { GoogleAccountSummary, MediaItem } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
+import { ProviderSelect } from "./ProviderSelect";
 import {
   accountsForProviderFilter,
   buildAccountCatalog,
   matchesAccountFilter,
-  providerDisplayName,
   resolveChatAccountLabel,
 } from "../utils/accounts";
 
@@ -275,22 +275,16 @@ export function MediaView({
 
           {(providers.length > 1 ||
             accountGroups.connected.length + accountGroups.historical.length > 0) && (
-            <select
+            <ProviderSelect
               className="media-provider-select"
               value={providerFilter}
-              onChange={(e) => {
-                setProviderFilter(e.target.value);
+              allValue="all"
+              availableProviders={providers}
+              onChange={(val) => {
+                setProviderFilter(val);
                 setAccountFilter("");
               }}
-              aria-label="Фильтр по провайдеру"
-            >
-              <option value="all">Все провайдеры</option>
-              {providers.map((p) => (
-                <option key={p} value={p}>
-                  {providerDisplayName(p)}
-                </option>
-              ))}
-            </select>
+            />
           )}
 
           <AccountSelect

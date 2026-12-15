@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import type { ProviderAdapter } from "./adapters/adapter.js";
+import { ChatGptAdapter } from "./adapters/chatgpt.js";
 import { GeminiAdapter } from "./adapters/gemini.js";
 import { connectOverCdp } from "./cdp.js";
 import { loadSyncState, saveSyncState } from "./state.js";
@@ -97,7 +98,7 @@ Usage:
 
 Options:
   --cdp-url <url>           Chrome CDP endpoint (default: http://127.0.0.1:9222)
-  --provider <name>         Provider adapter: gemini (default: gemini)
+  --provider <name>         Provider adapter: gemini | chatgpt (default: gemini)
   --out <dir>               Archive output directory (<ARCHIVE_DIR>)
   --cache <dir>             Local cache directory (<LOCAL_CACHE_DIR>)
   --state <file>            Checkpoint state JSON path (default: .state.json)
@@ -112,6 +113,8 @@ function getAdapter(provider: ProviderId): ProviderAdapter {
   switch (provider) {
     case "gemini":
       return new GeminiAdapter();
+    case "chatgpt":
+      return new ChatGptAdapter();
     default:
       throw new Error(`Provider '${provider}' is not implemented yet (Phase 5).`);
   }

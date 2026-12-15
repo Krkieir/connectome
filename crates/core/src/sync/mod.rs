@@ -1,6 +1,8 @@
 pub mod accounts;
+pub mod chatgpt_client;
 pub mod gemini_client;
 pub mod myactivity_client;
+pub mod providers;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -17,12 +19,21 @@ pub use accounts::{
     save_google_accounts, save_myactivity_session_file, set_account_myactivity_cookies,
     summarize_google_accounts, update_account_label_if_default, upsert_google_account_cookies,
 };
+pub use chatgpt_client::{
+    ChatGptSessionFile, ChatGptSyncClient, load_chatgpt_session_file, remove_chatgpt_session_file,
+    save_chatgpt_session_file,
+};
 pub use gemini_client::{
     CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, build_batchexecute_form_body,
     build_batchexecute_url, detect_google_account_email, extract_account_email_from_html,
     extract_wiz_global_data, is_plausible_email, parse_list_accounts_email,
 };
 pub use myactivity_client::MyActivityClient;
+pub use providers::{
+    AccountHealthStatus, ProviderDescriptor, ProviderSyncSource, ProvidersSnapshot,
+    ServiceAccountSummary, all_provider_descriptors, build_providers_snapshot,
+    check_all_accounts_health, collect_all_service_accounts,
+};
 
 /// Validate that a downloaded media/document payload is non-empty and not an HTML/protobuf/error page.
 pub fn validate_media_response(url: &str, mime: &str, bytes: &[u8]) -> Result<(), CoreError> {
@@ -164,6 +175,50 @@ fn reconcile_downloaded_filename(
     }
 }
 
+fn infer_mime_from_bytes_and_name(bytes: &[u8], url_or_path: &str) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return Some("video/mp4");
+    }
+    if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
+        return Some("audio/mpeg");
+    }
+
+    let path_only = url_or_path.split('?').next().unwrap_or(url_or_path);
+    let ext = path_only.rsplit('.').next()?.trim().to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "png" => Some("image/png"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "svg" => Some("image/svg+xml"),
+        "pdf" => Some("application/pdf"),
+        "mp4" => Some("video/mp4"),
+        "webm" => Some("video/webm"),
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "txt" => Some("text/plain"),
+        "md" => Some("text/markdown"),
+        "csv" => Some("text/csv"),
+        "json" => Some("application/json"),
+        _ => None,
+    }
+}
+
 /// Persist downloaded attachment bytes into `assets/media/<sha>.<ext>` and return
 /// `(sha256, mime_type, size_bytes, relative_path)`.
 pub fn persist_attachment_bytes(
@@ -173,14 +228,22 @@ pub fn persist_attachment_bytes(
     mime: String,
 ) -> Result<(String, String, u64, String), CoreError> {
     validate_media_response(url_or_path, &mime, bytes)?;
+    let lower = mime.split(';').next().unwrap_or(&mime).trim().to_ascii_lowercase();
+    let effective_mime = if lower.is_empty() || lower == "application/octet-stream" {
+        infer_mime_from_bytes_and_name(bytes, url_or_path)
+            .map(str::to_string)
+            .unwrap_or(mime)
+    } else {
+        mime
+    };
     let sha = hex::encode(Sha256::digest(bytes));
-    let ext = extension_for_mime(&mime, url_or_path);
+    let ext = extension_for_mime(&effective_mime, url_or_path);
     let rel = format!("assets/media/{sha}.{ext}");
     let dest = store.resolve_safe(&rel)?;
     if !dest.exists() {
         write_atomic(&dest, bytes)?;
     }
-    Ok((sha, mime, bytes.len() as u64, rel))
+    Ok((sha, effective_mime, bytes.len() as u64, rel))
 }
 
 /// Persist downloaded attachment bytes into `assets/media/<sha>.<ext>` and update `att`.

@@ -1,4 +1,5 @@
 import type { GoogleAccountSummary } from "../api/types";
+import { getProviderLabel } from "./providers";
 
 export interface AccountSourceItem {
   provider: string;
@@ -134,7 +135,11 @@ export function accountsForProviderFilter(
   }
 
   if (!targetProvider) {
-    return { targetProvider: null, connected: [], historical: [] };
+    return {
+      targetProvider: null,
+      connected: catalog.filter((o) => o.connected),
+      historical: catalog.filter((o) => !o.connected),
+    };
   }
 
   const matching = catalog.filter((o) => o.provider === targetProvider);
@@ -146,18 +151,5 @@ export function accountsForProviderFilter(
 }
 
 export function providerDisplayName(provider: string): string {
-  switch (provider.toLowerCase()) {
-    case "gemini":
-      return "Gemini";
-    case "chatgpt":
-      return "ChatGPT";
-    case "claude":
-      return "Claude";
-    case "deepseek":
-      return "DeepSeek";
-    case "connectome":
-      return "Connectome";
-    default:
-      return provider;
-  }
+  return getProviderLabel(provider);
 }

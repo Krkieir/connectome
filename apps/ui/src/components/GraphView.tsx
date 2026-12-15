@@ -7,6 +7,8 @@ import { LocateFixed, RefreshCw, Search, SlidersHorizontal, X } from "lucide-rea
 import type { ApiClient } from "../api/client";
 import type { GraphData, GraphNode, GoogleAccountSummary } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
+import { ProviderSelect } from "./ProviderSelect";
+import { getProviderColor } from "../utils/providers";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import {
   accountsForProviderFilter,
@@ -31,18 +33,7 @@ const PALETTE = [
 ];
 
 function providerColor(provider: string): string {
-  switch (provider.toLowerCase()) {
-    case "gemini":
-      return "#a8c7fa";
-    case "chatgpt":
-      return "#81c995";
-    case "claude":
-      return "#fa903e";
-    case "deepseek":
-      return "#c58af9";
-    default:
-      return "#8e918f";
-  }
+  return getProviderColor(provider);
 }
 
 function hashColor(key: string): string {
@@ -765,21 +756,15 @@ export function GraphView({
                 <option value="cluster">Цвет: Кластер</option>
               </select>
 
-              <select
+              <ProviderSelect
                 className="gem-chip-select"
                 value={providerFilter}
-                onChange={(e) => {
-                  setProviderFilter(e.target.value);
+                allLabel="Провайдер: Все"
+                onChange={(val) => {
+                  setProviderFilter(val);
                   setAccountFilter("");
                 }}
-              >
-                <option value="">Провайдер: Все</option>
-                <option value="gemini">Gemini</option>
-                <option value="chatgpt">ChatGPT</option>
-                <option value="claude">Claude</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="connectome">Connectome</option>
-              </select>
+              />
 
               <AccountSelect
                 className="gem-chip-select"

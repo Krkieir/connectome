@@ -46,7 +46,8 @@ export function AccountSelect({
       {connected.length > 0 && (
         <optgroup label="Подключённые">
           {connected.map((opt) => (
-            <option key={opt.key} value={opt.key}>
+            <option key={`${opt.provider}:${opt.key}`} value={opt.key}>
+              {!targetProvider ? `[${providerDisplayName(opt.provider)}] ` : ""}
               {opt.label}
               {opt.chatCount > 0 ? ` (${opt.chatCount})` : ""}
             </option>
@@ -56,7 +57,8 @@ export function AccountSelect({
       {historical.length > 0 && (
         <optgroup label="Ранее подключённые (архив)">
           {historical.map((opt) => (
-            <option key={opt.key} value={opt.key}>
+            <option key={`${opt.provider}:${opt.key}`} value={opt.key}>
+              {!targetProvider ? `[${providerDisplayName(opt.provider)}] ` : ""}
               {opt.label}
               {opt.chatCount > 0 ? ` (${opt.chatCount})` : ""}
             </option>
