@@ -48,6 +48,10 @@ pub struct GraphNode {
     pub title: String,
     pub custom_title: Option<String>,
     pub provider: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
     pub updated_at: String,
     pub message_count: i64,
     pub tags: Vec<String>,
@@ -169,7 +173,7 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
     let mut nodes = Vec::new();
     {
         let mut stmt = conn.prepare(
-            "SELECT chat_id, title, custom_title, provider, updated_at, message_count
+            "SELECT chat_id, title, custom_title, provider, account_id, account_label, updated_at, message_count
              FROM chats ORDER BY updated_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -180,8 +184,10 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
                 title: r.get(1)?,
                 custom_title: r.get(2)?,
                 provider: r.get(3)?,
-                updated_at: r.get(4)?,
-                message_count: r.get(5)?,
+                account_id: r.get(4)?,
+                account_label: r.get(5)?,
+                updated_at: r.get(6)?,
+                message_count: r.get(7)?,
             })
         })?;
         for row in rows {

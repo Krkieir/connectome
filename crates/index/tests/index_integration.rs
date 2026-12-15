@@ -465,3 +465,82 @@ fn list_media_items_filters_and_sorts() {
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn indexes_and_filters_chats_by_account() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "connectome_index_account_filter_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let archive_dir = temp_root.join("archive");
+    let db_path = temp_root.join("cache.sqlite");
+
+    let store = ArchiveStore::new(&archive_dir);
+    store.ensure_layout().unwrap();
+
+    let mut c1 = make_chat(
+        "acc_chat_1",
+        Provider::Gemini,
+        "Work Gemini Chat",
+        vec![("u1", None, Role::User, "Hello from work account", None)],
+        "u1",
+    );
+    c1.metadata = serde_json::json!({
+        "account_id": "acc_1",
+        "account_label": "work@gmail.com"
+    });
+    c1.refresh_content_hash().unwrap();
+    store.write_chat(&c1).unwrap();
+
+    let mut c2 = make_chat(
+        "acc_chat_2",
+        Provider::Gemini,
+        "Personal Gemini Chat",
+        vec![("u1", None, Role::User, "Hello from personal account", None)],
+        "u1",
+    );
+    c2.metadata = serde_json::json!({
+        "account_id": "acc_2",
+        "account_label": "personal@gmail.com"
+    });
+    c2.refresh_content_hash().unwrap();
+    store.write_chat(&c2).unwrap();
+
+    let db = IndexDb::open(&db_path).unwrap();
+    sync_from_archive(&db, &store).unwrap();
+
+    let list = db.list_chats(50, 0).unwrap();
+    assert_eq!(list.len(), 2);
+    let item1 = list.iter().find(|c| c.chat_id == "gemini_acc_chat_1").unwrap();
+    assert_eq!(item1.account_id.as_deref(), Some("acc_1"));
+    assert_eq!(item1.account_label.as_deref(), Some("work@gmail.com"));
+
+    let hits = search_archive(
+        &db,
+        &SearchQuery {
+            query: "Hello".to_string(),
+            provider: Some("gemini".to_string()),
+            account_id: Some("acc_2".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chat_id, "gemini_acc_chat_2");
+    assert_eq!(hits[0].account_label.as_deref(), Some("personal@gmail.com"));
+
+    let stats = connectome_index::get_archive_stats(
+        &db,
+        &connectome_index::StatsQuery {
+            provider: Some("gemini".to_string()),
+            account_id: Some("acc_1".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(stats.overview.total_chats, 1);
+    assert_eq!(stats.available_accounts.len(), 2);
+
+    let _ = fs::remove_dir_all(&temp_root);
+}

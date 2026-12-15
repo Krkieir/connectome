@@ -4,11 +4,13 @@ use rusqlite::params_from_iter;
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 
-use crate::{IndexDb, IndexError};
+use crate::{AccountFilterOption, IndexDb, IndexError};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatsQuery {
     pub provider: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
     pub tag: Option<String>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
@@ -170,6 +172,8 @@ pub struct ArchiveStats {
     pub top_tags: Vec<TagStat>,
     pub graph_stats: GraphOverviewStats,
     pub available_providers: Vec<String>,
+    #[serde(default)]
+    pub available_accounts: Vec<AccountFilterOption>,
     pub available_tags: Vec<String>,
 }
 
@@ -185,6 +189,21 @@ fn build_chat_where(query: &StatsQuery, alias: &str) -> (String, Vec<Value>) {
     {
         clauses.push(format!("{alias}.provider = ?"));
         params.push(Value::Text(provider.to_string()));
+    }
+
+    if let Some(acc) = query
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(lbl) = acc.strip_prefix("label:") {
+            clauses.push(format!("{alias}.account_label = ?"));
+            params.push(Value::Text(lbl.to_string()));
+        } else {
+            clauses.push(format!("{alias}.account_id = ?"));
+            params.push(Value::Text(acc.to_string()));
+        }
     }
 
     if let Some(tag) = query
@@ -284,6 +303,33 @@ pub fn get_archive_stats(db: &IndexDb, query: &StatsQuery) -> Result<ArchiveStat
         let mut stmt =
             conn.prepare("SELECT DISTINCT provider FROM chats ORDER BY provider ASC")?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        out
+    };
+
+    let available_accounts = {
+        let mut stmt = conn.prepare(
+            "SELECT provider,
+                    NULLIF(account_id, '') AS acc_id,
+                    COALESCE(MAX(NULLIF(account_label, '')), NULLIF(account_id, ''), '') AS acc_label,
+                    COUNT(*) AS cnt
+             FROM chats
+             WHERE (account_id IS NOT NULL AND account_id != '')
+                OR (account_label IS NOT NULL AND account_label != '')
+             GROUP BY provider, COALESCE(NULLIF(account_id, ''), 'label:' || account_label)
+             ORDER BY provider ASC, cnt DESC, acc_label ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(AccountFilterOption {
+                provider: r.get(0)?,
+                account_id: r.get(1)?,
+                account_label: r.get(2)?,
+                chat_count: r.get(3)?,
+            })
+        })?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
@@ -1064,6 +1110,7 @@ pub fn get_archive_stats(db: &IndexDb, query: &StatsQuery) -> Result<ArchiveStat
         top_tags,
         graph_stats,
         available_providers,
+        available_accounts,
         available_tags,
     })
 }

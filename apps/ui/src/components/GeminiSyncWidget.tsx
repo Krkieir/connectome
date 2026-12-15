@@ -60,23 +60,36 @@ export function GeminiSyncWidget({
   }, [client]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
+    let unlistenAuth: (() => void) | undefined;
     client
       .onSyncProgress((p) => {
         setProgress(p);
         if (p.phase === "done" || p.phase === "cancelled" || p.phase === "error") {
           setSyncing(false);
+          void refreshAuth();
+        } else {
+          setSyncing(true);
         }
         if (p.last_error) {
           setError(p.last_error);
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        unlistenProgress = fn;
+      })
+      .catch(() => {});
+    client
+      .onAuthUpdated(() => {
+        void refreshAuth();
+      })
+      .then((fn) => {
+        unlistenAuth = fn;
       })
       .catch(() => {});
     return () => {
-      unlisten?.();
+      unlistenProgress?.();
+      unlistenAuth?.();
     };
   }, [client]);
 
@@ -237,6 +250,15 @@ export function GeminiSyncWidget({
                   {acc.has_myactivity ? " · MyActivity" : ""}
                 </span>
               </div>
+              <button
+                type="button"
+                className="gem-icon-btn-xs"
+                onClick={() => void handleOpenLogin(acc.id)}
+                disabled={syncing}
+                title="Обновить вход для этого аккаунта"
+              >
+                <LogIn size={13} />
+              </button>
               <button
                 type="button"
                 className="gem-icon-btn-xs"

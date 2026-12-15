@@ -225,8 +225,8 @@ html, body, #root {
   width: 100%;
   text-align: left;
   border: none;
-  border-radius: 9999px;
-  padding: 9px 14px;
+  border-radius: 16px;
+  padding: 8px 14px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
   font-size: 13.5px;
@@ -245,11 +245,58 @@ html, body, #root {
   font-weight: 500;
 }
 
+.gem-chat-pill-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+  flex: 1;
+}
+
 .gem-chat-pill-text {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gem-chat-pill-account {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.72;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-sidebar-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 4px 4px;
+}
+
+.gem-sidebar-select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+.gem-sidebar-select:focus {
+  border-color: var(--gem-sys-color--primary);
+}
+
+.gem-sidebar-account-select {
+  margin-left: 8px;
+  width: calc(100% - 8px);
 }
 
 .gem-pinned-pills {
@@ -357,13 +404,21 @@ html, body, #root {
   white-space: nowrap;
 }
 
-.gem-model-badge {
+.gem-model-badge,
+.gem-account-badge {
   font-size: 11px;
   padding: 3px 9px;
   border-radius: 9999px;
   background: var(--gem-sys-color--surface-container);
   color: var(--gem-sys-color--on-surface-variant);
   white-space: nowrap;
+}
+
+.gem-account-badge {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid var(--gem-sys-color--outline-variant);
 }
 
 .gem-icon-btn {
@@ -1035,6 +1090,15 @@ html, body, #root {
   font-size: 11px;
   color: var(--gem-sys-color--primary);
   text-transform: uppercase;
+}
+
+.gem-hit-account {
+  font-size: 11px;
+  color: var(--gem-sys-color--on-surface-variant);
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gem-hit-snippet {

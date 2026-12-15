@@ -14,13 +14,22 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { MediaItem } from "../api/types";
+import type { GoogleAccountSummary, MediaItem } from "../api/types";
+import { AccountSelect } from "./AccountSelect";
+import {
+  accountsForProviderFilter,
+  buildAccountCatalog,
+  matchesAccountFilter,
+  providerDisplayName,
+  resolveChatAccountLabel,
+} from "../utils/accounts";
 
 type MediaFilter = "all" | "images" | "video" | "files";
 
 interface MediaViewProps {
   client: ApiClient;
   refreshSignal?: number;
+  accounts?: GoogleAccountSummary[];
   onSelectChat: (chatId: string) => void;
 }
 
@@ -55,13 +64,19 @@ function fileExt(filename: string): string {
   return filename.slice(dot + 1).toUpperCase().slice(0, 6);
 }
 
-export function MediaView({ client, refreshSignal = 0, onSelectChat }: MediaViewProps) {
+export function MediaView({
+  client,
+  refreshSignal = 0,
+  accounts = [],
+  onSelectChat,
+}: MediaViewProps) {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [providerFilter, setProviderFilter] = useState<string>("all");
+  const [accountFilter, setAccountFilter] = useState<string>("");
   const [brokenKeys, setBrokenKeys] = useState<Record<string, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
@@ -90,6 +105,16 @@ export function MediaView({ client, refreshSignal = 0, onSelectChat }: MediaView
     return Array.from(set).sort();
   }, [items]);
 
+  const accountCatalog = useMemo(
+    () => buildAccountCatalog(accounts, items),
+    [accounts, items],
+  );
+
+  const accountGroups = useMemo(
+    () => accountsForProviderFilter(accountCatalog, providerFilter),
+    [accountCatalog, providerFilter],
+  );
+
   const counts = useMemo(() => {
     let images = 0;
     let video = 0;
@@ -112,16 +137,31 @@ export function MediaView({ client, refreshSignal = 0, onSelectChat }: MediaView
       if (providerFilter !== "all" && item.provider !== providerFilter) {
         return false;
       }
+      if (
+        accountFilter &&
+        !matchesAccountFilter(accountFilter, item.account_id, item.account_label)
+      ) {
+        return false;
+      }
       if (!q) return true;
       const chatName = (item.chat_custom_title ?? item.chat_title).toLowerCase();
+      const accName = (
+        resolveChatAccountLabel(
+          accounts,
+          item.provider,
+          item.account_id,
+          item.account_label,
+        ) ?? ""
+      ).toLowerCase();
       return (
         item.filename.toLowerCase().includes(q) ||
         chatName.includes(q) ||
         item.provider.toLowerCase().includes(q) ||
+        accName.includes(q) ||
         item.mime_type.toLowerCase().includes(q)
       );
     });
-  }, [items, filter, providerFilter, query]);
+  }, [items, filter, providerFilter, accountFilter, query, accounts]);
 
   const activeLightboxItem =
     lightboxIndex !== null && lightboxIndex >= 0 && lightboxIndex < filtered.length
@@ -233,21 +273,43 @@ export function MediaView({ client, refreshSignal = 0, onSelectChat }: MediaView
             )}
           </div>
 
-          {providers.length > 1 && (
+          {(providers.length > 1 ||
+            accountGroups.connected.length + accountGroups.historical.length > 0) && (
             <select
               className="media-provider-select"
               value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
+              onChange={(e) => {
+                setProviderFilter(e.target.value);
+                setAccountFilter("");
+              }}
               aria-label="Фильтр по провайдеру"
             >
               <option value="all">Все провайдеры</option>
               {providers.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {providerDisplayName(p)}
                 </option>
               ))}
             </select>
           )}
+
+          <AccountSelect
+            className="media-provider-select"
+            value={accountFilter}
+            onChange={(val) => {
+              setAccountFilter(val);
+              if (
+                val &&
+                providerFilter === "all" &&
+                accountGroups.targetProvider
+              ) {
+                setProviderFilter(accountGroups.targetProvider);
+              }
+            }}
+            targetProvider={accountGroups.targetProvider}
+            connected={accountGroups.connected}
+            historical={accountGroups.historical}
+          />
 
           <button
             type="button"
@@ -328,7 +390,18 @@ export function MediaView({ client, refreshSignal = 0, onSelectChat }: MediaView
                         {ext && <span className="media-file-ext">{ext}</span>}
                       </div>
                     )}
-                    <span className="media-provider-tag">{item.provider}</span>
+                    <span className="media-provider-tag">
+                      {item.provider}
+                      {(() => {
+                        const acc = resolveChatAccountLabel(
+                          accounts,
+                          item.provider,
+                          item.account_id,
+                          item.account_label,
+                        );
+                        return acc ? ` · ${acc}` : "";
+                      })()}
+                    </span>
                   </button>
 
                   <div className="media-card-body">

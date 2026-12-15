@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { GetChatResponse, MessageNode } from "../api/types";
+import type { GetChatResponse, GoogleAccountSummary, MessageNode } from "../api/types";
 import { ChatView } from "./ChatView";
+import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
 
 interface ChatPreviewSheetProps {
   chatId: string | null;
   client: ApiClient;
+  accounts?: GoogleAccountSummary[];
   onClose: () => void;
   onOpenFull: (chatId: string) => void;
 }
@@ -38,6 +40,7 @@ function collectLinearBranch(data: GetChatResponse): MessageNode[] {
 export function ChatPreviewSheet({
   chatId,
   client,
+  accounts = [],
   onClose,
   onOpenFull,
 }: ChatPreviewSheetProps) {
@@ -142,7 +145,19 @@ export function ChatPreviewSheet({
           </h3>
           {data && (
             <span className="gem-preview-sheet-meta">
-              {data.chat.provider} · {messages.length} сообщ. ·{" "}
+              {data.chat.provider}
+              {(() => {
+                const metaAcc = extractChatMetadataAccount(data.chat.metadata);
+                const accLabel = resolveChatAccountLabel(
+                  accounts,
+                  data.chat.provider,
+                  metaAcc.account_id,
+                  metaAcc.account_label,
+                );
+                return accLabel ? ` · ${accLabel}` : "";
+              })()}
+              {" · "}
+              {messages.length} сообщ. ·{" "}
               {new Date(data.chat.updated_at).toLocaleDateString("ru-RU")}
             </span>
           )}

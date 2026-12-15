@@ -11,6 +11,10 @@ pub struct MediaItem {
     pub chat_title: String,
     pub chat_custom_title: Option<String>,
     pub provider: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
     pub chat_updated_at: String,
     pub node_id: String,
     pub node_role: String,
@@ -105,6 +109,8 @@ pub fn list_media_items(db: &IndexDb, store: &ArchiveStore) -> Result<Vec<MediaI
                     chat_title: header.title.clone(),
                     chat_custom_title: header.custom_title.clone(),
                     provider: header.provider.clone(),
+                    account_id: header.account_id.clone(),
+                    account_label: header.account_label.clone(),
                     chat_updated_at: header.updated_at.clone(),
                     node_id: node.id.clone(),
                     node_role: role.clone(),

@@ -22,13 +22,21 @@ import type { ApiClient } from "../api/client";
 import type {
   ArchiveStats,
   DailyActivityPoint,
+  GoogleAccountSummary,
   StatsQuery,
   TopChatItem,
 } from "../api/types";
+import { AccountSelect } from "./AccountSelect";
+import {
+  accountsForProviderFilter,
+  buildAccountCatalog,
+  providerDisplayName,
+} from "../utils/accounts";
 
 interface StatsViewProps {
   client: ApiClient;
   refreshSignal: number;
+  accounts?: GoogleAccountSummary[];
   onSelectChat: (chatId: string) => void;
   onSearchDate?: (date: string) => void;
 }
@@ -105,10 +113,12 @@ function getIsoWeekKey(isoDay: string): string {
 export function StatsView({
   client,
   refreshSignal,
+  accounts = [],
   onSelectChat,
 }: StatsViewProps) {
   const [period, setPeriod] = useState<PeriodPreset>("all");
   const [selectedProvider, setSelectedProvider] = useState<string>("");
+  const [selectedAccount, setSelectedAccount] = useState<string>("");
   const [selectedTag, setSelectedTag] = useState<string>("");
   const [selectedDayDetail, setSelectedDayDetail] =
     useState<DailyActivityPoint | null>(null);
@@ -131,6 +141,7 @@ export function StatsView({
     try {
       const query: StatsQuery = {
         provider: selectedProvider || null,
+        account_id: selectedAccount || null,
         tag: selectedTag || null,
         date_from: computeDateFrom(period),
         date_to: null,
@@ -142,7 +153,7 @@ export function StatsView({
     } finally {
       setLoading(false);
     }
-  }, [client, period, selectedProvider, selectedTag]);
+  }, [client, period, selectedProvider, selectedAccount, selectedTag]);
 
   useEffect(() => {
     void loadStats();
@@ -279,13 +290,24 @@ export function StatsView({
     return { months, series, rows, maxTotal };
   }, [stats]);
 
+  const accountCatalog = useMemo(
+    () => buildAccountCatalog(accounts, stats?.available_accounts ?? []),
+    [accounts, stats],
+  );
+
+  const accountGroups = useMemo(
+    () => accountsForProviderFilter(accountCatalog, selectedProvider),
+    [accountCatalog, selectedProvider],
+  );
+
   const hasActiveFilters = Boolean(
-    period !== "all" || selectedProvider || selectedTag,
+    period !== "all" || selectedProvider || selectedAccount || selectedTag,
   );
 
   const resetFilters = () => {
     setPeriod("all");
     setSelectedProvider("");
+    setSelectedAccount("");
     setSelectedTag("");
     setSelectedDayDetail(null);
   };
@@ -398,16 +420,33 @@ export function StatsView({
           <select
             className="gem-stats-select"
             value={selectedProvider}
-            onChange={(e) => setSelectedProvider(e.target.value)}
+            onChange={(e) => {
+              setSelectedProvider(e.target.value);
+              setSelectedAccount("");
+            }}
             title="Фильтр по провайдеру"
           >
             <option value="">Все провайдеры</option>
             {stats.available_providers.map((p) => (
               <option key={p} value={p}>
-                {p}
+                {providerDisplayName(p)}
               </option>
             ))}
           </select>
+
+          <AccountSelect
+            className="gem-stats-select"
+            value={selectedAccount}
+            onChange={(val) => {
+              setSelectedAccount(val);
+              if (val && !selectedProvider && accountGroups.targetProvider) {
+                setSelectedProvider(accountGroups.targetProvider);
+              }
+            }}
+            targetProvider={accountGroups.targetProvider}
+            connected={accountGroups.connected}
+            historical={accountGroups.historical}
+          />
 
           <select
             className="gem-stats-select"

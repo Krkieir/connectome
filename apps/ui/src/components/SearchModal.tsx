@@ -1,12 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, SlidersHorizontal, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { SearchHit, SearchQuery, TagCount } from "../api/types";
+import type {
+  GoogleAccountSummary,
+  SearchHit,
+  SearchQuery,
+  TagCount,
+} from "../api/types";
+import { AccountSelect } from "./AccountSelect";
+import {
+  type AccountOption,
+  accountsForProviderFilter,
+  resolveChatAccountLabel,
+} from "../utils/accounts";
 
 interface SearchModalProps {
   open: boolean;
   client: ApiClient;
   tags: TagCount[];
+  accounts?: GoogleAccountSummary[];
+  accountCatalog?: AccountOption[];
   onClose: () => void;
   onSelectChat: (chatId: string) => void;
 }
@@ -15,11 +28,14 @@ export function SearchModal({
   open,
   client,
   tags,
+  accounts = [],
+  accountCatalog = [],
   onClose,
   onSelectChat,
 }: SearchModalProps) {
   const [queryText, setQueryText] = useState("");
   const [providerFilter, setProviderFilter] = useState("");
+  const [accountFilter, setAccountFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [onlyActiveBranch, setOnlyActiveBranch] = useState(true);
   const [includeThinking, setIncludeThinking] = useState(true);
@@ -38,10 +54,15 @@ export function SearchModal({
     return () => window.clearTimeout(id);
   }, [open]);
 
+  const accountGroups = useMemo(
+    () => accountsForProviderFilter(accountCatalog, providerFilter),
+    [accountCatalog, providerFilter],
+  );
+
   useEffect(() => {
     if (!open) return;
     const trimmed = queryText.trim();
-    if (!trimmed && !providerFilter && !tagFilter) {
+    if (!trimmed && !providerFilter && !accountFilter && !tagFilter) {
       setHits([]);
       setLoading(false);
       return;
@@ -54,6 +75,7 @@ export function SearchModal({
         const q: SearchQuery = {
           query: trimmed,
           provider: providerFilter || null,
+          account_id: accountFilter || null,
           tags: tagFilter ? [tagFilter] : [],
           only_active_branch: onlyActiveBranch,
           include_thinking: includeThinking,
@@ -84,6 +106,7 @@ export function SearchModal({
     open,
     queryText,
     providerFilter,
+    accountFilter,
     tagFilter,
     onlyActiveBranch,
     includeThinking,
@@ -92,7 +115,9 @@ export function SearchModal({
 
   if (!open) return null;
 
-  const hasCriteria = Boolean(queryText.trim() || providerFilter || tagFilter);
+  const hasCriteria = Boolean(
+    queryText.trim() || providerFilter || accountFilter || tagFilter,
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
@@ -137,13 +162,14 @@ export function SearchModal({
             placeholder="Поиск по сообщениям, заголовкам и заметкам... (ё = е)"
             onChange={(e) => setQueryText(e.target.value)}
           />
-          {(queryText || providerFilter || tagFilter) && (
+          {(queryText || providerFilter || accountFilter || tagFilter) && (
             <button
               type="button"
               className="gem-icon-btn-xs"
               onClick={() => {
                 setQueryText("");
                 setProviderFilter("");
+                setAccountFilter("");
                 setTagFilter("");
                 setHits([]);
                 inputRef.current?.focus();
@@ -155,7 +181,7 @@ export function SearchModal({
           )}
           <button
             type="button"
-            className={`gem-icon-btn-xs ${filtersOpen || providerFilter || tagFilter ? "active" : ""}`}
+            className={`gem-icon-btn-xs ${filtersOpen || providerFilter || accountFilter || tagFilter ? "active" : ""}`}
             onClick={() => setFiltersOpen((v) => !v)}
             title="Фильтры"
           >
@@ -176,14 +202,32 @@ export function SearchModal({
             <select
               className="gem-chip-select"
               value={providerFilter}
-              onChange={(e) => setProviderFilter(e.target.value)}
+              onChange={(e) => {
+                setProviderFilter(e.target.value);
+                setAccountFilter("");
+              }}
             >
               <option value="">Провайдер: Все</option>
               <option value="gemini">Gemini</option>
               <option value="chatgpt">ChatGPT</option>
               <option value="claude">Claude</option>
               <option value="deepseek">DeepSeek</option>
+              <option value="connectome">Connectome</option>
             </select>
+
+            <AccountSelect
+              className="gem-chip-select"
+              value={accountFilter}
+              onChange={(val) => {
+                setAccountFilter(val);
+                if (val && !providerFilter && accountGroups.targetProvider) {
+                  setProviderFilter(accountGroups.targetProvider);
+                }
+              }}
+              targetProvider={accountGroups.targetProvider}
+              connected={accountGroups.connected}
+              historical={accountGroups.historical}
+            />
 
             <select
               className="gem-chip-select"
@@ -229,7 +273,14 @@ export function SearchModal({
             </div>
           ) : (
             <div className="gem-search-modal-results">
-              {hits.map((hit, i) => (
+              {hits.map((hit, i) => {
+                const accLabel = resolveChatAccountLabel(
+                  accounts,
+                  hit.provider,
+                  hit.account_id,
+                  hit.account_label,
+                );
+                return (
                 <button
                   key={`${hit.chat_id}_${hit.node_id ?? i}`}
                   type="button"
@@ -244,6 +295,9 @@ export function SearchModal({
                     <span>{hit.custom_title ?? hit.title}</span>
                     <span className="gem-hit-meta">
                       <span className="gem-hit-provider">{hit.provider}</span>
+                      {accLabel && (
+                        <span className="gem-hit-account">{accLabel}</span>
+                      )}
                       <span className="gem-hit-date">
                         {new Date(hit.updated_at).toLocaleDateString("ru-RU")}
                       </span>
@@ -251,7 +305,8 @@ export function SearchModal({
                   </div>
                   <div className="gem-hit-snippet">{hit.snippet}</div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

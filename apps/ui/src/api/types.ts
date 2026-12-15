@@ -78,6 +78,7 @@ export interface ChatAnnotation {
 export interface SearchQuery {
   query: string;
   provider?: string | null;
+  account_id?: string | null;
   tags: string[];
   date_from?: string | null;
   date_to?: string | null;
@@ -92,6 +93,8 @@ export interface SearchHit {
   title: string;
   custom_title: string | null;
   provider: string;
+  account_id?: string | null;
+  account_label?: string | null;
   updated_at: string;
   node_id: string | null;
   snippet: string;
@@ -102,6 +105,8 @@ export interface ChatSummaryItem {
   chat_id: string;
   external_id: string;
   provider: string;
+  account_id?: string | null;
+  account_label?: string | null;
   title: string;
   custom_title: string | null;
   model: string | null;
@@ -150,6 +155,8 @@ export interface GraphNode {
   title: string;
   custom_title: string | null;
   provider: string;
+  account_id?: string | null;
+  account_label?: string | null;
   updated_at: string;
   message_count: number;
   tags: string[];
@@ -173,6 +180,8 @@ export interface MediaItem {
   chat_title: string;
   chat_custom_title: string | null;
   provider: string;
+  account_id?: string | null;
+  account_label?: string | null;
   chat_updated_at: string;
   node_id: string;
   node_role: string;
@@ -229,9 +238,17 @@ export interface GeminiSyncProgress {
 
 export interface StatsQuery {
   provider?: string | null;
+  account_id?: string | null;
   tag?: string | null;
   date_from?: string | null;
   date_to?: string | null;
+}
+
+export interface AccountFilterOption {
+  provider: string;
+  account_id: string | null;
+  account_label: string;
+  chat_count: number;
 }
 
 export interface DailyActivityPoint {
@@ -375,6 +392,7 @@ export interface ArchiveStats {
   top_tags: TagStat[];
   graph_stats: GraphOverviewStats;
   available_providers: string[];
+  available_accounts?: AccountFilterOption[];
   available_tags: string[];
 }
 

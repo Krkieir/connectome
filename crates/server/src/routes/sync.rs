@@ -1,13 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use connectome_core::{
-    GeminiIndexMap, GeminiSyncClient, MyActivityClient, myactivity_entry_to_chat_document,
+    GeminiIndexMap, GeminiSyncClient, GoogleAccountRecord, GoogleAccountSummary,
+    MyActivityClient, chat_matches_local_with_cached_media, collect_sync_accounts,
+    detect_google_account_email, is_default_account_label, load_gemini_session_file,
+    load_google_accounts, myactivity_entry_to_chat_document, next_new_account_id_and_label,
+    save_google_accounts, summarize_google_accounts, update_account_label_if_default,
+    upsert_google_account_cookies,
 };
 use connectome_index::{GraphConfig, rebuild_graph_edges, sync_from_archive};
 use serde::{Deserialize, Serialize};
@@ -15,12 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::routes::api::{ApiResult, api_err};
 use crate::state::{AppState, GeminiSyncProgress, ServerEvent};
 
-#[derive(Debug, Serialize, Deserialize)]
-struct GeminiSessionFile {
-    cookie_header: String,
-    source: String,
-    saved_at: String,
-}
+static SERVER_RESOLVING_EMAILS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Serialize)]
 pub struct GeminiAuthStatusResponse {
@@ -36,33 +36,6 @@ pub struct SetCookiesRequest {
     pub label: Option<String>,
     #[serde(default)]
     pub new_account: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct GoogleAccountRecord {
-    id: String,
-    label: String,
-    source: String,
-    cookie_header: String,
-    #[serde(default)]
-    myactivity_cookie_header: Option<String>,
-    updated_at: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct GoogleAccountsStore {
-    active_account_id: Option<String>,
-    accounts: Vec<GoogleAccountRecord>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct GoogleAccountSummary {
-    pub id: String,
-    pub label: String,
-    pub source: String,
-    pub has_myactivity: bool,
-    pub is_active: bool,
-    pub updated_at: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,97 +90,27 @@ pub struct SyncStatusResponse {
     pub progress: Option<GeminiSyncProgress>,
 }
 
-fn load_gemini_session(local_cache_dir: &Path) -> Option<GeminiSessionFile> {
-    let p = local_cache_dir.join("gemini_session.json");
-    let bytes = fs::read(p).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn save_gemini_session(
-    local_cache_dir: &Path,
-    cookie_header: &str,
-    source: &str,
-) -> Result<(), String> {
-    fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
-    let p = local_cache_dir.join("gemini_session.json");
-    let data = GeminiSessionFile {
-        cookie_header: cookie_header.to_string(),
-        source: source.to_string(),
-        saved_at: chrono::Utc::now().to_rfc3339(),
-    };
-    let json = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
-    connectome_core::write_atomic(&p, &json).map_err(|e| e.to_string())
-}
-
 pub async fn get_gemini_auth(State(state): State<AppState>) -> ApiResult<GeminiAuthStatusResponse> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    let session = load_gemini_session(&cache_dir);
+    let store = load_google_accounts(&cache_dir);
+    if let Some(active) = store
+        .active_account_id
+        .as_ref()
+        .and_then(|id| store.accounts.iter().find(|a| &a.id == id))
+        .or_else(|| store.accounts.first())
+    {
+        return Ok(Json(GeminiAuthStatusResponse {
+            authenticated: true,
+            source: Some(active.source.clone()),
+            has_webview_cookies: false,
+        }));
+    }
+    let session = load_gemini_session_file(&cache_dir);
     Ok(Json(GeminiAuthStatusResponse {
         authenticated: session.is_some(),
         source: session.map(|s| s.source),
         has_webview_cookies: false,
     }))
-}
-
-fn load_google_accounts(local_cache_dir: &Path) -> GoogleAccountsStore {
-    let path = local_cache_dir.join("google_accounts.json");
-    if let Ok(bytes) = fs::read(&path)
-        && let Ok(store) = serde_json::from_slice::<GoogleAccountsStore>(&bytes)
-    {
-        return store;
-    }
-    let mut store = GoogleAccountsStore::default();
-    if let Some(legacy) = load_gemini_session(local_cache_dir) {
-        store.accounts.push(GoogleAccountRecord {
-            id: "acc_1".to_string(),
-            label: "Аккаунт 1".to_string(),
-            source: legacy.source,
-            cookie_header: legacy.cookie_header,
-            myactivity_cookie_header: None,
-            updated_at: legacy.saved_at,
-        });
-        store.active_account_id = Some("acc_1".to_string());
-        let _ = save_google_accounts(local_cache_dir, &store);
-    }
-    store
-}
-
-fn save_google_accounts(local_cache_dir: &Path, store: &GoogleAccountsStore) -> Result<(), String> {
-    fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
-    let path = local_cache_dir.join("google_accounts.json");
-    let json = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
-    connectome_core::write_atomic(&path, &json).map_err(|e| e.to_string())?;
-    if let Some(active) = store
-        .active_account_id
-        .as_ref()
-        .and_then(|id| store.accounts.iter().find(|a| &a.id == id))
-    {
-        let _ = save_gemini_session(local_cache_dir, &active.cookie_header, &active.source);
-    } else {
-        let p = local_cache_dir.join("gemini_session.json");
-        if p.exists() {
-            let _ = fs::remove_file(p);
-        }
-    }
-    Ok(())
-}
-
-fn summarize_google_accounts(store: &GoogleAccountsStore) -> Vec<GoogleAccountSummary> {
-    store
-        .accounts
-        .iter()
-        .map(|a| GoogleAccountSummary {
-            id: a.id.clone(),
-            label: a.label.clone(),
-            source: a.source.clone(),
-            has_myactivity: a
-                .myactivity_cookie_header
-                .as_deref()
-                .is_some_and(|s| s.contains("OSID=")),
-            is_active: store.active_account_id.as_deref() == Some(a.id.as_str()),
-            updated_at: a.updated_at.clone(),
-        })
-        .collect()
 }
 
 pub async fn set_gemini_cookies(
@@ -219,16 +122,9 @@ pub async fn set_gemini_cookies(
         return Err(api_err(StatusCode::BAD_REQUEST, "Cookie header cannot be empty"));
     }
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    let mut store = load_google_accounts(&cache_dir);
-    let now = chrono::Utc::now().to_rfc3339();
+    let store = load_google_accounts(&cache_dir);
     let target_id = if req.new_account || store.active_account_id.is_none() {
-        let mut next_num = store.accounts.len() + 1;
-        let mut candidate = format!("acc_{next_num}");
-        while store.accounts.iter().any(|a| a.id == candidate) {
-            next_num += 1;
-            candidate = format!("acc_{next_num}");
-        }
-        candidate
+        next_new_account_id_and_label(&store).0
     } else {
         store
             .active_account_id
@@ -236,33 +132,26 @@ pub async fn set_gemini_cookies(
             .unwrap_or_else(|| "acc_1".to_string())
     };
 
-    if let Some(acc) = store.accounts.iter_mut().find(|a| a.id == target_id) {
-        acc.cookie_header = cookie.to_string();
-        acc.source = "manual".to_string();
-        acc.updated_at = now;
-        if let Some(lbl) = req.label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            acc.label = lbl.to_string();
-        }
-    } else {
-        let idx = store.accounts.len() + 1;
-        store.accounts.push(GoogleAccountRecord {
-            id: target_id.clone(),
-            label: req
-                .label
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToString::to_string)
-                .unwrap_or_else(|| format!("Аккаунт {idx}")),
-            source: "manual".to_string(),
-            cookie_header: cookie.to_string(),
-            myactivity_cookie_header: None,
-            updated_at: now,
-        });
-    }
-    store.active_account_id = Some(target_id);
-    save_google_accounts(&cache_dir, &store)
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let requested_label = req
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let resolved_label = match requested_label {
+        Some(lbl) => Some(lbl),
+        None => detect_google_account_email(cookie).await,
+    };
+
+    upsert_google_account_cookies(
+        &cache_dir,
+        &target_id,
+        resolved_label.as_deref(),
+        cookie,
+        "manual",
+        true,
+    )
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     Ok(Json(GeminiAuthStatusResponse {
         authenticated: true,
@@ -276,6 +165,28 @@ pub async fn list_google_accounts(
 ) -> ApiResult<Vec<GoogleAccountSummary>> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let store = load_google_accounts(&cache_dir);
+    let has_default_labels = store
+        .accounts
+        .iter()
+        .any(|a| is_default_account_label(&a.label));
+    if has_default_labels
+        && SERVER_RESOLVING_EMAILS
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+    {
+        let cache_bg = cache_dir.clone();
+        let accounts_bg = store.accounts.clone();
+        tokio::spawn(async move {
+            for acc in accounts_bg {
+                if is_default_account_label(&acc.label)
+                    && let Some(email) = detect_google_account_email(&acc.cookie_header).await
+                {
+                    let _ = update_account_label_if_default(&cache_bg, &acc.id, &email);
+                }
+            }
+            SERVER_RESOLVING_EMAILS.store(false, Ordering::Release);
+        });
+    }
     Ok(Json(summarize_google_accounts(&store)))
 }
 
@@ -365,24 +276,6 @@ impl Drop for SyncResetGuard {
             w.set_paused(false);
         }
     }
-}
-
-fn collect_sync_accounts(local_cache_dir: &Path) -> Vec<GoogleAccountRecord> {
-    let store = load_google_accounts(local_cache_dir);
-    if !store.accounts.is_empty() {
-        return store.accounts;
-    }
-    if let Some(session) = load_gemini_session(local_cache_dir) {
-        return vec![GoogleAccountRecord {
-            id: "acc_1".to_string(),
-            label: "Google Аккаунт 1".to_string(),
-            source: session.source,
-            cookie_header: session.cookie_header,
-            myactivity_cookie_header: None,
-            updated_at: session.saved_at,
-        }];
-    }
-    Vec::new()
 }
 
 fn sync_remote_pin(
@@ -509,37 +402,12 @@ pub async fn start_gemini_sync(
     Ok(Json(initial))
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct GeminiListCursorFile {
-    cursor: String,
-    listed_count: usize,
-    saved_at: String,
-}
-
 fn list_cursor_path(local_cache_dir: &Path, account_id: &str) -> std::path::PathBuf {
     let safe_id: String = account_id
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
         .collect();
     local_cache_dir.join(format!("gemini_list_cursor_{safe_id}.json"))
-}
-
-fn load_list_cursor(local_cache_dir: &Path, account_id: &str) -> Option<GeminiListCursorFile> {
-    let p = list_cursor_path(local_cache_dir, account_id);
-    let bytes = fs::read(p).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn save_list_cursor(local_cache_dir: &Path, account_id: &str, cursor: &str, listed_count: usize) {
-    let p = list_cursor_path(local_cache_dir, account_id);
-    let data = GeminiListCursorFile {
-        cursor: cursor.to_string(),
-        listed_count,
-        saved_at: chrono::Utc::now().to_rfc3339(),
-    };
-    if let Ok(json) = serde_json::to_vec_pretty(&data) {
-        let _ = connectome_core::write_atomic(&p, &json);
-    }
 }
 
 fn clear_list_cursor(local_cache_dir: &Path, account_id: &str) {
@@ -577,39 +445,40 @@ async fn run_unified_sync_task(
 
     let mut counters = SyncCounters::default();
     let accounts_total = accounts.len();
+    let mut known_chat_ids: HashSet<String> = db
+        .get_chat_sync_markers()
+        .unwrap_or_default()
+        .into_keys()
+        .collect();
 
     if run_gemini {
         for (idx, account) in accounts.iter().enumerate() {
             if state.sync_cancel.load(Ordering::Relaxed) {
                 break;
             }
+            let mut acc_mut = account.clone();
             if let Err(err_msg) = sync_single_gemini_account(
                 &state,
                 &db,
                 &store,
-                account,
+                &mut acc_mut,
                 idx + 1,
                 accounts_total,
                 mode,
+                &mut known_chat_ids,
                 &mut counters,
             )
             .await
             {
                 counters.errors += 1;
-                let msg = format!("{}: {err_msg}", account.label);
-                tracing::warn!("Gemini sync error for account {}: {err_msg}", account.label);
+                let msg = format!("{}: {err_msg}", acc_mut.label);
+                tracing::warn!("Gemini sync error for account {}: {err_msg}", acc_mut.label);
                 counters.last_error = Some(msg);
             }
         }
     }
 
     if run_myactivity && !state.sync_cancel.load(Ordering::Relaxed) {
-        let known_chat_ids: std::collections::HashSet<String> = db
-            .get_chat_sync_markers()
-            .unwrap_or_default()
-            .into_keys()
-            .collect();
-        let mut known = known_chat_ids;
         for (idx, account) in accounts.iter().enumerate() {
             if state.sync_cancel.load(Ordering::Relaxed) {
                 break;
@@ -626,7 +495,7 @@ async fn run_unified_sync_task(
                 accounts_total,
                 cookie,
                 mode == SyncMode::Full,
-                &mut known,
+                &mut known_chat_ids,
                 &mut counters,
             )
             .await;
@@ -696,10 +565,11 @@ async fn sync_single_gemini_account(
     state: &AppState,
     db: &std::sync::Arc<connectome_index::IndexDb>,
     store: &connectome_core::ArchiveStore,
-    account: &GoogleAccountRecord,
+    account: &mut GoogleAccountRecord,
     account_index: usize,
     accounts_total: usize,
     mode: SyncMode,
+    known_chat_ids: &mut HashSet<String>,
     counters: &mut SyncCounters,
 ) -> Result<(), String> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
@@ -709,24 +579,24 @@ async fn sync_single_gemini_account(
         db.get_chat_sync_markers().unwrap_or_default()
     };
 
-    let start_cursor = if mode == SyncMode::Smart && !existing_markers.is_empty() {
-        load_list_cursor(&cache_dir, &account.id).map(|c| c.cursor)
-    } else {
-        if mode == SyncMode::Full {
-            clear_list_cursor(&cache_dir, &account.id);
-        }
-        None
-    };
+    // Always list from page 0 (None) so new chats at the top are never skipped; clear any stale cursor.
+    clear_list_cursor(&cache_dir, &account.id);
 
     let client = std::sync::Arc::new(
         GeminiSyncClient::new(&account.cookie_header).map_err(|e| e.to_string())?,
     );
-    let tokens = std::sync::Arc::new(
-        client
-            .fetch_session_tokens()
-            .await
-            .map_err(|e| e.to_string())?,
-    );
+    let (tokens, detected_email) = client
+        .fetch_session_with_email()
+        .await
+        .map_err(|e| e.to_string())?;
+    let tokens = std::sync::Arc::new(tokens);
+
+    if let Some(email) = detected_email
+        && is_default_account_label(&account.label)
+        && update_account_label_if_default(&cache_dir, &account.id, &email)
+    {
+        account.label = email;
+    }
 
     let listing_evt = GeminiSyncProgress {
         phase: "listing".to_string(),
@@ -748,30 +618,12 @@ async fn sync_single_gemini_account(
     *state.last_sync_progress.write().await = Some(listing_evt.clone());
     let _ = state.events_tx.send(ServerEvent::SyncProgress(listing_evt));
 
-    let had_start_cursor = start_cursor.is_some();
-    let cache_for_cursor = cache_dir.clone();
-    let account_id_for_cursor = account.id.clone();
     let account_label_for_cb = account.label.clone();
-    let mut reached_clean_end = false;
     let summaries = client
         .list_chats_from_cursor(
             &tokens,
-            start_cursor,
-            |next_cursor, count, found_in_page| {
-                if mode == SyncMode::Smart {
-                    if let Some(c) = next_cursor {
-                        save_list_cursor(
-                            &cache_for_cursor,
-                            &account_id_for_cursor,
-                            c,
-                            existing_markers.len() + count,
-                        );
-                        reached_clean_end = false;
-                    } else if found_in_page > 0 {
-                        reached_clean_end = true;
-                    }
-                }
-            },
+            None,
+            |_, _, _| {},
             |found| {
                 let _ = state.events_tx.send(ServerEvent::SyncProgress(GeminiSyncProgress {
                     phase: "listing".to_string(),
@@ -788,10 +640,6 @@ async fn sync_single_gemini_account(
         )
         .await
         .map_err(|e| e.to_string())?;
-
-    if mode == SyncMode::Smart && (reached_clean_end || (had_start_cursor && summaries.is_empty())) {
-        clear_list_cursor(&cache_dir, &account.id);
-    }
 
     let account_total = summaries.len();
     counters.total_chats += account_total;
@@ -817,14 +665,15 @@ async fn sync_single_gemini_account(
             };
             if !title_changed && !time_newer {
                 counters.skipped += 1;
+                known_chat_ids.insert(chat_id);
                 continue;
             }
         }
         to_fetch.push(summary.clone());
     }
 
-    const CONCURRENCY: usize = 12;
-    const MEDIA_CONCURRENCY: usize = 6;
+    const CONCURRENCY: usize = 4;
+    const MEDIA_CONCURRENCY: usize = 4;
     let mut auth_aborted = false;
     let mut fetch_iter = to_fetch.into_iter();
     let mut join_set = tokio::task::JoinSet::new();
@@ -940,6 +789,7 @@ async fn sync_single_gemini_account(
             Ok(Ok((doc_id, title, chat_media, wrote, _is_update))) => {
                 counters.media_downloaded += chat_media;
                 last_title = Some(title);
+                known_chat_ids.insert(doc_id.clone());
                 if wrote {
                     if existing_markers.contains_key(&doc_id) {
                         counters.updated += 1;
@@ -954,12 +804,14 @@ async fn sync_single_gemini_account(
             Ok(Err((title, err))) => {
                 counters.errors += 1;
                 last_title = Some(title);
+                counters.last_error = Some(format!("{}: {err}", account.label));
                 if matches!(err, connectome_core::CoreError::Auth(_)) {
                     auth_aborted = true;
                 }
             }
-            Err(_) => {
+            Err(join_err) => {
                 counters.errors += 1;
+                counters.last_error = Some(format!("{}: {join_err}", account.label));
             }
         }
 
@@ -1012,56 +864,6 @@ fn existing_markers_contains(_id: &str, mode: SyncMode) -> bool {
     mode == SyncMode::CheckUpdates
 }
 
-fn chat_matches_local_with_cached_media(
-    local: &connectome_core::ChatDocument,
-    remote: &connectome_core::ChatDocument,
-    store: &connectome_core::ArchiveStore,
-) -> bool {
-    if local.title != remote.title
-        || local.model != remote.model
-        || local.active_leaf_id != remote.active_leaf_id
-        || local.root_ids != remote.root_ids
-        || local.nodes.len() != remote.nodes.len()
-        || local.unknown_blocks != remote.unknown_blocks
-    {
-        return false;
-    }
-
-    for (id, r_node) in &remote.nodes {
-        let Some(l_node) = local.nodes.get(id) else {
-            return false;
-        };
-        if l_node.parent_id != r_node.parent_id
-            || l_node.children_ids != r_node.children_ids
-            || l_node.role != r_node.role
-            || l_node.content_md != r_node.content_md
-            || l_node.thinking != r_node.thinking
-            || l_node.widgets != r_node.widgets
-        {
-            return false;
-        }
-        let has_remote_att = r_node.attachments.iter().any(|a| {
-            a.relative_path.starts_with("http://") || a.relative_path.starts_with("https://")
-        });
-        if has_remote_att {
-            if l_node.attachments.is_empty()
-                || l_node.attachments.len() > r_node.attachments.len()
-                || !l_node.attachments.iter().all(|a| {
-                    !a.sha256.is_empty()
-                        && !a.relative_path.starts_with("http")
-                        && store.resolve_safe(&a.relative_path).is_ok_and(|p| p.exists())
-                })
-            {
-                return false;
-            }
-        } else if l_node.attachments != r_node.attachments {
-            return false;
-        }
-    }
-
-    true
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn sync_myactivity_for_account(
     state: &AppState,
@@ -1071,14 +873,24 @@ async fn sync_myactivity_for_account(
     accounts_total: usize,
     cookie_header: &str,
     full_resync: bool,
-    known_chat_ids: &mut std::collections::HashSet<String>,
+    known_chat_ids: &mut HashSet<String>,
     counters: &mut SyncCounters,
 ) -> Result<(), String> {
     let Ok(mut myact_client) = MyActivityClient::new(cookie_header) else {
         return Ok(());
     };
+    let gemini_ctx = match GeminiSyncClient::new(&account.cookie_header) {
+        Ok(g_client) => match g_client.fetch_session_tokens().await {
+            Ok(g_tokens) => Some((std::sync::Arc::new(g_client), std::sync::Arc::new(g_tokens))),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
+    let index_map = std::sync::Arc::new(GeminiIndexMap::default());
     let mut cursor: Option<String> = None;
-    let mut seen_cursors = std::collections::HashSet::new();
+    let mut seen_cursors = HashSet::new();
+    let mut attempted_gemini_ids = HashSet::new();
+    let mut failed_gemini_ids = HashSet::new();
 
     for _page in 0..200 {
         if state.sync_cancel.load(Ordering::Relaxed) {
@@ -1091,16 +903,132 @@ async fn sync_myactivity_for_account(
             break;
         }
 
+        let mut missing_gemini: Vec<(String, String)> = Vec::new();
+        let mut fallback_entries = Vec::new();
+
         for entry in entries {
-            if state.sync_cancel.load(Ordering::Relaxed) {
-                break;
-            }
             if let Some(ref cid) = entry.gemini_chat_id {
                 let full_doc_id = format!("gemini_{cid}");
                 if !full_resync && known_chat_ids.contains(&full_doc_id) {
                     counters.skipped += 1;
                     continue;
                 }
+                if attempted_gemini_ids.insert(cid.clone()) {
+                    if gemini_ctx.is_some() {
+                        missing_gemini.push((cid.clone(), entry.title.clone()));
+                    } else {
+                        failed_gemini_ids.insert(cid.clone());
+                    }
+                } else if !failed_gemini_ids.contains(cid) {
+                    counters.skipped += 1;
+                    continue;
+                }
+                fallback_entries.push(entry);
+            } else {
+                fallback_entries.push(entry);
+            }
+        }
+
+        if let Some((ref g_client, ref g_tokens)) = gemini_ctx
+            && !missing_gemini.is_empty()
+        {
+            const CONCURRENCY: usize = 4;
+            const MEDIA_CONCURRENCY: usize = 4;
+            let mut iter = missing_gemini.into_iter();
+            let mut join_set = tokio::task::JoinSet::new();
+
+            let spawn_missing =
+                |join_set: &mut tokio::task::JoinSet<_>, cid: String, title: String| {
+                    let g_client_c = g_client.clone();
+                    let g_tokens_c = g_tokens.clone();
+                    let index_map_c = index_map.clone();
+                    let store_c = store.clone();
+                    let acc_id_c = account.id.clone();
+                    let acc_label_c = account.label.clone();
+                    join_set.spawn(async move {
+                        let mut full_doc = g_client_c
+                            .fetch_chat(&g_tokens_c, &cid, Some(&title), &index_map_c)
+                            .await
+                            .map_err(|e| (cid.clone(), e.to_string(), true))?;
+
+                        let chat_media = connectome_core::sync::download_doc_attachments(
+                            &store_c,
+                            &mut full_doc,
+                            MEDIA_CONCURRENCY,
+                            |url| {
+                                let c = g_client_c.clone();
+                                async move { c.download_attachment(&url).await }
+                            },
+                        )
+                        .await;
+
+                        let mut meta = full_doc.metadata.as_object().cloned().unwrap_or_default();
+                        meta.insert(
+                            "account_id".to_string(),
+                            serde_json::Value::String(acc_id_c),
+                        );
+                        meta.insert(
+                            "account_label".to_string(),
+                            serde_json::Value::String(acc_label_c),
+                        );
+                        full_doc.metadata = serde_json::Value::Object(meta);
+
+                        let _ = full_doc.refresh_content_hash();
+                        store_c
+                            .write_chat(&full_doc)
+                            .map_err(|e| (cid.clone(), e.to_string(), false))?;
+                        Ok::<(String, usize), (String, String, bool)>((full_doc.id, chat_media))
+                    });
+                };
+
+            for _ in 0..CONCURRENCY {
+                if state.sync_cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some((cid, title)) = iter.next() else {
+                    break;
+                };
+                spawn_missing(&mut join_set, cid, title);
+            }
+
+            while let Some(res) = join_set.join_next().await {
+                match res {
+                    Ok(Ok((full_id, chat_media))) => {
+                        counters.imported += 1;
+                        counters.media_downloaded += chat_media;
+                        known_chat_ids.insert(full_id.clone());
+                        counters.updated_ids.push(full_id);
+                    }
+                    Ok(Err((cid, _err, is_fetch_err))) => {
+                        if is_fetch_err {
+                            failed_gemini_ids.insert(cid);
+                        } else {
+                            counters.errors += 1;
+                        }
+                    }
+                    Err(_) => {
+                        counters.errors += 1;
+                    }
+                }
+                if !state.sync_cancel.load(Ordering::Relaxed) {
+                    if let Some((cid, title)) = iter.next() {
+                        spawn_missing(&mut join_set, cid, title);
+                    }
+                } else {
+                    join_set.abort_all();
+                    break;
+                }
+            }
+        }
+
+        for entry in fallback_entries {
+            if state.sync_cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(ref cid) = entry.gemini_chat_id
+                && !failed_gemini_ids.contains(cid)
+            {
+                continue;
             }
             let Ok(mut doc) = myactivity_entry_to_chat_document(&entry) else {
                 counters.errors += 1;
@@ -1109,6 +1037,27 @@ async fn sync_myactivity_for_account(
             if !full_resync && known_chat_ids.contains(&doc.id) {
                 counters.skipped += 1;
                 continue;
+            }
+            for node in doc.nodes.values_mut() {
+                for att in &mut node.attachments {
+                    if att.relative_path.starts_with("http://")
+                        || att.relative_path.starts_with("https://")
+                    {
+                        let url = att.relative_path.clone();
+                        if let Ok((bytes, mime)) = myact_client.download_media(&url).await
+                            && connectome_core::store_downloaded_attachment(
+                                store,
+                                att,
+                                &bytes,
+                                mime,
+                            )
+                            .is_ok()
+                        {
+                            counters.media_downloaded += 1;
+                        }
+                    }
+                }
+                connectome_core::cleanup_node_attachments(&mut node.attachments);
             }
             let mut meta = doc.metadata.as_object().cloned().unwrap_or_default();
             meta.insert(
@@ -1192,7 +1141,8 @@ pub async fn start_myactivity_sync(State(state): State<AppState>) -> ApiResult<G
         (rt.local_cache_dir.clone(), rt.db.clone(), store)
     };
 
-    let Some(session) = load_gemini_session(&cache_dir) else {
+    let accounts = collect_sync_accounts(&cache_dir);
+    if accounts.is_empty() {
         if let Ok(rt) = state.runtime.try_read()
             && let Some(w) = &rt.watcher
         {
@@ -1203,12 +1153,13 @@ pub async fn start_myactivity_sync(State(state): State<AppState>) -> ApiResult<G
             StatusCode::PRECONDITION_FAILED,
             "Gemini cookies not configured",
         ));
-    };
+    }
 
     let initial = GeminiSyncProgress {
         phase: "myactivity".to_string(),
         chat_title: Some("Загрузка с myactivity.google.com/product/gemini...".to_string()),
         provider: Some("myactivity".to_string()),
+        accounts_total: Some(accounts.len()),
         ..Default::default()
     };
     *state.last_sync_progress.write().await = Some(initial.clone());
@@ -1219,8 +1170,15 @@ pub async fn start_myactivity_sync(State(state): State<AppState>) -> ApiResult<G
         let _guard = SyncResetGuard {
             state: state_bg.clone(),
         };
-        if let Err(err_msg) =
-            run_myactivity_sync_task(state_bg.clone(), db, store, &session.cookie_header).await
+        if let Err(err_msg) = run_unified_sync_task(
+            state_bg.clone(),
+            db,
+            store,
+            accounts,
+            SyncMode::Smart,
+            vec!["myactivity".to_string()],
+        )
+        .await
         {
             tracing::error!("MyActivity sync failed: {err_msg}");
             let err_progress = GeminiSyncProgress {
@@ -1235,270 +1193,4 @@ pub async fn start_myactivity_sync(State(state): State<AppState>) -> ApiResult<G
     });
 
     Ok(Json(initial))
-}
-
-async fn run_myactivity_sync_task(
-    state: AppState,
-    db: std::sync::Arc<connectome_index::IndexDb>,
-    store: connectome_core::ArchiveStore,
-    cookie_header: &str,
-) -> Result<(), String> {
-    let mut client = MyActivityClient::new(cookie_header).map_err(|e| e.to_string())?;
-    let gemini_ctx = match GeminiSyncClient::new(cookie_header) {
-        Ok(g_client) => match g_client.fetch_session_tokens().await {
-            Ok(g_tokens) => Some((std::sync::Arc::new(g_client), std::sync::Arc::new(g_tokens))),
-            Err(err) => {
-                tracing::warn!("Gemini session tokens unavailable for hybrid MyActivity sync: {err}");
-                None
-            }
-        },
-        Err(_) => None,
-    };
-    let index_map = std::sync::Arc::new(GeminiIndexMap::default());
-    let mut cursor: Option<String> = None;
-    let mut seen_cursors = std::collections::HashSet::new();
-    let mut attempted_gemini_ids = std::collections::HashSet::new();
-    let mut failed_gemini_ids = std::collections::HashSet::new();
-    let existing_markers = db.get_chat_sync_markers().unwrap_or_default();
-
-    let mut imported = 0usize;
-    let mut skipped = 0usize;
-    let mut errors = 0usize;
-    let mut media_downloaded = 0usize;
-    let mut updated_ids = Vec::new();
-    let mut total_seen = 0usize;
-
-    for _page in 0..200 {
-        if state.sync_cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let (entries, next_cursor) = client
-            .fetch_page(cursor.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
-        if entries.is_empty() {
-            break;
-        }
-
-        total_seen += entries.len();
-
-        let mut missing_gemini: Vec<(String, String)> = Vec::new();
-        let mut fallback_entries = Vec::new();
-
-        for entry in entries {
-            if let Some(ref cid) = entry.gemini_chat_id {
-                let full_doc_id = format!("gemini_{cid}");
-                if existing_markers.contains_key(&full_doc_id) {
-                    skipped += 1;
-                    continue;
-                }
-                if attempted_gemini_ids.insert(cid.clone()) {
-                    if gemini_ctx.is_some() {
-                        missing_gemini.push((cid.clone(), entry.title.clone()));
-                    } else {
-                        failed_gemini_ids.insert(cid.clone());
-                    }
-                } else if !failed_gemini_ids.contains(cid) {
-                    skipped += 1;
-                    continue;
-                }
-                fallback_entries.push(entry);
-            } else {
-                fallback_entries.push(entry);
-            }
-        }
-
-        if let Some((ref g_client, ref g_tokens)) = gemini_ctx
-            && !missing_gemini.is_empty()
-        {
-            const CONCURRENCY: usize = 12;
-            const MEDIA_CONCURRENCY: usize = 6;
-            let mut iter = missing_gemini.into_iter();
-            let mut join_set = tokio::task::JoinSet::new();
-
-            let spawn_missing = |join_set: &mut tokio::task::JoinSet<_>, cid: String, title: String| {
-                let g_client_c = g_client.clone();
-                let g_tokens_c = g_tokens.clone();
-                let index_map_c = index_map.clone();
-                let store_c = store.clone();
-                join_set.spawn(async move {
-                    let mut full_doc = g_client_c
-                        .fetch_chat(&g_tokens_c, &cid, Some(&title), &index_map_c)
-                        .await
-                        .map_err(|e| (cid.clone(), e.to_string(), true))?;
-
-                    let chat_media = connectome_core::sync::download_doc_attachments(
-                        &store_c,
-                        &mut full_doc,
-                        MEDIA_CONCURRENCY,
-                        |url| {
-                            let c = g_client_c.clone();
-                            async move { c.download_attachment(&url).await }
-                        },
-                    )
-                    .await;
-
-                    let _ = full_doc.refresh_content_hash();
-                    store_c
-                        .write_chat(&full_doc)
-                        .map_err(|e| (cid.clone(), e.to_string(), false))?;
-                    Ok::<(String, usize), (String, String, bool)>((full_doc.id, chat_media))
-                });
-            };
-
-            for _ in 0..CONCURRENCY {
-                if state.sync_cancel.load(Ordering::Relaxed) {
-                    break;
-                }
-                let Some((cid, title)) = iter.next() else {
-                    break;
-                };
-                spawn_missing(&mut join_set, cid, title);
-            }
-
-            while let Some(res) = join_set.join_next().await {
-                match res {
-                    Ok(Ok((full_id, chat_media))) => {
-                        imported += 1;
-                        media_downloaded += chat_media;
-                        updated_ids.push(full_id);
-                    }
-                    Ok(Err((cid, err, is_fetch_err))) => {
-                        if is_fetch_err {
-                            tracing::warn!(
-                                "Gemini hNvQHb unavailable for {cid}, falling back to MyActivity card: {err}"
-                            );
-                            failed_gemini_ids.insert(cid);
-                        } else {
-                            errors += 1;
-                            tracing::warn!("Failed writing Gemini chat gemini_{cid} from MyActivity: {err}");
-                        }
-                    }
-                    Err(_) => {
-                        errors += 1;
-                    }
-                }
-                if !state.sync_cancel.load(Ordering::Relaxed) {
-                    if let Some((cid, title)) = iter.next() {
-                        spawn_missing(&mut join_set, cid, title);
-                    }
-                } else {
-                    join_set.abort_all();
-                    break;
-                }
-            }
-        }
-
-        for entry in fallback_entries {
-            if state.sync_cancel.load(Ordering::Relaxed) {
-                break;
-            }
-            if let Some(ref cid) = entry.gemini_chat_id
-                && !failed_gemini_ids.contains(cid)
-            {
-                continue;
-            }
-
-            let mut doc = match myactivity_entry_to_chat_document(&entry) {
-                Ok(d) => d,
-                Err(e) => {
-                    errors += 1;
-                    tracing::warn!("Failed converting MyActivity entry: {e}");
-                    continue;
-                }
-            };
-            if existing_markers.contains_key(&doc.id) {
-                skipped += 1;
-                continue;
-            }
-
-            // Download any media attachments into assets/media/
-            for node in doc.nodes.values_mut() {
-                for att in &mut node.attachments {
-                    if att.relative_path.starts_with("http://")
-                        || att.relative_path.starts_with("https://")
-                    {
-                        let url = att.relative_path.clone();
-                        if let Ok((bytes, mime)) = client.download_media(&url).await
-                            && connectome_core::store_downloaded_attachment(
-                                &store,
-                                att,
-                                &bytes,
-                                mime,
-                            )
-                            .is_ok()
-                        {
-                            media_downloaded += 1;
-                        }
-                    }
-                }
-                connectome_core::cleanup_node_attachments(&mut node.attachments);
-            }
-            let _ = doc.refresh_content_hash();
-
-            if let Err(e) = store.write_chat(&doc) {
-                errors += 1;
-                tracing::warn!("Failed writing MyActivity chat {}: {e}", doc.id);
-            } else {
-                imported += 1;
-                updated_ids.push(doc.id);
-            }
-        }
-
-        let prog = GeminiSyncProgress {
-            phase: "myactivity".to_string(),
-            current: imported + skipped,
-            total: total_seen,
-            chat_title: Some("Импорт из myactivity.google.com".to_string()),
-            imported,
-            skipped,
-            errors,
-            media_downloaded,
-            provider: Some("myactivity".to_string()),
-            ..Default::default()
-        };
-        *state.last_sync_progress.write().await = Some(prog.clone());
-        let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
-
-        match next_cursor {
-            Some(c) if seen_cursors.insert(c.clone()) => cursor = Some(c),
-            _ => break,
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-
-    if !updated_ids.is_empty() {
-        let db_sync = db.clone();
-        let store_sync = store.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = sync_from_archive(&db_sync, &store_sync);
-            let _ = rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default());
-        })
-        .await;
-    }
-
-    let done = GeminiSyncProgress {
-        phase: "done".to_string(),
-        current: total_seen,
-        total: total_seen,
-        imported,
-        skipped,
-        errors,
-        media_downloaded,
-        provider: Some("myactivity".to_string()),
-        ..Default::default()
-    };
-    *state.last_sync_progress.write().await = Some(done.clone());
-    let _ = state.events_tx.send(ServerEvent::SyncProgress(done));
-    if !updated_ids.is_empty() {
-        let _ = state
-            .events_tx
-            .send(ServerEvent::ArchiveUpdated(connectome_index::IndexUpdateEvent {
-                updated_chat_ids: updated_ids,
-                removed_chat_ids: Vec::new(),
-                updated_annotation_chat_ids: Vec::new(),
-            }));
-    }
-
-    Ok(())
 }

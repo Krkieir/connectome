@@ -10,6 +10,8 @@ pub struct SearchQuery {
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub date_from: Option<String>,
@@ -38,6 +40,7 @@ impl Default for SearchQuery {
         Self {
             query: String::new(),
             provider: None,
+            account_id: None,
             tags: Vec::new(),
             date_from: None,
             date_to: None,
@@ -55,6 +58,10 @@ pub struct SearchHit {
     pub title: String,
     pub custom_title: Option<String>,
     pub provider: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
     pub updated_at: String,
     pub node_id: Option<String>,
     pub snippet: String,
@@ -119,13 +126,15 @@ pub fn search_archive(db: &IndexDb, q: &SearchQuery) -> Result<Vec<SearchHit>, I
     all_params.push(SqlValue::Integer(offset));
 
     let sql = format!(
-        "SELECT chat_id, title, custom_title, provider, updated_at, node_id, snippet, score
+        "SELECT chat_id, title, custom_title, provider, account_id, account_label, updated_at, node_id, snippet, score
          FROM (
              SELECT
                  c.chat_id AS chat_id,
                  c.title AS title,
                  c.custom_title AS custom_title,
                  c.provider AS provider,
+                 c.account_id AS account_id,
+                 c.account_label AS account_label,
                  c.updated_at AS updated_at,
                  m.node_id AS node_id,
                  snippet(messages_fts, -1, '[', ']', '...', 16) AS snippet,
@@ -142,6 +151,8 @@ pub fn search_archive(db: &IndexDb, q: &SearchQuery) -> Result<Vec<SearchHit>, I
                  c.title AS title,
                  c.custom_title AS custom_title,
                  c.provider AS provider,
+                 c.account_id AS account_id,
+                 c.account_label AS account_label,
                  c.updated_at AS updated_at,
                  NULL AS node_id,
                  snippet(chats_fts, -1, '[', ']', '...', 16) AS snippet,
@@ -161,10 +172,12 @@ pub fn search_archive(db: &IndexDb, q: &SearchQuery) -> Result<Vec<SearchHit>, I
             title: row.get(1)?,
             custom_title: row.get(2)?,
             provider: row.get(3)?,
-            updated_at: row.get(4)?,
-            node_id: row.get(5)?,
-            snippet: row.get(6)?,
-            score: row.get(7)?,
+            account_id: row.get(4)?,
+            account_label: row.get(5)?,
+            updated_at: row.get(6)?,
+            node_id: row.get(7)?,
+            snippet: row.get(8)?,
+            score: row.get(9)?,
         })
     })?;
 
@@ -184,9 +197,18 @@ fn browse_filtered_chats(
     let mut params: Vec<SqlValue> = Vec::new();
     let mut filter_sql = String::new();
     // Placeholder offset: filters start at ?1
-    if let Some(provider) = &q.provider {
-        params.push(SqlValue::Text(provider.clone()));
+    if let Some(provider) = q.provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(SqlValue::Text(provider.to_string()));
         filter_sql.push_str(&format!(" AND c.provider = ?{}", params.len()));
+    }
+    if let Some(acc) = q.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(lbl) = acc.strip_prefix("label:") {
+            params.push(SqlValue::Text(lbl.to_string()));
+            filter_sql.push_str(&format!(" AND c.account_label = ?{}", params.len()));
+        } else {
+            params.push(SqlValue::Text(acc.to_string()));
+            filter_sql.push_str(&format!(" AND c.account_id = ?{}", params.len()));
+        }
     }
     if let Some(from) = &q.date_from {
         params.push(SqlValue::Text(from.clone()));
@@ -210,7 +232,7 @@ fn browse_filtered_chats(
     params.push(SqlValue::Integer(offset));
 
     let sql = format!(
-        "SELECT c.chat_id, c.title, c.custom_title, c.provider, c.updated_at
+        "SELECT c.chat_id, c.title, c.custom_title, c.provider, c.account_id, c.account_label, c.updated_at
          FROM chats c
          WHERE 1=1{filter_sql}
          ORDER BY c.updated_at DESC
@@ -225,7 +247,9 @@ fn browse_filtered_chats(
             title: title.clone(),
             custom_title: row.get(2)?,
             provider: row.get(3)?,
-            updated_at: row.get(4)?,
+            account_id: row.get(4)?,
+            account_label: row.get(5)?,
+            updated_at: row.get(6)?,
             node_id: None,
             snippet: title,
             score: 0.0,
@@ -242,9 +266,18 @@ fn browse_filtered_chats(
 fn append_chat_filters(q: &SearchQuery, filter_sql: &mut String, params: &mut Vec<SqlValue>) {
     // ?1 and ?2 are reserved for FTS MATCH expressions
     let base = 2;
-    if let Some(provider) = &q.provider {
-        params.push(SqlValue::Text(provider.clone()));
+    if let Some(provider) = q.provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(SqlValue::Text(provider.to_string()));
         filter_sql.push_str(&format!(" AND c.provider = ?{}", base + params.len()));
+    }
+    if let Some(acc) = q.account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(lbl) = acc.strip_prefix("label:") {
+            params.push(SqlValue::Text(lbl.to_string()));
+            filter_sql.push_str(&format!(" AND c.account_label = ?{}", base + params.len()));
+        } else {
+            params.push(SqlValue::Text(acc.to_string()));
+            filter_sql.push_str(&format!(" AND c.account_id = ?{}", base + params.len()));
+        }
     }
     if let Some(from) = &q.date_from {
         params.push(SqlValue::Text(from.clone()));

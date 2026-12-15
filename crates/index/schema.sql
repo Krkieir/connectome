@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS chats (
     chat_id            TEXT PRIMARY KEY,
     external_id        TEXT NOT NULL,
     provider           TEXT NOT NULL,
+    account_id         TEXT,
+    account_label      TEXT,
     title              TEXT NOT NULL,
     title_norm         TEXT NOT NULL,
     custom_title       TEXT,
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS chats (
 );
 
 CREATE INDEX IF NOT EXISTS idx_chats_provider ON chats(provider);
+CREATE INDEX IF NOT EXISTS idx_chats_account ON chats(provider, account_id);
 CREATE INDEX IF NOT EXISTS idx_chats_updated_at ON chats(updated_at DESC);
 
 -- Сообщения для быстрого доступа и external-content FTS5

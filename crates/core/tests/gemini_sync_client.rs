@@ -1,6 +1,11 @@
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use connectome_core::{
-    CoreError, GeminiSessionTokens, build_batchexecute_form_body, build_batchexecute_url,
-    extract_wiz_global_data,
+    CoreError, GeminiSessionTokens, GoogleAccountRecord, GoogleAccountsStore,
+    build_batchexecute_form_body, build_batchexecute_url, extract_account_email_from_html,
+    extract_wiz_global_data, is_default_account_label, load_google_accounts,
+    parse_list_accounts_email, save_google_accounts, update_account_label_if_default,
 };
 use serde_json::json;
 
@@ -53,4 +58,83 @@ fn builds_batchexecute_url_and_form_body() {
     assert!(body.starts_with("f.req="));
     assert!(body.contains("&at=token%2Bwith%2Fspecial%3Dchars"));
     assert!(body.contains("MaZiqc"));
+}
+
+#[test]
+fn extracts_account_email_from_wiz_and_list_accounts() {
+    let html = r#"
+    <script>
+      window.WIZ_global_data = {
+        "SNlM0e": "token123",
+        "oPEP7c": "alice.smith\u0040gmail.com"
+      };
+    </script>
+    "#;
+    assert_eq!(
+        extract_account_email_from_html(html).as_deref(),
+        Some("alice.smith@gmail.com")
+    );
+
+    let list_resp = r#"<script>window.parent.postMessage('["gaia.l.a.r",[["gaia.l.a",1,"Bob","bob.work\x40company.io","https://img",1]]]', 'https://gemini.google.com');</script>"#;
+    assert_eq!(
+        parse_list_accounts_email(list_resp).as_deref(),
+        Some("bob.work@company.io")
+    );
+}
+
+#[test]
+fn auto_renames_only_default_account_labels() {
+    assert!(is_default_account_label(""));
+    assert!(is_default_account_label("Аккаунт 1"));
+    assert!(is_default_account_label("Google Аккаунт 4"));
+    assert!(is_default_account_label("Аккаунт Google"));
+    assert!(!is_default_account_label("Рабочий"));
+    assert!(!is_default_account_label("user@gmail.com"));
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let cache_dir = std::env::temp_dir().join(format!("connectome_acc_test_{nanos}"));
+    fs::create_dir_all(&cache_dir).expect("temp dir");
+
+    let store = GoogleAccountsStore {
+        active_account_id: Some("acc_1".to_string()),
+        accounts: vec![
+            GoogleAccountRecord {
+                id: "acc_1".to_string(),
+                label: "Аккаунт 1".to_string(),
+                source: "webview".to_string(),
+                cookie_header: "__Secure-1PSID=one".to_string(),
+                myactivity_cookie_header: None,
+                updated_at: "2026-12-13T00:00:00Z".to_string(),
+            },
+            GoogleAccountRecord {
+                id: "acc_2".to_string(),
+                label: "Личный".to_string(),
+                source: "manual".to_string(),
+                cookie_header: "__Secure-1PSID=two".to_string(),
+                myactivity_cookie_header: None,
+                updated_at: "2026-12-13T00:00:00Z".to_string(),
+            },
+        ],
+    };
+    save_google_accounts(&cache_dir, &store).expect("save accounts");
+
+    assert!(update_account_label_if_default(
+        &cache_dir,
+        "acc_1",
+        "first@gmail.com"
+    ));
+    assert!(!update_account_label_if_default(
+        &cache_dir,
+        "acc_2",
+        "second@gmail.com"
+    ));
+
+    let reloaded = load_google_accounts(&cache_dir);
+    assert_eq!(reloaded.accounts[0].label, "first@gmail.com");
+    assert_eq!(reloaded.accounts[1].label, "Личный");
+
+    let _ = fs::remove_dir_all(&cache_dir);
 }

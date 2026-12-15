@@ -277,7 +277,8 @@ pub fn vector_search(
     }
     let conn = db.lock_conn()?;
     let mut sql = String::from(
-        "SELECT e.chat_id, e.node_id, e.vector_blob, c.title, c.custom_title, c.provider, c.updated_at,
+        "SELECT e.chat_id, e.node_id, e.vector_blob, c.title, c.custom_title, c.provider,
+                c.account_id, c.account_label, c.updated_at,
                 substr(COALESCE(m.content_md, ''), 1, 240)
          FROM embedding_meta e
          JOIN chats c ON c.chat_id = e.chat_id
@@ -310,14 +311,27 @@ pub fn vector_search(
             row.get::<_, String>(3)?,
             row.get::<_, Option<String>>(4)?,
             row.get::<_, String>(5)?,
-            row.get::<_, String>(6)?,
-            row.get::<_, String>(7)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, String>(8)?,
+            row.get::<_, String>(9)?,
         ))
     })?;
 
     let mut best_by_chat: HashMap<String, SearchHit> = HashMap::new();
     for row in rows {
-        let (chat_id, node_id, blob, title, custom_title, prov, updated_at, snippet) = row?;
+        let (
+            chat_id,
+            node_id,
+            blob,
+            title,
+            custom_title,
+            prov,
+            account_id,
+            account_label,
+            updated_at,
+            snippet,
+        ) = row?;
         let vec = decode_f32_vec(&blob);
         let sim = cosine_similarity(query_vec, &vec) as f64;
         if sim <= 0.0 {
@@ -335,6 +349,8 @@ pub fn vector_search(
                     title,
                     custom_title,
                     provider: prov,
+                    account_id,
+                    account_label,
                     updated_at,
                     node_id: Some(node_id),
                     snippet,

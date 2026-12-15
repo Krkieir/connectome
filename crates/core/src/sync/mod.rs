@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod gemini_client;
 pub mod myactivity_client;
 
@@ -8,9 +9,18 @@ use sha2::{Digest, Sha256};
 
 use crate::{ArchiveStore, AttachmentRef, ChatDocument, CoreError, write_atomic};
 
+pub use accounts::{
+    GeminiSessionFile, GoogleAccountRecord, GoogleAccountSummary, GoogleAccountsStore,
+    account_profile_dir, chat_matches_local_with_cached_media, collect_sync_accounts,
+    is_default_account_label, load_gemini_session_file, load_google_accounts,
+    load_myactivity_session_file, next_new_account_id_and_label, save_gemini_session_file,
+    save_google_accounts, save_myactivity_session_file, set_account_myactivity_cookies,
+    summarize_google_accounts, update_account_label_if_default, upsert_google_account_cookies,
+};
 pub use gemini_client::{
     CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, build_batchexecute_form_body,
-    build_batchexecute_url, extract_wiz_global_data,
+    build_batchexecute_url, detect_google_account_email, extract_account_email_from_html,
+    extract_wiz_global_data, is_plausible_email, parse_list_accounts_email,
 };
 pub use myactivity_client::MyActivityClient;
 

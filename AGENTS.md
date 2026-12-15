@@ -15,7 +15,7 @@ Single source of truth for agents in `Connectome` (`aichatparse`). If a nested `
 - Run headless server (`127.0.0.1:8080`, `CONNECTOME_TOKEN` / `--no-auth`, `CONNECTOME_ARCHIVE_DIR`): `cargo run -p connectome-server -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
 - Run MCP stdio server (`--archive-dir` or `CONNECTOME_ARCHIVE_DIR` required): `cargo run -p connectome-mcp -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
 - CDP extractor: `npm --prefix extractors/bulk-cdp run build` (`node extractors/bulk-cdp/dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --out <ARCHIVE_DIR> --cache <CACHE_DIR>`)
-- Desktop (Tauri v2): `cargo check -p connectome-desktop` (see `Known Landmines` for `tauri.conf.json` CWD quirk)
+- Desktop (Tauri v2): `cargo check -p connectome-desktop`; release binary with embedded UI: `cargo build --release -p connectome-desktop --features tauri/custom-protocol` (see `Known Landmines` for `tauri.conf.json` CWD quirk)
 
 ### Fast Loop (Single Test)
 - Rust unit/integration test: `cargo test -p <crate> <test_name>` (e.g. `cargo test -p connectome-core parses_real_gemini_fixture_completely`)

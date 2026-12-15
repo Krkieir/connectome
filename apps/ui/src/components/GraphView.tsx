@@ -5,8 +5,15 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
 import { LocateFixed, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { GraphData, GraphNode } from "../api/types";
+import type { GraphData, GraphNode, GoogleAccountSummary } from "../api/types";
+import { AccountSelect } from "./AccountSelect";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
+import {
+  accountsForProviderFilter,
+  buildAccountCatalog,
+  matchesAccountFilter,
+  resolveChatAccountLabel,
+} from "../utils/accounts";
 
 type ColorMode = "provider" | "tag" | "cluster";
 
@@ -80,11 +87,13 @@ export function GraphView({
   client,
   selectedChatId,
   refreshSignal,
+  accounts = [],
   onSelectChat,
 }: {
   client: ApiClient;
   selectedChatId: string | null;
   refreshSignal: number;
+  accounts?: GoogleAccountSummary[];
   onSelectChat: (chatId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -106,6 +115,7 @@ export function GraphView({
   const [labelThreshold, setLabelThreshold] = useState(6);
   const [repulsion, setRepulsion] = useState(12);
   const [providerFilter, setProviderFilter] = useState("");
+  const [accountFilter, setAccountFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [colorMode, setColorMode] = useState<ColorMode>("provider");
   const [nodeSearch, setNodeSearch] = useState("");
@@ -148,6 +158,16 @@ export function GraphView({
     return [...set].sort();
   }, [rawData]);
 
+  const accountCatalog = useMemo(
+    () => buildAccountCatalog(accounts, rawData?.nodes ?? []),
+    [accounts, rawData],
+  );
+
+  const accountGroups = useMemo(
+    () => accountsForProviderFilter(accountCatalog, providerFilter),
+    [accountCatalog, providerFilter],
+  );
+
   // Build graphology instance + Sigma WebGL renderer (with Obsidian-like node dragging)
   useEffect(() => {
     const container = containerRef.current;
@@ -155,6 +175,12 @@ export function GraphView({
 
     const filteredNodes = rawData.nodes.filter((n) => {
       if (providerFilter && n.provider !== providerFilter) return false;
+      if (
+        accountFilter &&
+        !matchesAccountFilter(accountFilter, n.account_id, n.account_label)
+      ) {
+        return false;
+      }
       if (tagFilter && !n.tags.includes(tagFilter)) return false;
       return true;
     });
@@ -503,6 +529,7 @@ export function GraphView({
     labelThreshold,
     repulsion,
     providerFilter,
+    accountFilter,
     tagFilter,
     colorMode,
     selectedChatId,
@@ -741,14 +768,32 @@ export function GraphView({
               <select
                 className="gem-chip-select"
                 value={providerFilter}
-                onChange={(e) => setProviderFilter(e.target.value)}
+                onChange={(e) => {
+                  setProviderFilter(e.target.value);
+                  setAccountFilter("");
+                }}
               >
                 <option value="">Провайдер: Все</option>
                 <option value="gemini">Gemini</option>
                 <option value="chatgpt">ChatGPT</option>
                 <option value="claude">Claude</option>
                 <option value="deepseek">DeepSeek</option>
+                <option value="connectome">Connectome</option>
               </select>
+
+              <AccountSelect
+                className="gem-chip-select"
+                value={accountFilter}
+                onChange={(val) => {
+                  setAccountFilter(val);
+                  if (val && !providerFilter && accountGroups.targetProvider) {
+                    setProviderFilter(accountGroups.targetProvider);
+                  }
+                }}
+                targetProvider={accountGroups.targetProvider}
+                connected={accountGroups.connected}
+                historical={accountGroups.historical}
+              />
 
               <select
                 className="gem-chip-select"
@@ -787,6 +832,15 @@ export function GraphView({
             </div>
             <div className="gem-tooltip-meta">
               <span className="badge">{hoveredNode.provider}</span>
+              {(() => {
+                const accLabel = resolveChatAccountLabel(
+                  accounts,
+                  hoveredNode.provider,
+                  hoveredNode.account_id,
+                  hoveredNode.account_label,
+                );
+                return accLabel ? <span className="badge">{accLabel}</span> : null;
+              })()}
               <span>{hoveredNode.message_count} сообщ.</span>
             </div>
             {hoveredNode.tags.length > 0 && (
@@ -800,6 +854,7 @@ export function GraphView({
         <ChatPreviewSheet
           chatId={previewChatId}
           client={client}
+          accounts={accounts}
           onClose={() => setPreviewChatId(null)}
           onOpenFull={(id) => {
             setPreviewChatId(null);

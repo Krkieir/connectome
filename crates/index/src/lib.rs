@@ -16,8 +16,8 @@ pub mod sync;
 pub mod watcher;
 
 pub use db::{
-    ChatSummaryItem, ChatSyncMarker, INDEX_SCHEMA_VERSION, IndexDb, IndexStats, TagCount,
-    normalize_yo,
+    AccountFilterOption, ChatSummaryItem, ChatSyncMarker, INDEX_SCHEMA_VERSION, IndexDb,
+    IndexStats, TagCount, normalize_yo,
 };
 pub use embeddings::{
     AiChatMessageRow, EmbeddingEngine, EmbeddingPendingItem, EmbeddingRecord, EmbeddingStatus,

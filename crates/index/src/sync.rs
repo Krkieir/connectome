@@ -190,17 +190,34 @@ fn upsert_chat_and_messages(
             .unwrap_or(false),
     );
     let title_norm = normalize_yo(&doc.title);
+    let account_id = doc
+        .metadata
+        .get("account_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let account_label = doc
+        .metadata
+        .get("account_label")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
     let mut upsert_chat_stmt = conn.prepare_cached(
         "INSERT INTO chats (
-            chat_id, external_id, provider, title, title_norm, model,
+            chat_id, external_id, provider, account_id, account_label,
+            title, title_norm, model,
             created_at, updated_at, source_url, content_hash,
             is_pinned, message_count, attachment_count, widget_count,
             chat_mtime_ns, chat_size_bytes
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
         ON CONFLICT(chat_id) DO UPDATE SET
             external_id = excluded.external_id,
             provider = excluded.provider,
+            account_id = excluded.account_id,
+            account_label = excluded.account_label,
             title = excluded.title,
             title_norm = excluded.title_norm,
             model = excluded.model,
@@ -219,6 +236,8 @@ fn upsert_chat_and_messages(
         doc.id,
         doc.external_id,
         doc.provider.as_str(),
+        account_id,
+        account_label,
         doc.title,
         title_norm,
         doc.model,

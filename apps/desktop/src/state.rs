@@ -42,6 +42,8 @@ pub struct AppState {
     pub runtime: RwLock<AppRuntime>,
     pub sync_cancel: Arc<AtomicBool>,
     pub sync_in_progress: Arc<AtomicBool>,
+    pub login_window_target: RwLock<Option<(String, String)>>,
+    pub resolving_account_emails: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -69,6 +71,8 @@ impl AppState {
             }),
             sync_cancel: Arc::new(AtomicBool::new(false)),
             sync_in_progress: Arc::new(AtomicBool::new(false)),
+            login_window_target: RwLock::new(None),
+            resolving_account_emails: Arc::new(AtomicBool::new(false)),
         })
     }
 

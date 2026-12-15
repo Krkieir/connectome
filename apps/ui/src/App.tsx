@@ -51,6 +51,7 @@ import type {
   TagCount,
 } from "./api/types";
 import { AnnotationPanel } from "./components/AnnotationPanel";
+import { AccountSelect } from "./components/AccountSelect";
 import {
   AiHomeSessionView,
   type AiSessionTurn,
@@ -63,6 +64,14 @@ import { GeminiSparkle } from "./components/GeminiSparkle";
 import { GraphView } from "./components/GraphView";
 import { HomePage } from "./components/HomePage";
 import { MediaView } from "./components/MediaView";
+import {
+  accountsForProviderFilter,
+  buildAccountCatalog,
+  extractChatMetadataAccount,
+  matchesAccountFilter,
+  providerDisplayName,
+  resolveChatAccountLabel,
+} from "./utils/accounts";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatsView } from "./components/StatsView";
 
@@ -141,6 +150,8 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<GeminiSyncProgress | null>(null);
   const [graphRefreshSignal, setGraphRefreshSignal] = useState(0);
+  const [sidebarProviderFilter, setSidebarProviderFilter] = useState("");
+  const [sidebarAccountFilter, setSidebarAccountFilter] = useState("");
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
@@ -232,6 +243,7 @@ export function App() {
   useEffect(() => {
     let unlistenArchive: (() => void) | undefined;
     let unlistenSync: (() => void) | undefined;
+    let unlistenAuth: (() => void) | undefined;
 
     client
       .onArchiveUpdated((evt) => {
@@ -269,9 +281,19 @@ export function App() {
       })
       .catch(() => {});
 
+    client
+      .onAuthUpdated(() => {
+        void refreshLists();
+      })
+      .then((fn) => {
+        unlistenAuth = fn;
+      })
+      .catch(() => {});
+
     return () => {
       unlistenArchive?.();
       unlistenSync?.();
+      unlistenAuth?.();
     };
   }, [client, refreshLists, selectedChatId]);
 
@@ -773,8 +795,58 @@ export function App() {
     : 0;
 
   const activeSummary = chats.find((c) => c.chat_id === selectedChatId) ?? null;
-  const pinnedChats = chats.filter((c) => c.is_pinned);
-  const regularChats = chats.filter((c) => !c.is_pinned);
+
+  const accountCatalog = useMemo(
+    () => buildAccountCatalog(accounts, chats),
+    [accounts, chats],
+  );
+
+  const sidebarProviders = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of chats) {
+      if (c.provider) set.add(c.provider);
+    }
+    if (accounts.length > 0) set.add("gemini");
+    return Array.from(set).sort();
+  }, [chats, accounts]);
+
+  const sidebarAccountGroups = useMemo(
+    () => accountsForProviderFilter(accountCatalog, sidebarProviderFilter),
+    [accountCatalog, sidebarProviderFilter],
+  );
+
+  const filteredSidebarChats = useMemo(() => {
+    return chats.filter((c) => {
+      if (sidebarProviderFilter && c.provider !== sidebarProviderFilter) {
+        return false;
+      }
+      if (
+        sidebarAccountFilter &&
+        !matchesAccountFilter(
+          sidebarAccountFilter,
+          c.account_id,
+          c.account_label,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [chats, sidebarProviderFilter, sidebarAccountFilter]);
+
+  const pinnedChats = filteredSidebarChats.filter((c) => c.is_pinned);
+  const regularChats = filteredSidebarChats.filter((c) => !c.is_pinned);
+
+  const activeAccountLabel = useMemo(() => {
+    if (!activeChatData) return null;
+    const metaAcc = extractChatMetadataAccount(activeChatData.chat.metadata);
+    return resolveChatAccountLabel(
+      accounts,
+      activeChatData.chat.provider,
+      metaAcc.account_id ?? activeSummary?.account_id,
+      metaAcc.account_label ?? activeSummary?.account_label,
+    );
+  }, [activeChatData, activeSummary, accounts]);
 
   const activeTitle = activeChatData
     ? activeChatData.annotation?.custom_title ?? activeChatData.chat.title
@@ -924,49 +996,128 @@ export function App() {
         {!sidebarCollapsed && (
           <div className="gem-sidenav-recent">
             <>
+              {(sidebarProviders.length > 1 ||
+                sidebarAccountGroups.connected.length +
+                  sidebarAccountGroups.historical.length >
+                  0) && (
+                <div className="gem-sidebar-filters">
+                  <select
+                    className="gem-sidebar-select"
+                    value={sidebarProviderFilter}
+                    onChange={(e) => {
+                      setSidebarProviderFilter(e.target.value);
+                      setSidebarAccountFilter("");
+                    }}
+                    title="Фильтр по провайдеру"
+                    aria-label="Фильтр по провайдеру"
+                  >
+                    <option value="">Все провайдеры</option>
+                    {sidebarProviders.map((p) => (
+                      <option key={p} value={p}>
+                        {providerDisplayName(p)}
+                      </option>
+                    ))}
+                  </select>
+                  <AccountSelect
+                    className="gem-sidebar-select gem-sidebar-account-select"
+                    value={sidebarAccountFilter}
+                    onChange={(val) => {
+                      setSidebarAccountFilter(val);
+                      if (
+                        val &&
+                        !sidebarProviderFilter &&
+                        sidebarAccountGroups.targetProvider
+                      ) {
+                        setSidebarProviderFilter(
+                          sidebarAccountGroups.targetProvider,
+                        );
+                      }
+                    }}
+                    targetProvider={sidebarAccountGroups.targetProvider}
+                    connected={sidebarAccountGroups.connected}
+                    historical={sidebarAccountGroups.historical}
+                    title="Фильтр по аккаунту"
+                  />
+                </div>
+              )}
+
               {pinnedChats.length > 0 && (
                   <>
                     <div className="gem-section-label">Закреплённые</div>
                     <div className="gem-chat-pills gem-pinned-pills">
-                      {pinnedChats.map((c) => (
-                        <button
-                          key={c.chat_id}
-                          type="button"
-                          className={`gem-chat-pill gem-chat-pill-pinned ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
-                          onClick={() => openChat(c.chat_id)}
-                          title={c.custom_title ?? c.title}
-                        >
-                          <Pin size={12} className="gem-pin-icon" />
-                          <span className="gem-chat-pill-text">
-                            {c.custom_title ?? c.title}
-                          </span>
-                        </button>
-                      ))}
+                      {pinnedChats.map((c) => {
+                        const accLabel = resolveChatAccountLabel(
+                          accounts,
+                          c.provider,
+                          c.account_id,
+                          c.account_label,
+                        );
+                        const titleText = c.custom_title ?? c.title;
+                        return (
+                          <button
+                            key={c.chat_id}
+                            type="button"
+                            className={`gem-chat-pill gem-chat-pill-pinned ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
+                            onClick={() => openChat(c.chat_id)}
+                            title={accLabel ? `${titleText} · ${accLabel}` : titleText}
+                          >
+                            <Pin size={12} className="gem-pin-icon" />
+                            <span className="gem-chat-pill-main">
+                              <span className="gem-chat-pill-text">
+                                {titleText}
+                              </span>
+                              {accLabel && (
+                                <span className="gem-chat-pill-account">
+                                  {accLabel}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </>
                 )}
 
                 <div className="gem-section-label">Недавние</div>
                 <div className="gem-chat-pills">
-                  {chats.length === 0 ? (
+                  {filteredSidebarChats.length === 0 ? (
                     <div className="gem-empty-hint">
-                      Нет чатов. Нажмите «Синхронизировать» или откройте Настройки.
+                      {chats.length === 0
+                        ? "Нет чатов. Нажмите «Синхронизировать» или откройте Настройки."
+                        : "Нет чатов для выбранного фильтра."}
                     </div>
                   ) : (
                     <>
-                      {regularChats.slice(0, visibleChatsLimit).map((c) => (
-                        <button
-                          key={c.chat_id}
-                          type="button"
-                          className={`gem-chat-pill ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
-                          onClick={() => openChat(c.chat_id)}
-                          title={c.custom_title ?? c.title}
-                        >
-                          <span className="gem-chat-pill-text">
-                            {c.custom_title ?? c.title}
-                          </span>
-                        </button>
-                      ))}
+                      {regularChats.slice(0, visibleChatsLimit).map((c) => {
+                        const accLabel = resolveChatAccountLabel(
+                          accounts,
+                          c.provider,
+                          c.account_id,
+                          c.account_label,
+                        );
+                        const titleText = c.custom_title ?? c.title;
+                        return (
+                          <button
+                            key={c.chat_id}
+                            type="button"
+                            className={`gem-chat-pill ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
+                            onClick={() => openChat(c.chat_id)}
+                            title={accLabel ? `${titleText} · ${accLabel}` : titleText}
+                          >
+                            <span className="gem-chat-pill-main">
+                              <span className="gem-chat-pill-text">
+                                {titleText}
+                              </span>
+                              {accLabel && (
+                                <span className="gem-chat-pill-account">
+                                  {accLabel}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
                       {regularChats.length > visibleChatsLimit && (
                         <button
                           type="button"
@@ -1098,6 +1249,11 @@ export function App() {
             {activeChatData?.chat.model && (
               <span className="gem-model-badge">{activeChatData.chat.model}</span>
             )}
+            {activeAccountLabel && (
+              <span className="gem-account-badge" title="Аккаунт чата">
+                {activeAccountLabel}
+              </span>
+            )}
           </div>
 
           <div className="gem-topbar-right">
@@ -1125,6 +1281,7 @@ export function App() {
                       chat={activeChatData.chat}
                       annotation={activeChatData.annotation}
                       isPinned={activeSummary?.is_pinned ?? false}
+                      accounts={accounts}
                       onClose={() => setChatInfoOpen(false)}
                     />
                   )}
@@ -1314,6 +1471,7 @@ export function App() {
               syncing={syncing}
               onCancel={() => void client.cancelGeminiSync()}
               onDismiss={() => setSyncProgress(null)}
+              onOpenSettings={() => setShowSettings(true)}
             />
           </div>
         )}
@@ -1324,6 +1482,7 @@ export function App() {
               client={client}
               selectedChatId={selectedChatId}
               refreshSignal={graphRefreshSignal}
+              accounts={accounts}
               onSelectChat={(chatId) => {
                 void openChat(chatId);
               }}
@@ -1332,6 +1491,7 @@ export function App() {
             <MediaView
               client={client}
               refreshSignal={graphRefreshSignal}
+              accounts={accounts}
               onSelectChat={(chatId) => {
                 void openChat(chatId);
               }}
@@ -1340,6 +1500,7 @@ export function App() {
             <StatsView
               client={client}
               refreshSignal={graphRefreshSignal}
+              accounts={accounts}
               onSelectChat={(chatId) => {
                 void openChat(chatId);
               }}
@@ -1665,6 +1826,8 @@ export function App() {
         open={searchModalOpen}
         client={client}
         tags={tags}
+        accounts={accounts}
+        accountCatalog={accountCatalog}
         onClose={() => setSearchModalOpen(false)}
         onSelectChat={(chatId) => void openChat(chatId)}
       />

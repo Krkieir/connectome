@@ -20,6 +20,10 @@ pub struct ChatSummaryItem {
     pub chat_id: String,
     pub external_id: String,
     pub provider: String,
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub account_label: Option<String>,
     pub title: String,
     pub custom_title: Option<String>,
     pub model: Option<String>,
@@ -32,12 +36,20 @@ pub struct ChatSummaryItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccountFilterOption {
+    pub provider: String,
+    pub account_id: Option<String>,
+    pub account_label: String,
+    pub chat_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TagCount {
     pub tag: String,
     pub count: i64,
 }
 
-pub const INDEX_SCHEMA_VERSION: &str = "4";
+pub const INDEX_SCHEMA_VERSION: &str = "5";
 
 /// Normalizes Cyrillic `'ё'` / `'Ё'` to `'е'` / `'Е'` for consistent FTS5 indexing and querying.
 pub fn normalize_yo(input: &str) -> String {
@@ -175,7 +187,8 @@ impl IndexDb {
         let limit = limit.clamp(1, 10_000) as i64;
         let offset = offset as i64;
         let mut stmt = conn.prepare(
-            "SELECT chat_id, external_id, provider, title, custom_title, model,
+            "SELECT chat_id, external_id, provider, account_id, account_label,
+                    title, custom_title, model,
                     updated_at, message_count, attachment_count, widget_count, is_pinned
              FROM chats
              ORDER BY is_pinned DESC, updated_at DESC
@@ -183,19 +196,21 @@ impl IndexDb {
         )?;
         let rows = stmt.query_map(params![limit, offset], |r| {
             let chat_id: String = r.get(0)?;
-            let pinned_int: i64 = r.get(10)?;
+            let pinned_int: i64 = r.get(12)?;
             Ok(ChatSummaryItem {
                 tags: tags_by_chat.remove(&chat_id).unwrap_or_default(),
                 chat_id,
                 external_id: r.get(1)?,
                 provider: r.get(2)?,
-                title: r.get(3)?,
-                custom_title: r.get(4)?,
-                model: r.get(5)?,
-                updated_at: r.get(6)?,
-                message_count: r.get(7)?,
-                attachment_count: r.get(8)?,
-                widget_count: r.get(9)?,
+                account_id: r.get(3)?,
+                account_label: r.get(4)?,
+                title: r.get(5)?,
+                custom_title: r.get(6)?,
+                model: r.get(7)?,
+                updated_at: r.get(8)?,
+                message_count: r.get(9)?,
+                attachment_count: r.get(10)?,
+                widget_count: r.get(11)?,
                 is_pinned: pinned_int != 0,
             })
         })?;
@@ -268,7 +283,7 @@ impl IndexDb {
     pub fn list_chats_with_attachments(&self) -> Result<Vec<ChatMediaHeader>, IndexError> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT chat_id, title, custom_title, provider, updated_at
+            "SELECT chat_id, title, custom_title, provider, account_id, account_label, updated_at
              FROM chats
              WHERE attachment_count > 0
              ORDER BY updated_at DESC",
@@ -279,7 +294,9 @@ impl IndexDb {
                 title: r.get(1)?,
                 custom_title: r.get(2)?,
                 provider: r.get(3)?,
-                updated_at: r.get(4)?,
+                account_id: r.get(4)?,
+                account_label: r.get(5)?,
+                updated_at: r.get(6)?,
             })
         })?;
         let mut out = Vec::new();
@@ -296,6 +313,8 @@ pub struct ChatMediaHeader {
     pub title: String,
     pub custom_title: Option<String>,
     pub provider: String,
+    pub account_id: Option<String>,
+    pub account_label: Option<String>,
     pub updated_at: String,
 }
 

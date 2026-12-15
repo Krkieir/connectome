@@ -272,6 +272,7 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
             let sq = SearchQuery {
                 query: query.to_string(),
                 provider: None,
+                account_id: None,
                 tags: Vec::new(),
                 date_from: None,
                 date_to: None,

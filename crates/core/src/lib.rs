@@ -24,7 +24,14 @@ pub use parsers::{
 };
 pub use storage::{ArchiveStore, validate_relative_path, write_atomic};
 pub use sync::{
-    CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, MyActivityClient,
-    build_batchexecute_form_body, build_batchexecute_url, cleanup_node_attachments,
-    extract_wiz_global_data, store_downloaded_attachment,
+    CHROME_USER_AGENT, GeminiSessionFile, GeminiSessionTokens, GeminiSyncClient,
+    GoogleAccountRecord, GoogleAccountSummary, GoogleAccountsStore, MyActivityClient,
+    account_profile_dir, build_batchexecute_form_body, build_batchexecute_url,
+    chat_matches_local_with_cached_media, cleanup_node_attachments, collect_sync_accounts,
+    detect_google_account_email, extract_account_email_from_html, extract_wiz_global_data,
+    is_default_account_label, is_plausible_email, load_gemini_session_file, load_google_accounts,
+    load_myactivity_session_file, next_new_account_id_and_label, parse_list_accounts_email,
+    save_gemini_session_file, save_google_accounts, save_myactivity_session_file,
+    set_account_myactivity_cookies, store_downloaded_attachment, summarize_google_accounts,
+    update_account_label_if_default, upsert_google_account_cookies,
 };

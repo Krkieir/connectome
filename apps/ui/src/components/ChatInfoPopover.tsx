@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
-import type { ChatAnnotation, ChatDocument } from "../api/types";
+import type { ChatAnnotation, ChatDocument, GoogleAccountSummary } from "../api/types";
+import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
 
 interface ChatInfoPopoverProps {
   chat: ChatDocument;
   annotation: ChatAnnotation | null;
   isPinned: boolean;
+  accounts?: GoogleAccountSummary[];
   onClose: () => void;
 }
 
@@ -13,6 +15,7 @@ export function ChatInfoPopover({
   chat,
   annotation,
   isPinned,
+  accounts = [],
   onClose,
 }: ChatInfoPopoverProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -24,12 +27,13 @@ export function ChatInfoPopover({
   const widgetCount = nodes.reduce((sum, n) => sum + n.widgets.length, 0);
   const branchesCount = nodes.filter((n) => n.children_ids.length > 1).length + 1;
 
-  const meta =
-    chat.metadata && typeof chat.metadata === "object"
-      ? (chat.metadata as Record<string, unknown>)
-      : null;
-  const accountLabel =
-    typeof meta?.account_label === "string" ? meta.account_label : null;
+  const metaAcc = extractChatMetadataAccount(chat.metadata);
+  const accountLabel = resolveChatAccountLabel(
+    accounts,
+    chat.provider,
+    metaAcc.account_id,
+    metaAcc.account_label,
+  );
 
   const copyText = (key: string, val: string) => {
     void navigator.clipboard.writeText(val);

@@ -81,12 +81,14 @@ export function SyncProgressPanel({
   compact = false,
   onCancel,
   onDismiss,
+  onOpenSettings,
 }: {
   progress: GeminiSyncProgress | null;
   syncing: boolean;
   compact?: boolean;
   onCancel?: () => void;
   onDismiss?: () => void;
+  onOpenSettings?: () => void;
 }) {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
@@ -291,7 +293,20 @@ export function SyncProgressPanel({
       </div>
 
       {progress?.last_error && (
-        <div className="gem-sync-last-err">{progress.last_error}</div>
+        <div className="gem-sync-last-err">
+          <span>{progress.last_error}</span>
+          {onOpenSettings &&
+            /капч|429|сессия истекла|обновить вход/i.test(progress.last_error) && (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ marginLeft: 8, padding: "3px 10px", fontSize: 12 }}
+                onClick={onOpenSettings}
+              >
+                Открыть аккаунты
+              </button>
+            )}
+        </div>
       )}
     </div>
   );

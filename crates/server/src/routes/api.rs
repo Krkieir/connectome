@@ -67,6 +67,7 @@ pub struct ListChatsQuery {
     pub offset: Option<usize>,
     pub q: Option<String>,
     pub provider: Option<String>,
+    pub account_id: Option<String>,
     pub tag: Option<String>,
 }
 
@@ -230,6 +231,7 @@ pub async fn list_chats(
         let sq = SearchQuery {
             query: search_text,
             provider: q.provider,
+            account_id: q.account_id,
             tags: q.tag.into_iter().collect(),
             date_from: None,
             date_to: None,

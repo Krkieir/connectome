@@ -89,6 +89,7 @@ export interface ApiClient {
   cancelGeminiSync(): Promise<void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
+  onAuthUpdated(handler: () => void): Promise<() => void>;
   getAiConfig(): Promise<AiConfig>;
   saveAiConfig(config: AiConfig): Promise<AiConfig>;
   listAiModels(profile: AiProviderProfile): Promise<string[]>;
@@ -193,6 +194,7 @@ export class TauriApiClient implements ApiClient {
     return invoke<ArchiveStats>("get_archive_stats_cmd", {
       query: {
         provider: query?.provider ?? null,
+        account_id: query?.account_id ?? null,
         tag: query?.tag ?? null,
         date_from: query?.date_from ?? null,
         date_to: query?.date_to ?? null,
@@ -318,7 +320,19 @@ export class TauriApiClient implements ApiClient {
       typeof options === "boolean"
         ? options
         : Boolean(options.fullResync || options.mode === "full");
-    return invoke<GeminiSyncProgress>("start_gemini_sync", { fullResync });
+    const mode =
+      typeof options === "boolean"
+        ? (options ? "full" : "smart")
+        : (options.mode ?? (options.fullResync ? "full" : "smart"));
+    const sources =
+      typeof options === "boolean"
+        ? ["all"]
+        : (options.sources ?? ["all"]);
+    return invoke<GeminiSyncProgress>("start_gemini_sync", {
+      fullResync,
+      mode,
+      sources,
+    });
   }
 
   startMyActivitySync(): Promise<GeminiSyncProgress> {
@@ -342,6 +356,13 @@ export class TauriApiClient implements ApiClient {
         handler(e.payload);
       },
     );
+    return unlisten;
+  }
+
+  async onAuthUpdated(handler: () => void): Promise<() => void> {
+    const unlisten = await listen("gemini-auth-updated", () => {
+      handler();
+    });
     return unlisten;
   }
 
@@ -663,6 +684,7 @@ export class HttpApiClient implements ApiClient {
   getStats(query?: StatsQuery): Promise<ArchiveStats> {
     const params = new URLSearchParams();
     if (query?.provider) params.set("provider", query.provider);
+    if (query?.account_id) params.set("account_id", query.account_id);
     if (query?.tag) params.set("tag", query.tag);
     if (query?.date_from) params.set("date_from", query.date_from);
     if (query?.date_to) params.set("date_to", query.date_to);
@@ -820,6 +842,10 @@ export class HttpApiClient implements ApiClient {
       this.syncListeners.delete(handler);
       this.cleanupEventSourceIfIdle();
     };
+  }
+
+  async onAuthUpdated(_handler: () => void): Promise<() => void> {
+    return () => {};
   }
 
   private async postSse<T>(

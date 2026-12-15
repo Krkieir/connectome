@@ -39,6 +39,67 @@ pub fn extract_wiz_global_data(html: &str) -> Result<GeminiSessionTokens, CoreEr
     })
 }
 
+pub fn is_plausible_email(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.len() > 254 || trimmed.contains(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() || domain.contains('@') {
+        return false;
+    }
+    let Some((host, tld)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    !host.is_empty() && tld.len() >= 2
+}
+
+/// Extracts the signed-in Google account email from `WIZ_global_data` (`oPEP7c`) in Gemini HTML.
+pub fn extract_account_email_from_html(html: &str) -> Option<String> {
+    extract_wiz_key(html, "oPEP7c")
+        .map(|s| s.trim().to_string())
+        .filter(|s| is_plausible_email(s))
+}
+
+/// Extracts the primary signed-in Google account email from `accounts.google.com/ListAccounts` JS/HTML.
+pub fn parse_list_accounts_email(body: &str) -> Option<String> {
+    let normalized = body
+        .replace("\\x22", "\"")
+        .replace("\\\"", "\"")
+        .replace("\\u0040", "@")
+        .replace("\\x40", "@")
+        .replace("\\/", "/");
+    let anchor = normalized.find("\"gaia.l.a\"")?;
+    let tail = &normalized[anchor..normalized.len().min(anchor + 600)];
+    let mut pos = 0usize;
+    while let Some(open) = tail[pos..].find('"') {
+        let start = pos + open + 1;
+        let Some(close) = tail[start..].find('"') else {
+            break;
+        };
+        let candidate = tail[start..start + close].trim();
+        if candidate != "gaia.l.a" && is_plausible_email(candidate) {
+            return Some(candidate.to_string());
+        }
+        pos = start + close + 1;
+    }
+    None
+}
+
+fn decode_wiz_string(raw_val: &str) -> String {
+    let quoted = format!("\"{raw_val}\"");
+    if let Ok(decoded) = serde_json::from_str::<String>(&quoted) {
+        return decoded;
+    }
+    raw_val
+        .replace("\\u003d", "=")
+        .replace("\\u0040", "@")
+        .replace("\\u0026", "&")
+        .replace("\\/", "/")
+}
+
 fn extract_wiz_key(html: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     let mut search_from = 0usize;
@@ -52,7 +113,7 @@ fn extract_wiz_key(html: &str, key: &str) -> Option<String> {
             {
                 let raw_val = &rest[..end_quote];
                 if !raw_val.is_empty() {
-                    return Some(raw_val.replace("\\u003d", "=").replace("\\/", "/"));
+                    return Some(decode_wiz_string(raw_val));
                 }
             }
         }
@@ -120,6 +181,7 @@ pub struct GeminiSyncClient {
     http_media: reqwest::Client,
     google_cookies: String,
     req_counter: std::sync::atomic::AtomicU64,
+    rate_limit_until_ms: std::sync::atomic::AtomicU64,
 }
 
 fn filter_google_media_cookies(cookie_header: &str) -> String {
@@ -177,7 +239,15 @@ impl GeminiSyncClient {
             http_media,
             google_cookies,
             req_counter: std::sync::atomic::AtomicU64::new(100_000),
+            rate_limit_until_ms: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    fn now_epoch_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64
     }
 
     fn next_req_id(&self) -> u64 {
@@ -186,15 +256,70 @@ impl GeminiSyncClient {
     }
 
     pub async fn fetch_session_tokens(&self) -> Result<GeminiSessionTokens, CoreError> {
+        let (tokens, _) = self.fetch_session_with_email().await?;
+        Ok(tokens)
+    }
+
+    pub async fn fetch_session_with_email(
+        &self,
+    ) -> Result<(GeminiSessionTokens, Option<String>), CoreError> {
         let resp = self.http.get("https://gemini.google.com/app").send().await?;
         let status = resp.status();
+        let final_url = resp.url().to_string();
+        if status.as_u16() == 429 {
+            return Err(CoreError::Auth(
+                "Google запросил капчу или ограничил запросы (HTTP 429). Нажмите «Обновить вход» у этого аккаунта, пройдите капчу в открывшемся окне и повторите синхронизацию."
+                    .to_string(),
+            ));
+        }
         if !status.is_success() {
             return Err(CoreError::Auth(format!(
                 "Не удалось открыть gemini.google.com/app (HTTP {status})"
             )));
         }
         let html = resp.text().await?;
-        extract_wiz_global_data(&html)
+        if is_captcha_challenge(&final_url, &html) {
+            return Err(CoreError::Auth(
+                "Google требует пройти капчу. Нажмите «Обновить вход» у этого аккаунта, пройдите проверку в окне и повторите синхронизацию."
+                    .to_string(),
+            ));
+        }
+        let tokens = extract_wiz_global_data(&html)?;
+        let email = match extract_account_email_from_html(&html) {
+            Some(email) => Some(email),
+            None => self.fetch_list_accounts_email().await,
+        };
+        Ok((tokens, email))
+    }
+
+    pub async fn fetch_account_email(&self) -> Option<String> {
+        if let Ok((_, Some(email))) = self.fetch_session_with_email().await {
+            return Some(email);
+        }
+        self.fetch_list_accounts_email().await
+    }
+
+    async fn fetch_list_accounts_email(&self) -> Option<String> {
+        if self.google_cookies.is_empty() {
+            return None;
+        }
+        let cookie_val = HeaderValue::from_str(&self.google_cookies).ok()?;
+        let resp = self
+            .http_media
+            .post("https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://gemini.google.com")
+            .header(COOKIE, cookie_val)
+            .header(ORIGIN, "https://gemini.google.com")
+            .header(REFERER, "https://gemini.google.com/")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body("")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let text = resp.text().await.ok()?;
+        parse_list_accounts_email(&text)
     }
 
     pub async fn list_chats(
@@ -385,17 +510,32 @@ impl GeminiSyncClient {
     ) -> Result<ChatDocument, CoreError> {
         let clean_ext = external_id.strip_prefix("c_").unwrap_or(external_id);
         let payload = json!([format!("c_{clean_ext}"), 100, null, 1, [1], [4], null, 1]);
-        let raw_text = self.post_batchexecute("hNvQHb", &payload, tokens).await?;
-        let frames = parse_batchexecute_response(&raw_text);
 
-        let h_frame = frames
-            .into_iter()
-            .find(|f| f.rpc_id == "hNvQHb" && !f.payload.is_null())
-            .ok_or_else(|| {
-                CoreError::Sync(format!("Пустой или отсутствующий ответ hNvQHb для чата {clean_ext}"))
-            })?;
+        for attempt in 0..2 {
+            let raw_text = self.post_batchexecute("hNvQHb", &payload, tokens).await?;
+            let frames = parse_batchexecute_response(&raw_text);
 
-        parse_gemini_h_nv_q_hb(clean_ext, title, &h_frame.payload, index_map, Utc::now())
+            if let Some(h_frame) = frames
+                .into_iter()
+                .find(|f| f.rpc_id == "hNvQHb" && !f.payload.is_null())
+            {
+                return parse_gemini_h_nv_q_hb(
+                    clean_ext,
+                    title,
+                    &h_frame.payload,
+                    index_map,
+                    Utc::now(),
+                );
+            }
+
+            if attempt == 0 {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+            }
+        }
+
+        Err(CoreError::Sync(format!(
+            "Пустой или отсутствующий ответ hNvQHb для чата {clean_ext}"
+        )))
     }
 
     pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
@@ -477,6 +617,14 @@ impl GeminiSyncClient {
         let mut backoff_ms = 2000u64;
 
         for attempt in 0..6 {
+            let now_ms = Self::now_epoch_ms();
+            let until_ms = self
+                .rate_limit_until_ms
+                .load(std::sync::atomic::Ordering::Acquire);
+            if until_ms > now_ms {
+                tokio::time::sleep(Duration::from_millis((until_ms - now_ms).min(60_000))).await;
+            }
+
             let url = build_batchexecute_url(rpc_id, tokens, self.next_req_id());
             let resp = self
                 .http
@@ -490,6 +638,7 @@ impl GeminiSyncClient {
                 .await?;
 
             let status = resp.status();
+            let final_url = resp.url().to_string();
             if status.as_u16() == 429 && attempt < 5 {
                 let retry_after_ms = resp
                     .headers()
@@ -499,10 +648,19 @@ impl GeminiSyncClient {
                     .map(|secs| secs * 1000)
                     .unwrap_or(backoff_ms);
                 let wait_ms = retry_after_ms.max(backoff_ms).min(60_000);
+                let cooldown_target = Self::now_epoch_ms().saturating_add(wait_ms);
+                self.rate_limit_until_ms
+                    .fetch_max(cooldown_target, std::sync::atomic::Ordering::AcqRel);
                 warn!(rpc_id, attempt, wait_ms, "Gemini returned 429, backing off");
                 tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                 backoff_ms = (backoff_ms * 2).min(32_000);
                 continue;
+            }
+            if status.as_u16() == 429 {
+                return Err(CoreError::Auth(
+                    "Google требует пройти капчу или ограничил запросы (HTTP 429). Нажмите «Обновить вход» у этого аккаунта в Настройках, пройдите капчу и повторите синхронизацию."
+                        .to_string(),
+                ));
             }
             if status.as_u16() == 401 || status.as_u16() == 403 {
                 return Err(CoreError::Auth(
@@ -515,11 +673,47 @@ impl GeminiSyncClient {
                 )));
             }
 
-            return Ok(resp.text().await?);
+            let text = resp.text().await?;
+            if is_captcha_challenge(&final_url, &text) {
+                return Err(CoreError::Auth(
+                    "Google требует пройти капчу. Нажмите «Обновить вход» у этого аккаунта в Настройках, пройдите проверку в окне и повторите синхронизацию."
+                        .to_string(),
+                ));
+            }
+            return Ok(text);
         }
 
-        Err(CoreError::Sync(format!(
-            "Превышен лимит повторов (429) для RPC {rpc_id}"
-        )))
+        Err(CoreError::Auth(
+            "Google требует пройти капчу или ограничил запросы (HTTP 429). Нажмите «Обновить вход» у этого аккаунта в Настройках, пройдите капчу и повторите синхронизацию."
+                .to_string(),
+        ))
     }
+}
+
+pub fn is_captcha_challenge(url: &str, body: &str) -> bool {
+    let url_l = url.to_ascii_lowercase();
+    if url_l.contains("/sorry/") || url_l.contains("signin/challenge") {
+        return true;
+    }
+    let trimmed = body.trim_start();
+    if trimmed.starts_with('<') {
+        let lower = body.to_ascii_lowercase();
+        if lower.contains("/sorry/")
+            || lower.contains("g-recaptcha")
+            || lower.contains("recaptcha/api")
+            || lower.contains("unusual traffic")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Best-effort detection of the signed-in Google account email from cookies (bounded to 8 seconds).
+pub async fn detect_google_account_email(cookie_header: &str) -> Option<String> {
+    let client = GeminiSyncClient::new(cookie_header).ok()?;
+    tokio::time::timeout(Duration::from_secs(8), client.fetch_account_email())
+        .await
+        .ok()
+        .flatten()
 }
