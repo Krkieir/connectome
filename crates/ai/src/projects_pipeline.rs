@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use connectome_index::{
-    ChatPassport, CreateProjectInput, IndexDb, Project, ProjectLinkSource, ProjectStatus,
-    ProjectSummary, UpdateProjectInput, assign_chat_to_project, compute_entity_idf,
-    cosine_similarity, create_project, dedup_strings_preserve_order, find_manual_project_for_chat,
-    get_chat_header_for_passport, get_chat_passport, list_all_chat_passports,
-    list_chats_needing_passport, list_pending_passport_embedding_chats,
+    CURRENT_PASSPORT_VERSION, ChatPassport, ChatPassportFacet, CreateProjectInput, FacetKind,
+    IndexDb, Project, ProjectKind, ProjectLinkRole, ProjectLinkSource, ProjectStatus,
+    ProjectSummary, UpdateProjectInput, assign_chat_to_project, clear_auto_project_assignments,
+    compute_entity_idf, cosine_similarity, create_project, dedup_strings_preserve_order,
+    find_manual_project_for_chat, get_chat_header_for_passport, get_chat_passport,
+    list_all_chat_passports, list_chats_needing_passport, list_pending_passport_embedding_chats,
     list_pending_project_embeddings, list_projects, load_active_messages_for_ai,
     load_all_chat_passport_embeddings, load_all_project_embeddings, load_chat_dates_map,
     mark_chat_one_off, merge_projects, now_unix_secs, parse_rfc3339_unix_secs, temporal_burst,
@@ -31,13 +32,19 @@ pub struct SynthesizeProjectsRequest {
 }
 
 fn default_batch_size() -> usize {
-    60
+    35
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProposedNewProject {
     pub temp_id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: ProjectKind,
     pub summary: String,
     #[serde(default)]
     pub status: ProjectStatus,
@@ -53,6 +60,8 @@ pub struct ProposedProjectUpdate {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    pub kind: Option<ProjectKind>,
+    #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
     pub add_anchors: Vec<String>,
@@ -65,6 +74,10 @@ pub struct ProposedChatAssignment {
     pub chat_id: String,
     /// Either an existing `projects.id` or a `temp_id` from `new_projects`.
     pub project_ref: String,
+    #[serde(default)]
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
     #[serde(default = "default_confidence")]
     pub confidence: f64,
     #[serde(default)]
@@ -104,6 +117,8 @@ pub struct ApplySynthesisRequest {
     pub plan: ProjectSynthesisPreview,
     #[serde(default)]
     pub apply_merges: bool,
+    #[serde(default = "default_true")]
+    pub replace_auto_assignments: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -128,9 +143,20 @@ pub enum RouteDecision {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteAssignedLink {
+    pub project_id: String,
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
+    pub confidence: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RouteChatResult {
     pub chat_id: String,
     pub assigned_project_id: Option<String>,
+    #[serde(default)]
+    pub assigned_links: Vec<RouteAssignedLink>,
     pub confidence: f64,
     pub decision: RouteDecision,
     pub reason: String,
@@ -146,10 +172,12 @@ pub struct ProjectCandidateScore {
     pub temporal_score: f64,
 }
 
-/// Pass 1 (Map): extracts compact `ChatPassport`s for chats without a passport or with a changed `content_hash`.
+/// Pass 1 (Map): extracts multi-layer `ChatPassport`s (v2, with `facets`) for chats without a
+/// passport, with a changed `content_hash`, with `passport_version < 2`, or all chats when `force = true`.
 pub async fn extract_chat_passports<F>(
     config: &AiConfig,
     db: &IndexDb,
+    force: bool,
     mut on_progress: F,
 ) -> Result<ExtractPassportsReport, AiError>
 where
@@ -158,7 +186,7 @@ where
     let (profile, model) = config.resolve_fast_target()?;
     let client = LlmClient::new(profile.clone())?;
 
-    let pending = list_chats_needing_passport(db, 5000)?;
+    let pending = list_chats_needing_passport(db, 5000, force)?;
     let total_pending = pending.len();
     let mut processed = 0usize;
     let mut skipped = 0usize;
@@ -188,7 +216,7 @@ where
                 },
             ],
             temperature: Some(0.1),
-            max_tokens: Some(260),
+            max_tokens: Some(1200),
             json_mode: true,
         };
 
@@ -244,7 +272,7 @@ pub async fn preview_project_synthesis(
 
     let existing_projects = list_projects(db)?;
     let chat_dates = load_chat_dates_map(db)?;
-    let batch_size = req.batch_size.clamp(10, 120);
+    let batch_size = req.batch_size.clamp(10, 60);
 
     let mut accumulated = ProjectSynthesisPreview {
         model: model.clone(),
@@ -266,7 +294,7 @@ pub async fn preview_project_synthesis(
                 },
             ],
             temperature: Some(0.15),
-            max_tokens: Some(4096),
+            max_tokens: Some(10_000),
             json_mode: true,
         };
         let resp = client.complete(&llm_req).await?;
@@ -287,7 +315,11 @@ pub fn apply_project_synthesis(
     let mut temp_to_real: HashMap<String, String> = HashMap::new();
     let mut touched_projects: HashSet<String> = HashSet::new();
 
-    // 1. Create proposed new projects (is_manual = false)
+    if req.replace_auto_assignments {
+        clear_auto_project_assignments(db)?;
+    }
+
+    // 1. Create proposed new projects/spheres/states (is_manual = false)
     for np in &req.plan.new_projects {
         if np.name.trim().is_empty() {
             continue;
@@ -297,6 +329,7 @@ pub fn apply_project_synthesis(
             &CreateProjectInput {
                 id: None,
                 name: np.name.clone(),
+                kind: np.kind,
                 summary: np.summary.clone(),
                 status: np.status,
                 anchors: np.anchors.clone(),
@@ -309,7 +342,7 @@ pub fn apply_project_synthesis(
         report.created_projects.push(created);
     }
 
-    // 2. Apply project updates (never overwrite name/summary of manual projects)
+    // 2. Apply project updates (never overwrite name/summary/kind of manual projects)
     let existing_map: HashMap<String, ProjectSummary> = list_projects(db)?
         .into_iter()
         .map(|p| (p.id.clone(), p))
@@ -347,6 +380,7 @@ pub fn apply_project_synthesis(
                 &upd.project_id,
                 &UpdateProjectInput {
                     name: upd.name.clone(),
+                    kind: upd.kind,
                     summary: upd.summary.clone(),
                     anchors: Some(merged_anchors),
                     domains: Some(merged_domains),
@@ -359,30 +393,43 @@ pub fn apply_project_synthesis(
         }
     }
 
-    // 3. Apply chat assignments, strictly respecting is_manual = 1
+    // 3. Apply multi-layer chat assignments (primary + facet), strictly respecting is_manual = 1
+    let mut assigned_chat_ids: HashSet<String> = HashSet::new();
     for assign in &req.plan.chat_assignments {
         let resolved_project_id = temp_to_real
             .get(&assign.project_ref)
             .cloned()
             .unwrap_or_else(|| assign.project_ref.clone());
 
-        if find_manual_project_for_chat(db, &assign.chat_id)?.is_some() {
-            report.skipped_manual_chats += 1;
-            continue;
-        }
-        if assign_chat_to_project(
+        let note = assign
+            .context_note
+            .as_deref()
+            .or(assign.reason.as_deref());
+
+        let applied = assign_chat_to_project(
             db,
             &assign.chat_id,
             &resolved_project_id,
             assign.confidence,
             ProjectLinkSource::Reduce,
-        )? {
+            assign.role,
+            note,
+        )?;
+        if applied {
             report.assigned_chats += 1;
+            assigned_chat_ids.insert(assign.chat_id.clone());
+        } else if assign.role == ProjectLinkRole::Primary
+            && find_manual_project_for_chat(db, &assign.chat_id)?.is_some()
+        {
+            report.skipped_manual_chats += 1;
         }
     }
 
-    // 4. Mark one-off chats (only if they don't have manual pins)
+    // 4. Mark one-off chats (only if unassigned in this plan and without manual pins)
     for chat_id in &req.plan.one_off_chat_ids {
+        if assigned_chat_ids.contains(chat_id) {
+            continue;
+        }
         if find_manual_project_for_chat(db, chat_id)?.is_some() {
             report.skipped_manual_chats += 1;
             continue;
@@ -407,8 +454,8 @@ pub fn apply_project_synthesis(
     Ok(report)
 }
 
-/// Incrementally routes a single chat to an existing project (or Inbox / OneOff).
-/// Respects existing `is_manual = 1` pins.
+/// Incrementally routes a single chat to a `primary` contour plus any matching `facet`
+/// contours (including `state` layers) with `context_note`. Respects `is_manual = 1` pins.
 pub async fn route_chat_to_project(
     config: &AiConfig,
     db: &IndexDb,
@@ -418,23 +465,30 @@ pub async fn route_chat_to_project(
     if let Some(manual_pid) = find_manual_project_for_chat(db, chat_id)? {
         return Ok(RouteChatResult {
             chat_id: chat_id.to_string(),
-            assigned_project_id: Some(manual_pid),
+            assigned_project_id: Some(manual_pid.clone()),
+            assigned_links: vec![RouteAssignedLink {
+                project_id: manual_pid,
+                role: ProjectLinkRole::Primary,
+                context_note: None,
+                confidence: 1.0,
+            }],
             confidence: 1.0,
             decision: RouteDecision::PreservedManual,
             reason: "Chat has a manual project pin".to_string(),
         });
     }
 
-    // Ensure passport exists for chat
+    // Ensure v2 passport exists for chat
     let passport = match get_chat_passport(db, chat_id)? {
-        Some(p) => p,
-        None => extract_single_passport(config, db, chat_id).await?,
+        Some(p) if p.passport_version >= CURRENT_PASSPORT_VERSION => p,
+        _ => extract_single_passport(config, db, chat_id).await?,
     };
 
-    if passport.is_one_off {
+    if passport.is_one_off && !has_meaningful_facet(&passport.facets) {
         return Ok(RouteChatResult {
             chat_id: chat_id.to_string(),
             assigned_project_id: None,
+            assigned_links: Vec::new(),
             confidence: 1.0,
             decision: RouteDecision::OneOff,
             reason: "Passport marked as one-off".to_string(),
@@ -446,9 +500,10 @@ pub async fn route_chat_to_project(
         return Ok(RouteChatResult {
             chat_id: chat_id.to_string(),
             assigned_project_id: None,
+            assigned_links: Vec::new(),
             confidence: 0.0,
             decision: RouteDecision::Inbox,
-            reason: "No existing projects yet".to_string(),
+            reason: "No existing contours yet".to_string(),
         });
     }
 
@@ -470,97 +525,187 @@ pub async fn route_chat_to_project(
         return Ok(RouteChatResult {
             chat_id: chat_id.to_string(),
             assigned_project_id: None,
+            assigned_links: Vec::new(),
             confidence: 0.0,
             decision: RouteDecision::Inbox,
-            reason: "No candidate projects".to_string(),
+            reason: "No candidate contours".to_string(),
         });
     };
     let second_score = candidates.get(1).map(|c| c.score).unwrap_or(0.0);
 
-    // High confidence auto-assign
+    // High confidence auto-assign (primary) + state/facet heuristic
     if top.score >= 0.72 && (top.score - second_score) >= 0.12 {
+        let mut links = Vec::new();
         assign_chat_to_project(
             db,
             chat_id,
             &top.project_id,
             top.score,
             ProjectLinkSource::Incremental,
+            ProjectLinkRole::Primary,
+            Some(&passport.intent),
         )?;
+        links.push(RouteAssignedLink {
+            project_id: top.project_id.clone(),
+            role: ProjectLinkRole::Primary,
+            context_note: Some(passport.intent.clone()),
+            confidence: top.score,
+        });
         return Ok(RouteChatResult {
             chat_id: chat_id.to_string(),
             assigned_project_id: Some(top.project_id.clone()),
+            assigned_links: links,
             confidence: top.score,
             decision: RouteDecision::AutoAssigned,
             reason: format!("High-confidence local match ({:.2})", top.score),
         });
     }
 
-    // Borderline zone: fast LLM matching against top-5 candidates
-    if top.score >= 0.30
-        && let Ok((profile, model)) = config.resolve_fast_target()
-        && let Ok(client) = LlmClient::new(profile.clone())
-    {
-        let top5: Vec<&ProjectCandidateScore> = candidates.iter().take(5).collect();
-        let prompt = build_route_llm_prompt(&passport, &top5, &projects);
-        let llm_req = LlmRequest {
-            model,
-            messages: vec![
-                ChatMessage {
-                    role: "system".to_string(),
-                    content: ROUTE_SYSTEM_PROMPT.to_string(),
-                },
-                ChatMessage {
-                    role: "user".to_string(),
-                    content: prompt,
-                },
-            ],
-            temperature: Some(0.1),
-            max_tokens: Some(150),
-            json_mode: true,
-        };
-        if let Ok(resp) = client.complete(&llm_req).await
-            && let Some(val) = parse_json_lenient(&resp.content)
+    // Borderline zone or multi-facet matching: LLM matching against top-8 candidates
+    if top.score >= 0.25 || passport.facets.len() > 1 {
+        if let Ok((profile, model)) = config.resolve_fast_target()
+            && let Ok(client) = LlmClient::new(profile.clone())
         {
-            let pid_opt = val
-                .get("project_id")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && *s != "null" && *s != "none");
-            let reason = val
-                .get("reason")
-                .and_then(|v| v.as_str())
-                .unwrap_or("LLM borderline match")
-                .to_string();
-            let is_one_off = val
-                .get("is_one_off")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-
-            if let Some(pid) = pid_opt
-                && projects.iter().any(|p| p.id == pid)
+            let top8: Vec<&ProjectCandidateScore> = candidates.iter().take(8).collect();
+            let prompt = build_route_llm_prompt(&passport, &top8, &projects);
+            let llm_req = LlmRequest {
+                model,
+                messages: vec![
+                    ChatMessage {
+                        role: "system".to_string(),
+                        content: ROUTE_SYSTEM_PROMPT.to_string(),
+                    },
+                    ChatMessage {
+                        role: "user".to_string(),
+                        content: prompt,
+                    },
+                ],
+                temperature: Some(0.1),
+                max_tokens: Some(400),
+                json_mode: true,
+            };
+            if let Ok(resp) = client.complete(&llm_req).await
+                && let Some(val) = parse_json_lenient(&resp.content)
             {
-                let conf = val
-                    .get("confidence")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.75)
-                    .clamp(0.0, 1.0);
-                assign_chat_to_project(db, chat_id, pid, conf, ProjectLinkSource::Incremental)?;
-                return Ok(RouteChatResult {
-                    chat_id: chat_id.to_string(),
-                    assigned_project_id: Some(pid.to_string()),
-                    confidence: conf,
-                    decision: RouteDecision::LlmMatched,
-                    reason,
-                });
-            } else if is_one_off {
-                mark_chat_one_off(db, chat_id)?;
-                return Ok(RouteChatResult {
-                    chat_id: chat_id.to_string(),
-                    assigned_project_id: None,
-                    confidence: 0.8,
-                    decision: RouteDecision::OneOff,
-                    reason,
-                });
+                let mut links: Vec<RouteAssignedLink> = Vec::new();
+                if let Some(arr) = val.get("assignments").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let Some(pid) = item.get("project_id").and_then(|v| v.as_str()).map(str::trim) else {
+                            continue;
+                        };
+                        if !projects.iter().any(|p| p.id == pid) {
+                            continue;
+                        }
+                        let role = match item.get("role").and_then(|v| v.as_str()) {
+                            Some("facet") => ProjectLinkRole::Facet,
+                            _ => ProjectLinkRole::Primary,
+                        };
+                        let note = item
+                            .get("context_note")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string);
+                        let conf = item
+                            .get("confidence")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.75)
+                            .clamp(0.0, 1.0);
+                        if assign_chat_to_project(
+                            db,
+                            chat_id,
+                            pid,
+                            conf,
+                            ProjectLinkSource::Incremental,
+                            role,
+                            note.as_deref(),
+                        )? {
+                            links.push(RouteAssignedLink {
+                                project_id: pid.to_string(),
+                                role,
+                                context_note: note,
+                                confidence: conf,
+                            });
+                        }
+                    }
+                }
+                if !links.is_empty() {
+                    let primary = links
+                        .iter()
+                        .find(|l| l.role == ProjectLinkRole::Primary)
+                        .unwrap_or(&links[0]);
+                    let reason = val
+                        .get("reason")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("LLM multi-layer match")
+                        .to_string();
+                    return Ok(RouteChatResult {
+                        chat_id: chat_id.to_string(),
+                        assigned_project_id: Some(primary.project_id.clone()),
+                        confidence: primary.confidence,
+                        assigned_links: links,
+                        decision: RouteDecision::LlmMatched,
+                        reason,
+                    });
+                }
+
+                // Fallback: legacy single project_id response
+                let pid_opt = val
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && *s != "null" && *s != "none");
+                let reason = val
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("LLM borderline match")
+                    .to_string();
+                let is_one_off = val
+                    .get("is_one_off")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+
+                if let Some(pid) = pid_opt
+                    && projects.iter().any(|p| p.id == pid)
+                {
+                    let conf = val
+                        .get("confidence")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.75)
+                        .clamp(0.0, 1.0);
+                    assign_chat_to_project(
+                        db,
+                        chat_id,
+                        pid,
+                        conf,
+                        ProjectLinkSource::Incremental,
+                        ProjectLinkRole::Primary,
+                        Some(&reason),
+                    )?;
+                    return Ok(RouteChatResult {
+                        chat_id: chat_id.to_string(),
+                        assigned_project_id: Some(pid.to_string()),
+                        assigned_links: vec![RouteAssignedLink {
+                            project_id: pid.to_string(),
+                            role: ProjectLinkRole::Primary,
+                            context_note: Some(reason.clone()),
+                            confidence: conf,
+                        }],
+                        confidence: conf,
+                        decision: RouteDecision::LlmMatched,
+                        reason,
+                    });
+                } else if is_one_off && !has_meaningful_facet(&passport.facets) {
+                    mark_chat_one_off(db, chat_id)?;
+                    return Ok(RouteChatResult {
+                        chat_id: chat_id.to_string(),
+                        assigned_project_id: None,
+                        assigned_links: Vec::new(),
+                        confidence: 0.8,
+                        decision: RouteDecision::OneOff,
+                        reason,
+                    });
+                }
             }
         }
     }
@@ -568,6 +713,7 @@ pub async fn route_chat_to_project(
     Ok(RouteChatResult {
         chat_id: chat_id.to_string(),
         assigned_project_id: None,
+        assigned_links: Vec::new(),
         confidence: top.score,
         decision: RouteDecision::Inbox,
         reason: format!("Low match ({:.2}), left in Inbox", top.score),
@@ -716,7 +862,7 @@ pub async fn refresh_passport_and_project_embeddings(
     Ok(())
 }
 
-/// Parses the strict JSON output of Pass 1 (Map) into a `ChatPassport`.
+/// Parses the JSON output of Pass 1 (Map v2) into a multi-layer `ChatPassport`.
 pub fn parse_passport_json(
     chat_id: &str,
     content_hash: &str,
@@ -724,33 +870,130 @@ pub fn parse_passport_json(
 ) -> Result<ChatPassport, AiError> {
     let val = parse_json_lenient(raw)
         .ok_or_else(|| AiError::Config("Model did not return valid passport JSON".into()))?;
-    let intent = val
+
+    let mut facets: Vec<ChatPassportFacet> = Vec::new();
+    if let Some(arr) = val.get("facets").and_then(|v| v.as_array()) {
+        for item in arr {
+            let topic = item
+                .get("topic")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let summary = item
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if topic.is_empty() && summary.is_empty() {
+                continue;
+            }
+            let kind = match item.get("kind").and_then(|v| v.as_str()).map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("sphere") => FacetKind::Sphere,
+                Some("state") => FacetKind::State,
+                Some("one_off") => FacetKind::OneOff,
+                _ => FacetKind::Project,
+            };
+            let emotional_tone = item
+                .get("emotional_tone")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "null")
+                .map(ToString::to_string);
+            facets.push(ChatPassportFacet {
+                kind,
+                topic: if topic.is_empty() {
+                    summary.chars().take(60).collect()
+                } else {
+                    topic.to_string()
+                },
+                summary: summary.to_string(),
+                signals: parse_str_array(item.get("signals")),
+                emotional_tone,
+            });
+        }
+    }
+
+    let intent_raw = val
         .get("intent")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AiError::Config("Passport JSON missing non-empty 'intent'".into()))?
-        .to_string();
+        .map(ToString::to_string);
+    let intent = intent_raw
+        .or_else(|| {
+            facets
+                .first()
+                .map(|f| {
+                    if !f.summary.is_empty() {
+                        f.summary.clone()
+                    } else {
+                        f.topic.clone()
+                    }
+                })
+        })
+        .ok_or_else(|| AiError::Config("Passport JSON missing non-empty 'intent' or 'facets'".into()))?;
+
     let project_hint = val
         .get("project_hint")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "null")
-        .map(ToString::to_string);
+        .map(ToString::to_string)
+        .or_else(|| {
+            facets
+                .iter()
+                .find(|f| f.kind == FacetKind::Project)
+                .map(|f| f.topic.clone())
+        });
+
+    let mut artifacts = parse_str_array(val.get("artifacts"));
+    if artifacts.is_empty() {
+        for f in &facets {
+            artifacts.extend(f.signals.iter().cloned());
+        }
+    }
+    let artifacts = dedup_strings_preserve_order(artifacts);
+
+    let mut domains = parse_str_array(val.get("domains"));
+    if domains.is_empty() {
+        for f in &facets {
+            domains.push(f.kind.as_str().to_string());
+        }
+    }
+    let domains = dedup_strings_preserve_order(domains);
+
+    let raw_one_off = val
+        .get("is_one_off")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // Hard safeguard: never treat a chat with meaningful project/sphere/state facets as one-off.
+    let is_one_off = if has_meaningful_facet(&facets) {
+        false
+    } else {
+        raw_one_off
+    };
 
     Ok(ChatPassport {
         chat_id: chat_id.to_string(),
         content_hash: content_hash.to_string(),
+        passport_version: CURRENT_PASSPORT_VERSION,
         intent,
         project_hint,
-        artifacts: parse_str_array(val.get("artifacts")),
-        domains: parse_str_array(val.get("domains")),
+        artifacts,
+        domains,
         continuations: parse_str_array(val.get("continuations")),
-        is_one_off: val
-            .get("is_one_off")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+        facets,
+        is_one_off,
         updated_at: now_unix_secs(),
+    })
+}
+
+fn has_meaningful_facet(facets: &[ChatPassportFacet]) -> bool {
+    facets.iter().any(|f| {
+        matches!(
+            f.kind,
+            FacetKind::Project | FacetKind::Sphere | FacetKind::State
+        )
     })
 }
 
@@ -790,7 +1033,7 @@ async fn extract_single_passport(
             },
         ],
         temperature: Some(0.1),
-        max_tokens: Some(260),
+        max_tokens: Some(1200),
         json_mode: true,
     };
     let resp = client.complete(&req).await?;
@@ -799,22 +1042,100 @@ async fn extract_single_passport(
     Ok(passport)
 }
 
-fn build_compact_transcript(
+const TRANSCRIPT_MAX_CHARS: usize = 16_000;
+const TRANSCRIPT_USER_BUDGET_RATIO: f64 = 0.75;
+
+/// Builds a rich transcript up to ~16,000 chars that preserves ALL user messages across the
+/// full length of the chat (beginning, middle, end), while keeping assistant replies compact
+/// and stripping bulky fenced code blocks.
+pub fn build_compact_transcript(
     title: &str,
     messages: &[connectome_index::AiChatMessageRow],
 ) -> String {
     let mut buf = format!("Title: {title}\n");
-    for msg in messages.iter().take(6) {
-        let snippet: String = msg.content_md.chars().take(450).collect();
-        buf.push_str(&format!("[{}]: {}\n", msg.role, snippet));
+    if messages.is_empty() {
+        return buf;
     }
-    if messages.len() > 6
-        && let Some(last) = messages.last()
-    {
-        let snippet: String = last.content_md.chars().take(450).collect();
-        buf.push_str(&format!("...[{}]: {}\n", last.role, snippet));
+
+    let user_count = messages.iter().filter(|m| m.role == "user").count();
+    let assistant_count = messages.len().saturating_sub(user_count);
+
+    let remaining = TRANSCRIPT_MAX_CHARS.saturating_sub(buf.len());
+    let user_budget = ((remaining as f64) * TRANSCRIPT_USER_BUDGET_RATIO) as usize;
+    let assistant_budget = remaining.saturating_sub(user_budget);
+
+    let per_user_cap = if user_count > 0 {
+        (user_budget / user_count).clamp(80, 1800)
+    } else {
+        0
+    };
+    let per_assistant_cap = if assistant_count > 0 {
+        (assistant_budget / assistant_count).clamp(60, 420)
+    } else {
+        0
+    };
+
+    for (idx, msg) in messages.iter().enumerate() {
+        if buf.len() >= TRANSCRIPT_MAX_CHARS {
+            break;
+        }
+        let is_user = msg.role == "user";
+        let cap = if is_user {
+            per_user_cap
+        } else {
+            per_assistant_cap
+        };
+        let cleaned = if is_user {
+            msg.content_md.trim().to_string()
+        } else {
+            strip_code_blocks(&msg.content_md)
+        };
+        let snippet = truncate_chars_with_ellipsis(&cleaned, cap);
+        let line = format!("#{idx} [{}]: {snippet}\n", msg.role);
+        buf.push_str(&line);
     }
     buf
+}
+
+fn strip_code_blocks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len().min(512));
+    let mut in_fence = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            if !in_fence {
+                out.push_str("[code block] ");
+            }
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence {
+            out.push_str(line.trim());
+            out.push(' ');
+        }
+    }
+    out.trim().to_string()
+}
+
+fn truncate_chars_with_ellipsis(text: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    if max_chars <= 20 {
+        return text.chars().take(max_chars).collect();
+    }
+    let head_len = (max_chars * 2) / 3;
+    let tail_len = max_chars.saturating_sub(head_len + 3);
+    let head: String = text.chars().take(head_len).collect();
+    let tail: String = text
+        .chars()
+        .skip(total.saturating_sub(tail_len))
+        .collect();
+    format!("{head}…{tail}")
 }
 
 fn build_reduce_prompt(
@@ -823,49 +1144,89 @@ fn build_reduce_prompt(
     existing_projects: &[ProjectSummary],
     accumulated: &ProjectSynthesisPreview,
 ) -> String {
-    let mut out = String::from("Existing confirmed projects:\n");
+    let mut out = String::from("Existing confirmed contours:\n");
     for p in existing_projects {
         out.push_str(&format!(
-            "- id={} | name={} | status={} | anchors={:?} | summary={}\n",
-            p.id, p.name, p.status.as_str(), p.anchors, p.summary
+            "- id={} | kind={} | name={} | status={} | anchors={:?} | summary={}\n",
+            p.id,
+            p.kind.as_str(),
+            p.name,
+            p.status.as_str(),
+            p.anchors,
+            p.summary
         ));
     }
     if !accumulated.new_projects.is_empty() {
-        out.push_str("\nProposed projects from previous batches:\n");
+        out.push_str("\nProposed contours from previous batches:\n");
         for p in &accumulated.new_projects {
             out.push_str(&format!(
-                "- temp_id={} | name={} | anchors={:?} | summary={}\n",
-                p.temp_id, p.name, p.anchors, p.summary
+                "- temp_id={} | kind={} | name={} | status={} | anchors={:?} | summary={}\n",
+                p.temp_id,
+                p.kind.as_str(),
+                p.name,
+                p.status.as_str(),
+                p.anchors,
+                p.summary
             ));
         }
     }
-    out.push_str("\nChat passports batch:\n");
+    out.push_str("\nChat passports batch (multi-layer):\n");
     for cp in batch {
         let date = chat_dates.get(&cp.chat_id).map(|s| s.as_str()).unwrap_or("");
         out.push_str(&format!(
             "- chat_id={} | date={} | intent={} | hint={:?} | artifacts={:?} | domains={:?} | one_off={}\n",
             cp.chat_id, date, cp.intent, cp.project_hint, cp.artifacts, cp.domains, cp.is_one_off
         ));
+        for f in &cp.facets {
+            let tone = f
+                .emotional_tone
+                .as_deref()
+                .map(|t| format!(" | tone={t}"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "    * facet kind={} | topic={} | summary={} | signals={:?}{tone}\n",
+                f.kind.as_str(),
+                f.topic,
+                f.summary,
+                f.signals
+            ));
+        }
     }
     out
 }
 
 fn build_route_llm_prompt(
     passport: &ChatPassport,
-    top5: &[&ProjectCandidateScore],
+    top_candidates: &[&ProjectCandidateScore],
     projects: &[ProjectSummary],
 ) -> String {
     let proj_map: HashMap<&str, &ProjectSummary> =
         projects.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut out = format!(
-        "New chat passport:\nintent={}\nhint={:?}\nartifacts={:?}\ndomains={:?}\n\nCandidate projects:\n",
+        "New chat passport:\nintent={}\nhint={:?}\nartifacts={:?}\ndomains={:?}\n",
         passport.intent, passport.project_hint, passport.artifacts, passport.domains
     );
-    for c in top5 {
+    for f in &passport.facets {
+        out.push_str(&format!(
+            "facet[{}]: {} — {} (signals={:?}, tone={:?})\n",
+            f.kind.as_str(),
+            f.topic,
+            f.summary,
+            f.signals,
+            f.emotional_tone
+        ));
+    }
+    out.push_str("\nCandidate contours:\n");
+    for c in top_candidates {
         if let Some(p) = proj_map.get(c.project_id.as_str()) {
             out.push_str(&format!(
-                "- id={} | name={} | score={:.2} | anchors={:?} | summary={}\n",
-                p.id, p.name, c.score, p.anchors, p.summary
+                "- id={} | kind={} | name={} | score={:.2} | anchors={:?} | summary={}\n",
+                p.id,
+                p.kind.as_str(),
+                p.name,
+                c.score,
+                p.anchors,
+                p.summary
             ));
         }
     }
@@ -933,32 +1294,63 @@ fn jaccard_tokens(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
     if union <= 0.0 { 0.0 } else { inter / union }
 }
 
-const PASSPORT_SYSTEM_PROMPT: &str = r#"You extract a compact structured passport for a chat transcript.
-Return ONLY valid JSON (no markdown, no commentary) with keys:
+const PASSPORT_SYSTEM_PROMPT: &str = r#"You extract a rich multi-layer structured passport for a chat transcript.
+Always read the ENTIRE transcript (beginning, middle, AND end).
+Rules:
+1. Extract 1 to 4 independent `facets` covering distinct themes/layers:
+   - `project`: concrete project, build, app, repo, hardware device, or dedicated initiative.
+   - `sphere`: ongoing life/study/hobby/research/admin/document domain.
+   - `state`: inner/psychological/emotional/health layer (fatigue, burnout, procrastination, anxiety, self-doubt, sleep/routine issues, motivation, excitement, reflection about future/relationships) — extract it EVEN IF 90% of the chat is technical or academic!
+   - `one_off`: trivial standalone lookup/translation/calculation (1–3 short turns).
+2. If the topic shifts in the middle or end of a long chat, capture EACH topic as a separate facet (never lose the first topic because of the last one or vice versa).
+3. STRICT `is_one_off` rule: set `is_one_off: true` ONLY for trivial 1–3 turn reference lookups, translations, or quick calculations. NEVER mark meaningful study, health, sleep, psychology, career, self-reflection, long discussions, or recurring interests as `is_one_off`.
+4. Write `intent`, `topic`, `summary`, and `emotional_tone` in Russian.
+Return ONLY valid JSON (no markdown, no commentary):
 {
-  "intent": "1 short sentence describing what problem was solved",
-  "project_hint": "project/initiative name if obvious, or null",
-  "artifacts": ["repo names, crate names, file paths, hardware boards, custom terms"],
-  "domains": ["broad topics like rust, linux, css, math"],
+  "intent": "1 short sentence describing the primary goal of the chat",
+  "project_hint": "main project/sphere name if obvious, or null",
+  "artifacts": ["repo names, crate names, file paths, hardware boards, models, custom terms"],
+  "domains": ["broad topics like rust, linux, math, psychology, health"],
   "continuations": ["unique IDs, URLs, file paths, or explicit references to past decisions"],
+  "facets": [
+    {
+      "kind": "project | sphere | state | one_off",
+      "topic": "short label (2-5 words)",
+      "summary": "1-2 sentences capturing what happened in this layer",
+      "signals": ["specific entities, symptoms, triggers, or concepts"],
+      "emotional_tone": "optional short label or null"
+    }
+  ],
   "is_one_off": false
 }"#;
 
-const REDUCE_SYSTEM_PROMPT: &str = r#"You synthesize global projects from chat passports.
+const REDUCE_SYSTEM_PROMPT: &str = r#"You synthesize a multi-layer map of life, knowledge, and state contours from chat passports.
+Contour types (`kind`):
+- `project`: concrete projects/builds/software/hardware initiatives (even 2-3 chats if it's a clear dedicated goal). Do NOT create separate projects for tiny one-time purchases; group those into a relevant `sphere`.
+- `sphere`: ongoing life, study, hobby, research, bureaucracy, travel, or everyday domains (`status`: "ongoing" or "active").
+- `state`: cross-cutting inner state contours — psychology, motivation/burnout, sleep/health, self-doubt, career/self-determination (`status`: "ongoing"). Merge similar inner states into cohesive contours instead of duplicating them.
+
 Rules:
-1. Identify distinct global projects (even 2-3 chats if it's a clear dedicated initiative).
-2. Attach single or cross-disciplinary chats to the right project by meaning, anchors, and chronology.
-3. Separate one-off/reference questions into one_off_chat_ids.
-4. Reuse existing project IDs or proposed temp_ids when chats belong to them.
+1. For `state`, write `summary` as a living synthesis of patterns and dynamics (what repeats, triggers, what helps). For `sphere`, describe scope/topics. For `project`, describe goal, stack, and status.
+2. In `chat_assignments`, assign EACH relevant chat to 1 `primary` contour AND any additional `facet` contours (e.g. a secondary topic or a `state` layer surfaced inside a technical/study chat).
+3. Always provide a concise Russian `context_note` (15-25 words) explaining exactly which fragment, decision, or feeling from that chat belongs to that contour.
+4. Reuse existing contour IDs or proposed `temp_id`s whenever a chat belongs to them.
+5. NEVER put chats with meaningful `sphere` or `state` facets into `one_off_chat_ids`.
 Return ONLY valid JSON matching:
 {
-  "new_projects": [{"temp_id": "new_1", "name": "...", "summary": "3-5 sentences", "status": "active", "anchors": [], "domains": []}],
-  "project_updates": [{"project_id": "...", "name": null, "summary": null, "add_anchors": [], "add_domains": []}],
-  "chat_assignments": [{"chat_id": "...", "project_ref": "existing_id_or_temp_id", "confidence": 0.9, "reason": "..."}],
+  "new_projects": [{"temp_id": "new_1", "name": "...", "kind": "project | sphere | state", "summary": "3-5 sentences in Russian", "status": "active | paused | done | ongoing", "anchors": [], "domains": []}],
+  "project_updates": [{"project_id": "...", "name": null, "kind": null, "summary": null, "add_anchors": [], "add_domains": []}],
+  "chat_assignments": [{"chat_id": "...", "project_ref": "existing_id_or_temp_id", "role": "primary | facet", "context_note": "конкретная фраза на русском", "confidence": 0.9, "reason": "..."}],
   "merge_suggestions": [{"source_project_id": "...", "target_project_id": "...", "reason": "..."}],
   "one_off_chat_ids": ["..."]
 }"#;
 
-const ROUTE_SYSTEM_PROMPT: &str = r#"Match a chat passport to one of the candidate projects, or mark as inbox/one-off.
+const ROUTE_SYSTEM_PROMPT: &str = r#"Match a multi-layer chat passport to one `primary` contour and any relevant `facet` contours (including `state` contours).
 Return ONLY valid JSON:
-{"project_id": "candidate_id_or_null", "confidence": 0.0, "is_one_off": false, "reason": "short reason"}"#;
+{
+  "assignments": [
+    {"project_id": "candidate_id", "role": "primary | facet", "context_note": "короткая фраза на русском", "confidence": 0.85}
+  ],
+  "is_one_off": false,
+  "reason": "short reason"
+}"#;

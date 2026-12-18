@@ -7,7 +7,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use crate::embeddings::{cosine_similarity, load_all_chat_passport_embeddings};
-use crate::projects::{ProjectStatus, list_projects, parse_rfc3339_unix_secs};
+use crate::projects::{ProjectKind, ProjectStatus, list_projects, parse_rfc3339_unix_secs};
 use crate::sync::is_ignored_sync_file;
 use crate::{IndexDb, IndexError, normalize_yo};
 
@@ -35,6 +35,7 @@ pub enum EdgeType {
     Manual,
     Tag,
     SameProject,
+    SharedFacet,
     SharedEntity,
     SharedTopic,
     Continuation,
@@ -47,6 +48,7 @@ impl EdgeType {
             Self::Manual => "manual",
             Self::Tag => "tag",
             Self::SameProject => "same_project",
+            Self::SharedFacet => "shared_facet",
             Self::SharedEntity => "shared_entity",
             Self::SharedTopic => "shared_topic",
             Self::Continuation => "continuation",
@@ -84,6 +86,8 @@ pub struct GraphEdge {
 pub struct ProjectNode {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: ProjectKind,
     pub summary: String,
     pub status: ProjectStatus,
     pub anchors: Vec<String>,
@@ -100,6 +104,8 @@ pub struct ProjectEdge {
     pub weight: f64,
     pub shared_anchors: Vec<String>,
     pub shared_domains: Vec<String>,
+    #[serde(default)]
+    pub shared_chat_count: usize,
     pub label: Option<String>,
 }
 
@@ -145,7 +151,8 @@ struct ChatGraphInput {
     artifacts: HashSet<String>,
     domains: HashSet<String>,
     continuations: HashSet<String>,
-    project_ids: HashSet<String>,
+    primary_project_ids: HashSet<String>,
+    facet_project_ids: HashSet<String>,
     passport_vec: Option<Vec<f32>>,
 }
 
@@ -173,13 +180,24 @@ pub fn rebuild_graph_edges(
             }
         }
 
-        let mut chat_projects_map: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut primary_projects_map: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut facet_projects_map: HashMap<String, HashSet<String>> = HashMap::new();
         {
-            let mut stmt = conn.prepare("SELECT chat_id, project_id FROM chat_projects")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut stmt = conn.prepare("SELECT chat_id, project_id, role FROM chat_projects")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
             for row in rows {
-                let (cid, pid) = row?;
-                chat_projects_map.entry(cid).or_default().insert(pid);
+                let (cid, pid, role) = row?;
+                if role == "facet" {
+                    facet_projects_map.entry(cid).or_default().insert(pid);
+                } else {
+                    primary_projects_map.entry(cid).or_default().insert(pid);
+                }
             }
         }
 
@@ -273,7 +291,8 @@ pub fn rebuild_graph_edges(
                             HashSet::new(),
                         )
                     };
-                let project_ids = chat_projects_map.remove(&id).unwrap_or_default();
+                let primary_project_ids = primary_projects_map.remove(&id).unwrap_or_default();
+                let facet_project_ids = facet_projects_map.remove(&id).unwrap_or_default();
                 let passport_vec = passport_embs.get(&id).cloned();
                 inputs.push(ChatGraphInput {
                     chat_id: id,
@@ -284,7 +303,8 @@ pub fn rebuild_graph_edges(
                     artifacts,
                     domains,
                     continuations,
-                    project_ids,
+                    primary_project_ids,
+                    facet_project_ids,
                     passport_vec,
                 });
             }
@@ -344,6 +364,7 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         .map(|p| ProjectNode {
             id: p.id.clone(),
             name: p.name.clone(),
+            kind: p.kind,
             summary: p.summary.clone(),
             status: p.status,
             anchors: p.anchors.clone(),
@@ -353,9 +374,27 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
             last_activity_at: p.last_activity_at,
         })
         .collect();
-    let project_edges = compute_project_edges(&projects);
 
     let conn = db.lock_conn()?;
+
+    let mut chats_by_project: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut projects_by_chat: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, project_id FROM chat_projects
+             ORDER BY CASE WHEN role = 'primary' THEN 0 ELSE 1 END, is_manual DESC, confidence DESC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (cid, pid) = row?;
+            chats_by_project
+                .entry(pid.clone())
+                .or_default()
+                .insert(cid.clone());
+            projects_by_chat.entry(cid).or_default().push(pid);
+        }
+    }
+    let project_edges = compute_project_edges(&projects, &chats_by_project);
 
     let mut tags_by_chat: HashMap<String, Vec<String>> = HashMap::new();
     {
@@ -364,18 +403,6 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         for row in rows {
             let (cid, tag) = row?;
             tags_by_chat.entry(cid).or_default().push(tag);
-        }
-    }
-
-    let mut projects_by_chat: HashMap<String, Vec<String>> = HashMap::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT chat_id, project_id FROM chat_projects ORDER BY is_manual DESC, confidence DESC",
-        )?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        for row in rows {
-            let (cid, pid) = row?;
-            projects_by_chat.entry(cid).or_default().push(pid);
         }
     }
 
@@ -480,6 +507,7 @@ fn parse_edge_type(s: &str) -> EdgeType {
         "manual" => EdgeType::Manual,
         "tag" => EdgeType::Tag,
         "same_project" => EdgeType::SameProject,
+        "shared_facet" => EdgeType::SharedFacet,
         "shared_entity" => EdgeType::SharedEntity,
         "shared_topic" => EdgeType::SharedTopic,
         "continuation" => EdgeType::Continuation,
@@ -614,10 +642,19 @@ fn compute_multifactor_edges(
                     0.85 + 0.15 * (shared_conts.len().min(3) as f64 / 3.0)
                 };
 
-                // Same project
-                let mut shared_projs: Vec<&String> =
-                    a.project_ids.intersection(&b.project_ids).collect();
+                // Same primary project ONLY (prevents shared state facets from collapsing the graph into a star)
+                let mut shared_projs: Vec<&String> = a
+                    .primary_project_ids
+                    .intersection(&b.primary_project_ids)
+                    .collect();
                 shared_projs.sort();
+
+                // Shared facet contours (separate toggleable lens, lower weight)
+                let mut shared_facets: Vec<&String> = a
+                    .facet_project_ids
+                    .intersection(&b.facet_project_ids)
+                    .collect();
+                shared_facets.sort();
 
                 // Domains (minimal weight)
                 let mut shared_doms: Vec<&String> = a.domains.intersection(&b.domains).collect();
@@ -648,6 +685,18 @@ fn compute_multifactor_edges(
                 }
                 if entity_score >= 0.25 {
                     score = score.max((0.35 + 0.55 * entity_score).min(1.0));
+                }
+
+                // Emit separate lower-weight SharedFacet edge if chats share a facet contour
+                if !shared_facets.is_empty() && shared_projs.is_empty() {
+                    let facet_weight = (0.22 + 0.06 * (shared_facets.len().min(3) as f64)).min(0.40);
+                    let lbl = shared_facets
+                        .iter()
+                        .take(2)
+                        .map(|pid| project_names.get(*pid).cloned().unwrap_or_else(|| (*pid).clone()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    candidates.push((j, EdgeType::SharedFacet, facet_weight, Some(lbl)));
                 }
 
                 if score < config.min_similarity {
@@ -742,15 +791,20 @@ fn compute_multifactor_edges(
         .collect()
 }
 
-fn compute_project_edges(projects: &[ProjectNode]) -> Vec<ProjectEdge> {
+fn compute_project_edges(
+    projects: &[ProjectNode],
+    chats_by_project: &HashMap<String, HashSet<String>>,
+) -> Vec<ProjectEdge> {
     let mut edges = Vec::new();
     for i in 0..projects.len() {
         let a = &projects[i];
         let a_anchors: HashSet<String> = a.anchors.iter().map(|s| s.to_lowercase()).collect();
         let a_domains: HashSet<String> = a.domains.iter().map(|s| s.to_lowercase()).collect();
+        let a_chats = chats_by_project.get(&a.id);
         for b in projects.iter().skip(i + 1) {
             let b_anchors: HashSet<String> = b.anchors.iter().map(|s| s.to_lowercase()).collect();
             let b_domains: HashSet<String> = b.domains.iter().map(|s| s.to_lowercase()).collect();
+            let b_chats = chats_by_project.get(&b.id);
 
             let mut shared_anchors: Vec<String> =
                 a_anchors.intersection(&b_anchors).cloned().collect();
@@ -758,12 +812,18 @@ fn compute_project_edges(projects: &[ProjectNode]) -> Vec<ProjectEdge> {
             let mut shared_domains: Vec<String> =
                 a_domains.intersection(&b_domains).cloned().collect();
             shared_domains.sort();
+            let shared_chat_count = match (a_chats, b_chats) {
+                (Some(ac), Some(bc)) => ac.intersection(bc).count(),
+                _ => 0,
+            };
 
-            if shared_anchors.is_empty() && shared_domains.len() < 2 {
+            if shared_chat_count == 0 && shared_anchors.is_empty() && shared_domains.len() < 2 {
                 continue;
             }
 
-            let weight = (0.35 * shared_anchors.len() as f64 + 0.08 * shared_domains.len() as f64)
+            let weight = (0.35 * shared_anchors.len() as f64
+                + 0.08 * shared_domains.len() as f64
+                + 0.25 * (shared_chat_count.min(4) as f64))
                 .min(1.0);
             if weight < 0.15 {
                 continue;
@@ -773,18 +833,22 @@ fn compute_project_edges(projects: &[ProjectNode]) -> Vec<ProjectEdge> {
             } else {
                 (b.id.clone(), a.id.clone())
             };
-            let label_parts: Vec<String> = shared_anchors
+            let mut label_parts: Vec<String> = shared_anchors
                 .iter()
                 .take(3)
                 .cloned()
                 .chain(shared_domains.iter().take(2).cloned())
                 .collect();
+            if shared_chat_count > 0 && label_parts.is_empty() {
+                label_parts.push(format!("{shared_chat_count} общ."));
+            }
             edges.push(ProjectEdge {
                 source_project_id,
                 target_project_id,
                 weight,
                 shared_anchors,
                 shared_domains,
+                shared_chat_count,
                 label: if label_parts.is_empty() {
                     None
                 } else {

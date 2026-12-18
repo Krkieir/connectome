@@ -126,7 +126,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_tags_tag ON chat_tags(tag);
 CREATE TABLE IF NOT EXISTS graph_edges (
     source_chat_id TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
     target_chat_id TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
-    edge_type      TEXT NOT NULL, -- 'semantic' | 'manual' | 'tag' | 'same_project' | 'shared_entity' | 'shared_topic' | 'continuation'
+    edge_type      TEXT NOT NULL, -- 'semantic' | 'manual' | 'tag' | 'same_project' | 'shared_facet' | 'shared_entity' | 'shared_topic' | 'continuation'
     weight         REAL NOT NULL,
     label          TEXT,
     PRIMARY KEY (source_chat_id, target_chat_id, edge_type),
@@ -160,12 +160,13 @@ CREATE TABLE IF NOT EXISTS ai_chat_summaries (
     PRIMARY KEY (chat_id, content_hash, model_name)
 );
 
--- Проекты / Инициативы верхнего уровня
+-- Проекты / Сферы / Состояния верхнего уровня
 CREATE TABLE IF NOT EXISTS projects (
     id                TEXT PRIMARY KEY,
     name              TEXT NOT NULL,
+    kind              TEXT NOT NULL DEFAULT 'project' CHECK (kind IN ('project', 'sphere', 'state')),
     summary           TEXT NOT NULL DEFAULT '',
-    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'done')),
+    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'done', 'ongoing')),
     anchors_json      TEXT NOT NULL DEFAULT '[]',
     domains_json      TEXT NOT NULL DEFAULT '[]',
     is_manual         INTEGER NOT NULL DEFAULT 0,
@@ -175,36 +176,42 @@ CREATE TABLE IF NOT EXISTS projects (
     updated_at        INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_projects_kind ON projects(kind);
 CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
 CREATE INDEX IF NOT EXISTS idx_projects_last_activity ON projects(last_activity_at DESC);
 
--- Кэш Map-паспортов чатов (привязан к content_hash)
+-- Кэш Map-паспортов чатов (привязан к content_hash и passport_version)
 CREATE TABLE IF NOT EXISTS chat_passports (
     chat_id            TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
     content_hash       TEXT NOT NULL,
+    passport_version   INTEGER NOT NULL DEFAULT 1,
     intent             TEXT NOT NULL,
     project_hint       TEXT,
     artifacts_json     TEXT NOT NULL DEFAULT '[]',
     domains_json       TEXT NOT NULL DEFAULT '[]',
     continuations_json TEXT NOT NULL DEFAULT '[]',
+    facets_json        TEXT NOT NULL DEFAULT '[]',
     is_one_off         INTEGER NOT NULL DEFAULT 0,
     updated_at         INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_passports_one_off ON chat_passports(is_one_off);
 
--- Связь чат <-> проект
+-- Связь чат <-> контур (1 primary + несколько facet)
 CREATE TABLE IF NOT EXISTS chat_projects (
-    chat_id    TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    confidence REAL NOT NULL DEFAULT 1.0,
-    is_manual  INTEGER NOT NULL DEFAULT 0,
-    source     TEXT NOT NULL CHECK (source IN ('reduce', 'incremental', 'manual')),
-    updated_at INTEGER NOT NULL,
+    chat_id      TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
+    project_id   TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    role         TEXT NOT NULL DEFAULT 'primary' CHECK (role IN ('primary', 'facet')),
+    context_note TEXT,
+    confidence   REAL NOT NULL DEFAULT 1.0,
+    is_manual    INTEGER NOT NULL DEFAULT 0,
+    source       TEXT NOT NULL CHECK (source IN ('reduce', 'incremental', 'manual')),
+    updated_at   INTEGER NOT NULL,
     PRIMARY KEY (chat_id, project_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_projects_project ON chat_projects(project_id);
+CREATE INDEX IF NOT EXISTS idx_chat_projects_role ON chat_projects(role);
 
 -- Эмбеддинги паспортов проектов (name + summary + anchors)
 CREATE TABLE IF NOT EXISTS project_embeddings (

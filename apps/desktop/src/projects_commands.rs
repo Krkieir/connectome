@@ -4,10 +4,10 @@ use connectome_ai::{
     extract_chat_passports, preview_project_synthesis, route_chat_to_project,
 };
 use connectome_index::{
-    ChatProjectLink, CreateProjectInput, InboxChatItem, Project, ProjectChatItem, ProjectSummary,
-    UpdateProjectInput, create_project, delete_project, get_project, list_inbox_chats,
-    list_project_chats, list_projects, merge_projects, pin_chat_to_project,
-    unpin_chat_from_project, update_project,
+    ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
+    ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
+    delete_project, get_chat_project_context, get_project, list_inbox_chats, list_project_chats,
+    list_projects, merge_projects, pin_chat_to_project, unpin_chat_from_project, update_project,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -113,14 +113,40 @@ pub async fn merge_projects_cmd(
 }
 
 #[tauri::command]
+pub async fn get_chat_project_context_cmd(
+    chat_id: String,
+    state: State<'_, AppState>,
+) -> Result<ChatProjectContext, String> {
+    let db = state.runtime.read().await.db.clone();
+    tokio::task::spawn_blocking(move || {
+        get_chat_project_context(&db, &chat_id).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn pin_chat_to_project_cmd(
     project_id: String,
     chat_id: String,
+    role: Option<ProjectLinkRole>,
+    context_note: Option<String>,
+    replace_primary: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ChatProjectLink, String> {
     let db = state.runtime.read().await.db.clone();
+    let role = role.unwrap_or(ProjectLinkRole::Primary);
+    let replace_primary = replace_primary.unwrap_or(true);
     tokio::task::spawn_blocking(move || {
-        pin_chat_to_project(&db, &project_id, &chat_id).map_err(|e| e.to_string())
+        pin_chat_to_project(
+            &db,
+            &project_id,
+            &chat_id,
+            role,
+            context_note.as_deref(),
+            replace_primary,
+        )
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -158,12 +184,13 @@ pub async fn list_inbox_chats_cmd(
 
 #[tauri::command]
 pub async fn ai_extract_passports_cmd(
+    force: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ExtractPassportsReport, String> {
     let cfg = load_ai_config(&state).await?;
     let db = state.runtime.read().await.db.clone();
-    extract_chat_passports(&cfg, &db, |processed, total| {
+    extract_chat_passports(&cfg, &db, force.unwrap_or(false), |processed, total| {
         let _ = app.emit(
             "ai-passports-progress",
             PassportsProgressPayload { processed, total },

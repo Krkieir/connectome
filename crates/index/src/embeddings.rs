@@ -567,11 +567,12 @@ pub fn load_active_messages_for_ai(
 }
 
 /// Formats a compact representation of a `ChatPassport` for vector embedding:
-/// `intent + project_hint + artifacts`.
+/// `intent + project_hint + artifacts + facets`.
 pub fn format_chat_passport_embedding_text(
     intent: &str,
     project_hint: Option<&str>,
     artifacts: &[String],
+    facets: &[crate::projects::ChatPassportFacet],
 ) -> String {
     let mut parts = Vec::new();
     let intent = intent.trim();
@@ -584,17 +585,36 @@ pub fn format_chat_passport_embedding_text(
     if !artifacts.is_empty() {
         parts.push(format!("Artifacts: {}", artifacts.join(", ")));
     }
+    for facet in facets {
+        let mut f_parts = Vec::new();
+        let topic = facet.topic.trim();
+        if !topic.is_empty() {
+            f_parts.push(format!("[{}] {topic}", facet.kind.as_str()));
+        }
+        let summary = facet.summary.trim();
+        if !summary.is_empty() {
+            f_parts.push(summary.to_string());
+        }
+        if !facet.signals.is_empty() {
+            f_parts.push(facet.signals.join(", "));
+        }
+        if !f_parts.is_empty() {
+            parts.push(f_parts.join(" — "));
+        }
+    }
     parts.join("\n")
 }
 
-/// Formats a compact representation of a `Project` for vector embedding:
-/// `name + summary + anchors`.
+/// Formats a compact representation of a `Project` / `Sphere` / `State` for vector embedding:
+/// `kind + name + summary + anchors`.
 pub fn format_project_passport_embedding_text(
     name: &str,
+    kind: crate::projects::ProjectKind,
     summary: &str,
     anchors: &[String],
 ) -> String {
     let mut parts = Vec::new();
+    parts.push(format!("Type: {}", kind.as_str()));
     let name = name.trim();
     if !name.is_empty() {
         parts.push(name.to_string());
@@ -610,8 +630,13 @@ pub fn format_project_passport_embedding_text(
 }
 
 /// Deterministic 64-bit FNV-1a hash of a project's passport fields for cache invalidation.
-pub fn compute_project_passport_hash(name: &str, summary: &str, anchors: &[String]) -> String {
-    let text = format_project_passport_embedding_text(name, summary, anchors);
+pub fn compute_project_passport_hash(
+    name: &str,
+    kind: crate::projects::ProjectKind,
+    summary: &str,
+    anchors: &[String],
+) -> String {
+    let text = format_project_passport_embedding_text(name, kind, summary, anchors);
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in text.as_bytes() {
         hash ^= *byte as u64;
@@ -636,7 +661,8 @@ pub fn list_pending_passport_embedding_chats(
                 COALESCE(NULLIF(trim(c.custom_title), ''), c.title) AS display_title,
                 p.intent,
                 p.project_hint,
-                p.artifacts_json
+                p.artifacts_json,
+                p.facets_json
          FROM chats c
          LEFT JOIN chat_passports p ON p.chat_id = c.chat_id
          WHERE NOT EXISTS (
@@ -657,18 +683,23 @@ pub fn list_pending_passport_embedding_chats(
                 r.get::<_, Option<String>>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut out = Vec::with_capacity(rows.len());
-    for (chat_id, content_hash, title, intent_opt, hint_opt, artifacts_opt) in rows {
+    for (chat_id, content_hash, title, intent_opt, hint_opt, artifacts_opt, facets_opt) in rows {
         let text = if let Some(intent) = intent_opt.filter(|s| !s.trim().is_empty()) {
             let artifacts: Vec<String> = artifacts_opt
                 .as_deref()
                 .and_then(|j| serde_json::from_str(j).ok())
                 .unwrap_or_default();
-            format_chat_passport_embedding_text(&intent, hint_opt.as_deref(), &artifacts)
+            let facets: Vec<crate::projects::ChatPassportFacet> = facets_opt
+                .as_deref()
+                .and_then(|j| serde_json::from_str(j).ok())
+                .unwrap_or_default();
+            format_chat_passport_embedding_text(&intent, hint_opt.as_deref(), &artifacts, &facets)
         } else {
             let snippet: Option<String> = conn
                 .query_row(
@@ -763,7 +794,7 @@ pub fn list_pending_project_embeddings(
 ) -> Result<Vec<(String, String, String)>, IndexError> {
     let conn = db.lock_conn()?;
     let mut stmt = conn.prepare(
-        "SELECT id, name, summary, anchors_json FROM projects",
+        "SELECT id, name, kind, summary, anchors_json FROM projects",
     )?;
     let rows = stmt
         .query_map([], |r| {
@@ -772,14 +803,16 @@ pub fn list_pending_project_embeddings(
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut out = Vec::new();
-    for (id, name, summary, anchors_json) in rows {
+    for (id, name, kind_str, summary, anchors_json) in rows {
+        let kind = crate::projects::ProjectKind::from_db(&kind_str);
         let anchors: Vec<String> = serde_json::from_str(&anchors_json).unwrap_or_default();
-        let hash = compute_project_passport_hash(&name, &summary, &anchors);
+        let hash = compute_project_passport_hash(&name, kind, &summary, &anchors);
         let up_to_date: bool = conn
             .query_row(
                 "SELECT EXISTS(
@@ -791,7 +824,7 @@ pub fn list_pending_project_embeddings(
             )
             .unwrap_or(false);
         if !up_to_date {
-            let text = format_project_passport_embedding_text(&name, &summary, &anchors);
+            let text = format_project_passport_embedding_text(&name, kind, &summary, &anchors);
             if !text.trim().is_empty() {
                 out.push((id, hash, text));
             }

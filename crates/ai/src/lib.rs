@@ -21,8 +21,9 @@ pub use pipelines::{
 pub use projects_pipeline::{
     ApplySynthesisReport, ApplySynthesisRequest, ExtractPassportsReport, ProjectCandidateScore,
     ProjectSynthesisPreview, ProposedChatAssignment, ProposedNewProject, ProposedProjectMerge,
-    ProposedProjectUpdate, RouteChatResult, RouteDecision, SynthesizeProjectsRequest,
-    apply_project_synthesis, extract_chat_passports, parse_passport_json,
-    parse_synthesis_preview_json, preview_project_synthesis,
-    refresh_passport_and_project_embeddings, route_chat_to_project, score_chat_against_projects,
+    ProposedProjectUpdate, RouteAssignedLink, RouteChatResult, RouteDecision,
+    SynthesizeProjectsRequest, apply_project_synthesis, build_compact_transcript,
+    extract_chat_passports, parse_passport_json, parse_synthesis_preview_json,
+    preview_project_synthesis, refresh_passport_and_project_embeddings, route_chat_to_project,
+    score_chat_against_projects,
 };

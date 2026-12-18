@@ -185,6 +185,10 @@ pub fn build_router(state: AppState) -> Router {
             post(projects::pin_chat_to_project_route).delete(projects::unpin_chat_from_project_route),
         )
         .route(
+            "/chats/{chat_id}/project-context",
+            get(projects::get_chat_project_context_route),
+        )
+        .route(
             "/ai/projects/extract-passports",
             post(projects::ai_extract_passports_sse),
         )

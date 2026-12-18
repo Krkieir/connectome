@@ -130,7 +130,7 @@ async fn mcp_jsonrpc_handles_initialize_tools_and_errors() {
     .unwrap();
     let list_val: Value = serde_json::from_str(&list_resp).unwrap();
     let tools = list_val["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
 
     // 4. tools/call search_chats
     let search_resp = handle_jsonrpc_line(

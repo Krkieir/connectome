@@ -151,6 +151,7 @@ fn main() {
             projects_commands::merge_projects_cmd,
             projects_commands::pin_chat_to_project_cmd,
             projects_commands::unpin_chat_from_project_cmd,
+            projects_commands::get_chat_project_context_cmd,
             projects_commands::list_inbox_chats_cmd,
             projects_commands::ai_extract_passports_cmd,
             projects_commands::ai_synthesize_projects_preview_cmd,

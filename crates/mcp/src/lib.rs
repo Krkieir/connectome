@@ -5,16 +5,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use connectome_ai::{ApplySynthesisRequest, apply_project_synthesis};
+use connectome_ai::{ApplySynthesisRequest, apply_project_synthesis, build_compact_transcript};
 use connectome_core::{
     ArchiveStore, CURRENT_ANNOTATION_SCHEMA, ChatAnnotation, ChatDocument, MarkdownExportOptions,
     export_chat_to_markdown, write_atomic,
 };
 use connectome_index::{
-    ChatPassport, GraphConfig, IndexDb, ProjectLinkSource, SearchQuery, assign_chat_to_project,
-    get_project, get_related_chats, list_all_chat_passports, list_chats_needing_passport,
-    list_inbox_chats, list_project_chats, list_projects, load_active_messages_for_ai,
-    now_unix_secs, pin_chat_to_project, rebuild_graph_edges, search_archive, sync_from_archive,
+    CURRENT_PASSPORT_VERSION, ChatPassport, GraphConfig, IndexDb, ProjectLinkRole,
+    ProjectLinkSource, SearchQuery, assign_chat_to_project, get_chat_project_context, get_project,
+    get_related_chats, list_all_chat_passports, list_chats_needing_passport, list_inbox_chats,
+    list_project_chats, list_projects, load_active_messages_for_ai, now_unix_secs,
+    pin_chat_to_project, rebuild_graph_edges, search_archive, sync_from_archive,
     upsert_chat_passport,
 };
 use serde::{Deserialize, Serialize};
@@ -239,19 +240,31 @@ fn tool_definitions(allow_write: bool) -> Value {
         }),
         json!({
             "name": "list_chats_needing_passport",
-            "description": "List chats missing a passport or with changed content_hash, including compact message snippets.",
+            "description": "List chats missing a passport, with changed content_hash, outdated passport_version, or all chats if force=true, including full-coverage transcript snippets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "limit": { "type": "integer", "default": 20 }
+                    "limit": { "type": "integer", "default": 20 },
+                    "force": { "type": "boolean", "default": false }
                 }
+            }
+        }),
+        json!({
+            "name": "get_chat_project_context",
+            "description": "Return a chat's multi-layer passport (with facets) and all linked project/sphere/state contours (primary + facet) with context_note.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat_id": { "type": "string" }
+                },
+                "required": ["chat_id"]
             }
         }),
     ];
     if allow_write {
         tools.push(json!({
             "name": "upsert_chat_passports",
-            "description": "Batch-save extracted ChatPassport records into SQLite.",
+            "description": "Batch-save extracted multi-layer ChatPassport records (with facets, passport_version=2) into SQLite.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -262,11 +275,26 @@ fn tool_definitions(allow_write: bool) -> Value {
                             "properties": {
                                 "chat_id": { "type": "string" },
                                 "content_hash": { "type": "string" },
+                                "passport_version": { "type": "integer", "default": 2 },
                                 "intent": { "type": "string" },
                                 "project_hint": { "type": ["string", "null"] },
                                 "artifacts": { "type": "array", "items": { "type": "string" } },
                                 "domains": { "type": "array", "items": { "type": "string" } },
                                 "continuations": { "type": "array", "items": { "type": "string" } },
+                                "facets": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "kind": { "type": "string", "enum": ["project", "sphere", "state", "one_off"] },
+                                            "topic": { "type": "string" },
+                                            "summary": { "type": "string" },
+                                            "signals": { "type": "array", "items": { "type": "string" } },
+                                            "emotional_tone": { "type": ["string", "null"] }
+                                        },
+                                        "required": ["kind", "topic"]
+                                    }
+                                },
                                 "is_one_off": { "type": "boolean" }
                             },
                             "required": ["chat_id", "content_hash", "intent"]
@@ -278,25 +306,29 @@ fn tool_definitions(allow_write: bool) -> Value {
         }));
         tools.push(json!({
             "name": "apply_project_plan",
-            "description": "Apply a ProjectSynthesisPreview plan (create projects, update summaries, assign chats, mark one_off) while protecting is_manual=1 pins.",
+            "description": "Apply a ProjectSynthesisPreview plan (create project/sphere/state contours, update summaries, assign primary+facet links with context_note, mark one_off) while protecting is_manual=1 pins.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "plan": { "type": "object" },
-                    "apply_merges": { "type": "boolean", "default": false }
+                    "apply_merges": { "type": "boolean", "default": false },
+                    "replace_auto_assignments": { "type": "boolean", "default": true }
                 },
                 "required": ["plan"]
             }
         }));
         tools.push(json!({
             "name": "assign_chat_to_project",
-            "description": "Assign or manually pin a chat to a project.",
+            "description": "Assign or manually pin a chat to a project/sphere/state contour with role ('primary' | 'facet') and optional context_note.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "project_id": { "type": "string" },
                     "chat_id": { "type": "string" },
-                    "pin": { "type": "boolean", "default": true }
+                    "pin": { "type": "boolean", "default": true },
+                    "role": { "type": "string", "enum": ["primary", "facet"], "default": "primary" },
+                    "context_note": { "type": ["string", "null"] },
+                    "replace_primary": { "type": "boolean", "default": true }
                 },
                 "required": ["project_id", "chat_id"]
             }
@@ -471,27 +503,27 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
             let passports = list_all_chat_passports(&ctx.db).map_err(|e| e.to_string())?;
             serde_json::to_string_pretty(&passports).map_err(|e| e.to_string())
         }
+        "get_chat_project_context" => {
+            let chat_id = args
+                .get("chat_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
+            let pctx = get_chat_project_context(&ctx.db, chat_id).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&pctx).map_err(|e| e.to_string())
+        }
         "list_chats_needing_passport" => {
             let limit = args
                 .get("limit")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(20)
                 .min(100) as usize;
-            let pending = list_chats_needing_passport(&ctx.db, limit).map_err(|e| e.to_string())?;
+            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let pending =
+                list_chats_needing_passport(&ctx.db, limit, force).map_err(|e| e.to_string())?;
             let mut out = Vec::with_capacity(pending.len());
             for (chat_id, content_hash, title, updated_at) in pending {
                 let msgs = load_active_messages_for_ai(&ctx.db, &chat_id).unwrap_or_default();
-                let mut snippet = String::new();
-                for m in msgs.iter().take(4) {
-                    let s: String = m.content_md.chars().take(400).collect();
-                    snippet.push_str(&format!("[{}]: {}\n", m.role, s));
-                }
-                if msgs.len() > 4
-                    && let Some(last) = msgs.last()
-                {
-                    let s: String = last.content_md.chars().take(400).collect();
-                    snippet.push_str(&format!("...[{}]: {}\n", last.role, s));
-                }
+                let snippet = build_compact_transcript(&title, &msgs);
                 out.push(json!({
                     "chat_id": chat_id,
                     "content_hash": content_hash,
@@ -514,6 +546,9 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
             for item in arr {
                 let mut p: ChatPassport =
                     serde_json::from_value(item.clone()).map_err(|e| e.to_string())?;
+                if p.passport_version < 1 {
+                    p.passport_version = CURRENT_PASSPORT_VERSION;
+                }
                 if p.updated_at == 0 {
                     p.updated_at = now_unix_secs();
                 }
@@ -544,9 +579,26 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
             let pin = args.get("pin").and_then(|v| v.as_bool()).unwrap_or(true);
+            let role = args
+                .get("role")
+                .and_then(|v| v.as_str())
+                .map(ProjectLinkRole::from_db)
+                .unwrap_or(ProjectLinkRole::Primary);
+            let context_note = args.get("context_note").and_then(|v| v.as_str());
+            let replace_primary = args
+                .get("replace_primary")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             if pin {
-                let link = pin_chat_to_project(&ctx.db, project_id, chat_id)
-                    .map_err(|e| e.to_string())?;
+                let link = pin_chat_to_project(
+                    &ctx.db,
+                    project_id,
+                    chat_id,
+                    role,
+                    context_note,
+                    replace_primary,
+                )
+                .map_err(|e| e.to_string())?;
                 serde_json::to_string_pretty(&link).map_err(|e| e.to_string())
             } else {
                 let assigned = assign_chat_to_project(
@@ -555,6 +607,8 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
                     project_id,
                     0.85,
                     ProjectLinkSource::Incremental,
+                    role,
+                    context_note,
                 )
                 .map_err(|e| e.to_string())?;
                 serde_json::to_string_pretty(&json!({ "assigned": assigned }))

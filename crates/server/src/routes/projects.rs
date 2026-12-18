@@ -12,10 +12,10 @@ use connectome_ai::{
     preview_project_synthesis, route_chat_to_project,
 };
 use connectome_index::{
-    ChatProjectLink, CreateProjectInput, InboxChatItem, Project, ProjectChatItem, ProjectSummary,
-    UpdateProjectInput, create_project, delete_project, get_project, list_inbox_chats,
-    list_project_chats, list_projects, merge_projects, pin_chat_to_project,
-    unpin_chat_from_project, update_project,
+    ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
+    ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
+    delete_project, get_chat_project_context, get_project, list_inbox_chats, list_project_chats,
+    list_projects, merge_projects, pin_chat_to_project, unpin_chat_from_project, update_project,
 };
 use futures_util::stream::Stream;
 use serde::Deserialize;
@@ -153,15 +153,62 @@ pub async fn merge_projects_route(
     Ok(Json(merged))
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct PinChatRequest {
+    #[serde(default)]
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
+    #[serde(default = "default_true")]
+    pub replace_primary: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ExtractPassportsRequest {
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub async fn get_chat_project_context_route(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+) -> ApiResult<ChatProjectContext> {
+    let db = state.runtime.read().await.db.clone();
+    let ctx = tokio::task::spawn_blocking(move || get_chat_project_context(&db, &chat_id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(ctx))
+}
+
 pub async fn pin_chat_to_project_route(
     State(state): State<AppState>,
     Path((id, chat_id)): Path<(String, String)>,
+    body: Option<Json<PinChatRequest>>,
 ) -> ApiResult<ChatProjectLink> {
+    let req = body.map(|Json(r)| r).unwrap_or_else(|| PinChatRequest {
+        role: ProjectLinkRole::Primary,
+        context_note: None,
+        replace_primary: true,
+    });
     let db = state.runtime.read().await.db.clone();
-    let link = tokio::task::spawn_blocking(move || pin_chat_to_project(&db, &id, &chat_id))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let link = tokio::task::spawn_blocking(move || {
+        pin_chat_to_project(
+            &db,
+            &id,
+            &chat_id,
+            req.role,
+            req.context_note.as_deref(),
+            req.replace_primary,
+        )
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(link))
 }
 
@@ -193,17 +240,19 @@ pub async fn list_inbox_route(
 
 pub async fn ai_extract_passports_sse(
     State(state): State<AppState>,
+    body: Option<Json<ExtractPassportsRequest>>,
 ) -> Result<
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<ApiErrorBody>),
 > {
+    let force = body.map(|Json(r)| r.force).unwrap_or(false);
     let cfg = load_ai_config(&state).await?;
     let db = state.runtime.read().await.db.clone();
     let (tx, mut rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
         let tx_prog = tx.clone();
-        let res = extract_chat_passports(&cfg, &db, |processed, total| {
+        let res = extract_chat_passports(&cfg, &db, force, |processed, total| {
             let payload = serde_json::json!({
                 "processed": processed,
                 "total": total,

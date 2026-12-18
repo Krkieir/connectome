@@ -6,6 +6,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::{IndexDb, IndexError};
 
+pub const CURRENT_PASSPORT_VERSION: i64 = 2;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectKind {
+    #[default]
+    Project,
+    Sphere,
+    State,
+}
+
+impl ProjectKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Sphere => "sphere",
+            Self::State => "state",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "sphere" => Self::Sphere,
+            "state" => Self::State,
+            _ => Self::Project,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectStatus {
@@ -13,6 +42,7 @@ pub enum ProjectStatus {
     Active,
     Paused,
     Done,
+    Ongoing,
 }
 
 impl ProjectStatus {
@@ -21,6 +51,7 @@ impl ProjectStatus {
             Self::Active => "active",
             Self::Paused => "paused",
             Self::Done => "done",
+            Self::Ongoing => "ongoing",
         }
     }
 
@@ -28,9 +59,68 @@ impl ProjectStatus {
         match s.trim().to_ascii_lowercase().as_str() {
             "paused" => Self::Paused,
             "done" => Self::Done,
+            "ongoing" => Self::Ongoing,
             _ => Self::Active,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectLinkRole {
+    #[default]
+    Primary,
+    Facet,
+}
+
+impl ProjectLinkRole {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Primary => "primary",
+            Self::Facet => "facet",
+        }
+    }
+
+    pub fn from_db(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "facet" => Self::Facet,
+            _ => Self::Primary,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FacetKind {
+    #[default]
+    Project,
+    Sphere,
+    State,
+    OneOff,
+}
+
+impl FacetKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Sphere => "sphere",
+            Self::State => "state",
+            Self::OneOff => "one_off",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatPassportFacet {
+    #[serde(default)]
+    pub kind: FacetKind,
+    pub topic: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub signals: Vec<String>,
+    #[serde(default)]
+    pub emotional_tone: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -63,6 +153,8 @@ impl ProjectLinkSource {
 pub struct Project {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: ProjectKind,
     pub summary: String,
     pub status: ProjectStatus,
     pub anchors: Vec<String>,
@@ -78,6 +170,8 @@ pub struct Project {
 pub struct ProjectSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub kind: ProjectKind,
     pub summary: String,
     pub status: ProjectStatus,
     pub anchors: Vec<String>,
@@ -97,6 +191,8 @@ pub struct CreateProjectInput {
     pub id: Option<String>,
     pub name: String,
     #[serde(default)]
+    pub kind: ProjectKind,
+    #[serde(default)]
     pub summary: String,
     #[serde(default)]
     pub status: ProjectStatus,
@@ -113,6 +209,8 @@ pub struct UpdateProjectInput {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    pub kind: Option<ProjectKind>,
+    #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
     pub status: Option<ProjectStatus>,
@@ -128,10 +226,16 @@ fn default_true() -> bool {
     true
 }
 
+fn default_passport_version() -> i64 {
+    CURRENT_PASSPORT_VERSION
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatPassport {
     pub chat_id: String,
     pub content_hash: String,
+    #[serde(default = "default_passport_version")]
+    pub passport_version: i64,
     pub intent: String,
     #[serde(default)]
     pub project_hint: Option<String>,
@@ -142,6 +246,8 @@ pub struct ChatPassport {
     #[serde(default)]
     pub continuations: Vec<String>,
     #[serde(default)]
+    pub facets: Vec<ChatPassportFacet>,
+    #[serde(default)]
     pub is_one_off: bool,
     #[serde(default)]
     pub updated_at: i64,
@@ -151,6 +257,10 @@ pub struct ChatPassport {
 pub struct ChatProjectLink {
     pub chat_id: String,
     pub project_id: String,
+    #[serde(default)]
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
     pub confidence: f64,
     pub is_manual: bool,
     pub source: ProjectLinkSource,
@@ -166,11 +276,42 @@ pub struct ProjectChatItem {
     pub created_at: String,
     pub updated_at: String,
     pub message_count: i64,
+    #[serde(default)]
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
     pub confidence: f64,
     pub is_manual: bool,
     pub source: ProjectLinkSource,
     pub intent: Option<String>,
     pub artifacts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatProjectContextLink {
+    pub project_id: String,
+    pub project_name: String,
+    pub project_kind: ProjectKind,
+    pub project_status: ProjectStatus,
+    pub role: ProjectLinkRole,
+    #[serde(default)]
+    pub context_note: Option<String>,
+    pub confidence: f64,
+    pub is_manual: bool,
+    pub source: ProjectLinkSource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChatProjectContext {
+    pub chat_id: String,
+    pub passport: Option<ChatPassport>,
+    pub links: Vec<ChatProjectContextLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ClearAutoAssignmentsReport {
+    pub deleted_links: usize,
+    pub deleted_projects: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -185,6 +326,8 @@ pub struct InboxChatItem {
     pub project_hint: Option<String>,
     pub artifacts: Vec<String>,
     pub domains: Vec<String>,
+    #[serde(default)]
+    pub facets: Vec<ChatPassportFacet>,
 }
 
 pub fn now_unix_secs() -> i64 {
@@ -296,12 +439,13 @@ pub fn create_project(db: &IndexDb, input: &CreateProjectInput) -> Result<Projec
     let conn = db.lock_conn()?;
     conn.execute(
         "INSERT INTO projects (
-            id, name, summary, status, anchors_json, domains_json,
+            id, name, kind, summary, status, anchors_json, domains_json,
             is_manual, first_activity_at, last_activity_at, created_at, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?8)",
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL, NULL, ?9, ?9)",
         params![
             id,
             name,
+            input.kind.as_str(),
             input.summary.trim(),
             input.status.as_str(),
             anchors_json,
@@ -314,6 +458,7 @@ pub fn create_project(db: &IndexDb, input: &CreateProjectInput) -> Result<Projec
     Ok(Project {
         id,
         name: name.to_string(),
+        kind: input.kind,
         summary: input.summary.trim().to_string(),
         status: input.status,
         anchors,
@@ -351,6 +496,12 @@ pub fn update_project(
             passport_changed = true;
         }
     }
+    if let Some(kind) = input.kind
+        && kind != current.kind
+    {
+        current.kind = kind;
+        passport_changed = true;
+    }
     if let Some(ref summary) = input.summary {
         let trimmed = summary.trim().to_string();
         if trimmed != current.summary {
@@ -381,11 +532,12 @@ pub fn update_project(
 
     tx.execute(
         "UPDATE projects
-         SET name = ?1, summary = ?2, status = ?3, anchors_json = ?4, domains_json = ?5,
-             is_manual = ?6, updated_at = ?7
-         WHERE id = ?8",
+         SET name = ?1, kind = ?2, summary = ?3, status = ?4, anchors_json = ?5, domains_json = ?6,
+             is_manual = ?7, updated_at = ?8
+         WHERE id = ?9",
         params![
             current.name,
+            current.kind.as_str(),
             current.summary,
             current.status.as_str(),
             anchors_json,
@@ -417,7 +569,7 @@ pub fn get_project(db: &IndexDb, project_id: &str) -> Result<Option<ProjectSumma
     let conn = db.lock_conn()?;
     let row = conn
         .query_row(
-            "SELECT p.id, p.name, p.summary, p.status, p.anchors_json, p.domains_json,
+            "SELECT p.id, p.name, p.kind, p.summary, p.status, p.anchors_json, p.domains_json,
                     p.is_manual, p.first_activity_at, p.last_activity_at, p.created_at, p.updated_at,
                     COUNT(cp.chat_id) AS chat_count,
                     COALESCE(SUM(CASE WHEN cp.is_manual = 1 THEN 1 ELSE 0 END), 0) AS manual_chat_count
@@ -435,7 +587,7 @@ pub fn get_project(db: &IndexDb, project_id: &str) -> Result<Option<ProjectSumma
 pub fn list_projects(db: &IndexDb) -> Result<Vec<ProjectSummary>, IndexError> {
     let conn = db.lock_conn()?;
     let mut stmt = conn.prepare(
-        "SELECT p.id, p.name, p.summary, p.status, p.anchors_json, p.domains_json,
+        "SELECT p.id, p.name, p.kind, p.summary, p.status, p.anchors_json, p.domains_json,
                 p.is_manual, p.first_activity_at, p.last_activity_at, p.created_at, p.updated_at,
                 COUNT(cp.chat_id) AS chat_count,
                 COALESCE(SUM(CASE WHEN cp.is_manual = 1 THEN 1 ELSE 0 END), 0) AS manual_chat_count
@@ -459,17 +611,18 @@ pub fn list_project_chats(
     let conn = db.lock_conn()?;
     let mut stmt = conn.prepare(
         "SELECT c.chat_id, c.title, c.custom_title, c.provider, c.created_at, c.updated_at,
-                c.message_count, cp.confidence, cp.is_manual, cp.source,
+                c.message_count, cp.role, cp.context_note, cp.confidence, cp.is_manual, cp.source,
                 p.intent, COALESCE(p.artifacts_json, '[]')
          FROM chat_projects cp
          JOIN chats c ON c.chat_id = cp.chat_id
          LEFT JOIN chat_passports p ON p.chat_id = cp.chat_id
          WHERE cp.project_id = ?1
-         ORDER BY c.created_at ASC, c.updated_at ASC",
+         ORDER BY CASE WHEN cp.role = 'primary' THEN 0 ELSE 1 END, c.created_at ASC, c.updated_at ASC",
     )?;
     let rows = stmt.query_map(params![project_id], |r| {
-        let source_str: String = r.get(9)?;
-        let artifacts_json: String = r.get(11)?;
+        let role_str: String = r.get(7)?;
+        let source_str: String = r.get(11)?;
+        let artifacts_json: String = r.get(13)?;
         let artifacts: Vec<String> = serde_json::from_str(&artifacts_json).unwrap_or_default();
         Ok(ProjectChatItem {
             chat_id: r.get(0)?,
@@ -479,10 +632,12 @@ pub fn list_project_chats(
             created_at: r.get(4)?,
             updated_at: r.get(5)?,
             message_count: r.get(6)?,
-            confidence: r.get(7)?,
-            is_manual: r.get::<_, i64>(8)? != 0,
+            role: ProjectLinkRole::from_db(&role_str),
+            context_note: r.get(8)?,
+            confidence: r.get(9)?,
+            is_manual: r.get::<_, i64>(10)? != 0,
             source: ProjectLinkSource::from_db(&source_str),
-            intent: r.get(10)?,
+            intent: r.get(12)?,
             artifacts,
         })
     })?;
@@ -493,12 +648,60 @@ pub fn list_project_chats(
     Ok(out)
 }
 
-/// Pins/moves a chat to `project_id` with `is_manual = 1`, removes non-manual auto-links
-/// from other projects, and merges the chat's unique `artifacts` into the project's `anchors`.
+/// Returns the full multi-layer project context for a chat: its passport (with facets)
+/// and all attached project/sphere/state links (primary + facets) with `context_note`.
+pub fn get_chat_project_context(
+    db: &IndexDb,
+    chat_id: &str,
+) -> Result<ChatProjectContext, IndexError> {
+    let passport = get_chat_passport(db, chat_id)?;
+    let conn = db.lock_conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT cp.project_id, p.name, p.kind, p.status, cp.role, cp.context_note,
+                cp.confidence, cp.is_manual, cp.source
+         FROM chat_projects cp
+         JOIN projects p ON p.id = cp.project_id
+         WHERE cp.chat_id = ?1
+         ORDER BY CASE WHEN cp.role = 'primary' THEN 0 ELSE 1 END, cp.is_manual DESC, cp.confidence DESC",
+    )?;
+    let rows = stmt.query_map(params![chat_id], |r| {
+        let kind_str: String = r.get(2)?;
+        let status_str: String = r.get(3)?;
+        let role_str: String = r.get(4)?;
+        let source_str: String = r.get(8)?;
+        Ok(ChatProjectContextLink {
+            project_id: r.get(0)?,
+            project_name: r.get(1)?,
+            project_kind: ProjectKind::from_db(&kind_str),
+            project_status: ProjectStatus::from_db(&status_str),
+            role: ProjectLinkRole::from_db(&role_str),
+            context_note: r.get(5)?,
+            confidence: r.get(6)?,
+            is_manual: r.get::<_, i64>(7)? != 0,
+            source: ProjectLinkSource::from_db(&source_str),
+        })
+    })?;
+    let mut links = Vec::new();
+    for row in rows {
+        links.push(row?);
+    }
+    Ok(ChatProjectContext {
+        chat_id: chat_id.to_string(),
+        passport,
+        links,
+    })
+}
+
+/// Pins/links a chat to `project_id` with `is_manual = 1` and the given `role`/`context_note`.
+/// When `role == ProjectLinkRole::Primary && replace_primary`, clears previous `primary` links
+/// for this chat while keeping its `facet` links intact.
 pub fn pin_chat_to_project(
     db: &IndexDb,
     project_id: &str,
     chat_id: &str,
+    role: ProjectLinkRole,
+    context_note: Option<&str>,
+    replace_primary: bool,
 ) -> Result<ChatProjectLink, IndexError> {
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
@@ -519,22 +722,29 @@ pub fn pin_chat_to_project(
     }
 
     let now = now_unix_secs();
+    let note_clean = context_note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
-    // Remove auto-assigned links to other projects when moving/pinning manually
-    tx.execute(
-        "DELETE FROM chat_projects WHERE chat_id = ?1 AND project_id != ?2 AND is_manual = 0",
-        params![chat_id, project_id],
-    )?;
+    if role == ProjectLinkRole::Primary && replace_primary {
+        tx.execute(
+            "DELETE FROM chat_projects WHERE chat_id = ?1 AND project_id != ?2 AND role = 'primary'",
+            params![chat_id, project_id],
+        )?;
+    }
 
     tx.execute(
-        "INSERT INTO chat_projects (chat_id, project_id, confidence, is_manual, source, updated_at)
-         VALUES (?1, ?2, 1.0, 1, 'manual', ?3)
+        "INSERT INTO chat_projects (chat_id, project_id, role, context_note, confidence, is_manual, source, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 1.0, 1, 'manual', ?5)
          ON CONFLICT(chat_id, project_id) DO UPDATE SET
+             role = excluded.role,
+             context_note = COALESCE(excluded.context_note, chat_projects.context_note),
              confidence = 1.0,
              is_manual = 1,
              source = 'manual',
              updated_at = excluded.updated_at",
-        params![chat_id, project_id, now],
+        params![chat_id, project_id, role.as_str(), note_clean, now],
     )?;
 
     // Pull unique artifacts from chat_passports into project anchors
@@ -572,6 +782,8 @@ pub fn pin_chat_to_project(
     Ok(ChatProjectLink {
         chat_id: chat_id.to_string(),
         project_id: project_id.to_string(),
+        role,
+        context_note: note_clean,
         confidence: 1.0,
         is_manual: true,
         source: ProjectLinkSource::Manual,
@@ -620,36 +832,46 @@ pub fn merge_projects(
     })?;
 
     let mut links_stmt = tx.prepare(
-        "SELECT chat_id, confidence, is_manual, source, updated_at
+        "SELECT chat_id, role, context_note, confidence, is_manual, source, updated_at
          FROM chat_projects WHERE project_id = ?1",
     )?;
     let source_links = links_stmt
         .query_map(params![source_id], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, f64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, f64>(3)?,
                 r.get::<_, i64>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(links_stmt);
 
     let now = now_unix_secs();
-    for (chat_id, conf, is_man, src_str, upd) in source_links {
-        let existing: Option<(f64, i64, String)> = tx
+    for (chat_id, role_str, note_opt, conf, is_man, src_str, upd) in source_links {
+        let existing: Option<(String, Option<String>, f64, i64, String)> = tx
             .query_row(
-                "SELECT confidence, is_manual, source FROM chat_projects
+                "SELECT role, context_note, confidence, is_manual, source FROM chat_projects
                  WHERE chat_id = ?1 AND project_id = ?2",
                 params![chat_id, target_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
 
         match existing {
-            Some((ex_conf, ex_man, ex_src)) => {
+            Some((ex_role, ex_note, ex_conf, ex_man, ex_src)) => {
                 let merged_man = ex_man.max(is_man);
+                let merged_role = if ex_role == "primary" || role_str == "primary" {
+                    "primary".to_string()
+                } else {
+                    "facet".to_string()
+                };
+                let merged_note = ex_note
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| note_opt.filter(|s| !s.trim().is_empty()));
                 let merged_conf = ex_conf.max(conf);
                 let merged_src = if merged_man != 0 {
                     "manual".to_string()
@@ -660,16 +882,16 @@ pub fn merge_projects(
                 };
                 tx.execute(
                     "UPDATE chat_projects
-                     SET confidence = ?1, is_manual = ?2, source = ?3, updated_at = ?4
-                     WHERE chat_id = ?5 AND project_id = ?6",
-                    params![merged_conf, merged_man, merged_src, now, chat_id, target_id],
+                     SET role = ?1, context_note = ?2, confidence = ?3, is_manual = ?4, source = ?5, updated_at = ?6
+                     WHERE chat_id = ?7 AND project_id = ?8",
+                    params![merged_role, merged_note, merged_conf, merged_man, merged_src, now, chat_id, target_id],
                 )?;
             }
             None => {
                 tx.execute(
-                    "INSERT INTO chat_projects (chat_id, project_id, confidence, is_manual, source, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![chat_id, target_id, conf, is_man, src_str, upd.max(now)],
+                    "INSERT INTO chat_projects (chat_id, project_id, role, context_note, confidence, is_manual, source, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![chat_id, target_id, role_str, note_opt, conf, is_man, src_str, upd.max(now)],
                 )?;
             }
         }
@@ -723,7 +945,8 @@ pub fn list_inbox_chats(
     let offset = offset as i64;
     let mut stmt = conn.prepare(
         "SELECT c.chat_id, c.title, c.custom_title, c.provider, c.updated_at, c.message_count,
-                p.intent, p.project_hint, COALESCE(p.artifacts_json, '[]'), COALESCE(p.domains_json, '[]')
+                p.intent, p.project_hint, COALESCE(p.artifacts_json, '[]'), COALESCE(p.domains_json, '[]'),
+                COALESCE(p.facets_json, '[]')
          FROM chats c
          LEFT JOIN chat_passports p ON p.chat_id = c.chat_id
          WHERE NOT EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.chat_id = c.chat_id)
@@ -734,6 +957,7 @@ pub fn list_inbox_chats(
     let rows = stmt.query_map(params![limit, offset], |r| {
         let artifacts_json: String = r.get(8)?;
         let domains_json: String = r.get(9)?;
+        let facets_json: String = r.get(10)?;
         Ok(InboxChatItem {
             chat_id: r.get(0)?,
             title: r.get(1)?,
@@ -745,6 +969,7 @@ pub fn list_inbox_chats(
             project_hint: r.get(7)?,
             artifacts: serde_json::from_str(&artifacts_json).unwrap_or_default(),
             domains: serde_json::from_str(&domains_json).unwrap_or_default(),
+            facets: serde_json::from_str(&facets_json).unwrap_or_default(),
         })
     })?;
     let mut out = Vec::new();
@@ -762,6 +987,11 @@ pub fn upsert_chat_passport(db: &IndexDb, passport: &ChatPassport) -> Result<(),
     } else {
         now_unix_secs()
     };
+    let version = if passport.passport_version > 0 {
+        passport.passport_version
+    } else {
+        CURRENT_PASSPORT_VERSION
+    };
     let artifacts = dedup_strings_preserve_order(passport.artifacts.iter().cloned());
     let domains = dedup_strings_preserve_order(passport.domains.iter().cloned());
     let continuations = dedup_strings_preserve_order(passport.continuations.iter().cloned());
@@ -769,37 +999,42 @@ pub fn upsert_chat_passport(db: &IndexDb, passport: &ChatPassport) -> Result<(),
     let artifacts_json = serde_json::to_string(&artifacts)?;
     let domains_json = serde_json::to_string(&domains)?;
     let continuations_json = serde_json::to_string(&continuations)?;
+    let facets_json = serde_json::to_string(&passport.facets)?;
 
     tx.execute(
         "INSERT INTO chat_passports (
-            chat_id, content_hash, intent, project_hint,
-            artifacts_json, domains_json, continuations_json, is_one_off, updated_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            chat_id, content_hash, passport_version, intent, project_hint,
+            artifacts_json, domains_json, continuations_json, facets_json, is_one_off, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
         ON CONFLICT(chat_id) DO UPDATE SET
             content_hash = excluded.content_hash,
+            passport_version = excluded.passport_version,
             intent = excluded.intent,
             project_hint = excluded.project_hint,
             artifacts_json = excluded.artifacts_json,
             domains_json = excluded.domains_json,
             continuations_json = excluded.continuations_json,
+            facets_json = excluded.facets_json,
             is_one_off = excluded.is_one_off,
             updated_at = excluded.updated_at",
         params![
             passport.chat_id,
             passport.content_hash,
+            version,
             passport.intent.trim(),
             passport.project_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             artifacts_json,
             domains_json,
             continuations_json,
+            facets_json,
             i64::from(passport.is_one_off),
             now,
         ],
     )?;
-    // Invalidate stale passport embedding if content_hash changed
+    // Invalidate stale passport embedding when passport is refreshed
     tx.execute(
-        "DELETE FROM chat_passport_embeddings WHERE chat_id = ?1 AND content_hash != ?2",
-        params![passport.chat_id, passport.content_hash],
+        "DELETE FROM chat_passport_embeddings WHERE chat_id = ?1",
+        params![passport.chat_id],
     )?;
     tx.commit()?;
     Ok(())
@@ -811,8 +1046,8 @@ pub fn get_chat_passport(
 ) -> Result<Option<ChatPassport>, IndexError> {
     let conn = db.lock_conn()?;
     conn.query_row(
-        "SELECT chat_id, content_hash, intent, project_hint,
-                artifacts_json, domains_json, continuations_json, is_one_off, updated_at
+        "SELECT chat_id, content_hash, passport_version, intent, project_hint,
+                artifacts_json, domains_json, continuations_json, facets_json, is_one_off, updated_at
          FROM chat_passports
          WHERE chat_id = ?1",
         params![chat_id],
@@ -825,8 +1060,8 @@ pub fn get_chat_passport(
 pub fn list_all_chat_passports(db: &IndexDb) -> Result<Vec<ChatPassport>, IndexError> {
     let conn = db.lock_conn()?;
     let mut stmt = conn.prepare(
-        "SELECT p.chat_id, p.content_hash, p.intent, p.project_hint,
-                p.artifacts_json, p.domains_json, p.continuations_json, p.is_one_off, p.updated_at
+        "SELECT p.chat_id, p.content_hash, p.passport_version, p.intent, p.project_hint,
+                p.artifacts_json, p.domains_json, p.continuations_json, p.facets_json, p.is_one_off, p.updated_at
          FROM chat_passports p
          JOIN chats c ON c.chat_id = p.chat_id
          ORDER BY c.created_at ASC, c.updated_at ASC",
@@ -839,33 +1074,49 @@ pub fn list_all_chat_passports(db: &IndexDb) -> Result<Vec<ChatPassport>, IndexE
     Ok(out)
 }
 
-/// Returns `(chat_id, content_hash, title, updated_at)` for chats that have no passport
-/// or whose `content_hash` has changed since the last passport extraction.
+/// Returns `(chat_id, content_hash, title, updated_at)` for chats that have no passport,
+/// whose `content_hash` has changed, whose `passport_version < CURRENT_PASSPORT_VERSION`,
+/// or all chats when `force == true`.
 pub fn list_chats_needing_passport(
     db: &IndexDb,
     limit: usize,
+    force: bool,
 ) -> Result<Vec<(String, String, String, String)>, IndexError> {
     let conn = db.lock_conn()?;
     let limit = limit.clamp(1, 5000) as i64;
-    let mut stmt = conn.prepare(
+    let sql = if force {
+        "SELECT c.chat_id, c.content_hash, COALESCE(NULLIF(trim(c.custom_title), ''), c.title), c.updated_at
+         FROM chats c
+         ORDER BY c.updated_at DESC
+         LIMIT ?1"
+    } else {
         "SELECT c.chat_id, c.content_hash, COALESCE(NULLIF(trim(c.custom_title), ''), c.title), c.updated_at
          FROM chats c
          LEFT JOIN chat_passports p ON p.chat_id = c.chat_id
-         WHERE p.chat_id IS NULL OR p.content_hash != c.content_hash
+         WHERE p.chat_id IS NULL OR p.content_hash != c.content_hash OR p.passport_version < ?2
          ORDER BY c.updated_at DESC
-         LIMIT ?1",
-    )?;
-    let rows = stmt.query_map(params![limit], |r| {
+         LIMIT ?1"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let map_row = |r: &rusqlite::Row<'_>| {
         Ok((
             r.get::<_, String>(0)?,
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
         ))
-    })?;
+    };
     let mut out = Vec::new();
-    for row in rows {
-        out.push(row?);
+    if force {
+        let rows = stmt.query_map(params![limit], map_row)?;
+        for row in rows {
+            out.push(row?);
+        }
+    } else {
+        let rows = stmt.query_map(params![limit, CURRENT_PASSPORT_VERSION], map_row)?;
+        for row in rows {
+            out.push(row?);
+        }
     }
     Ok(out)
 }
@@ -914,14 +1165,18 @@ pub fn find_manual_project_for_chat(
     .map_err(Into::into)
 }
 
-/// Assigns `chat_id` to `project_id` with `is_manual = 0` and the given `source` (`reduce` or `incremental`).
-/// Returns `Ok(false)` if the chat has an existing `is_manual = 1` pin or if the chat/project does not exist.
+/// Assigns `chat_id` to `project_id` with `is_manual = 0`, preserving multi-layer links:
+/// - `role == Primary`: replaces only previous auto `primary` links (leaves `facet` and `is_manual = 1` intact).
+/// - `role == Facet`: upserts by `(chat_id, project_id)` without touching `primary` or other `facet` links.
+/// Returns `Ok(false)` if protected by a manual pin or if chat/project does not exist.
 pub fn assign_chat_to_project(
     db: &IndexDb,
     chat_id: &str,
     project_id: &str,
     confidence: f64,
     source: ProjectLinkSource,
+    role: ProjectLinkRole,
+    context_note: Option<&str>,
 ) -> Result<bool, IndexError> {
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
@@ -938,30 +1193,55 @@ pub fn assign_chat_to_project(
     if !proj_exists || !chat_exists {
         return Ok(false);
     }
-    let has_manual_pin: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM chat_projects WHERE chat_id = ?1 AND is_manual = 1)",
-        params![chat_id],
-        |r| r.get(0),
-    )?;
-    if has_manual_pin {
-        return Ok(false);
+
+    let note_clean = context_note
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    match role {
+        ProjectLinkRole::Primary => {
+            let has_manual_primary: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_projects WHERE chat_id = ?1 AND is_manual = 1 AND role = 'primary')",
+                params![chat_id],
+                |r| r.get(0),
+            )?;
+            if has_manual_primary {
+                return Ok(false);
+            }
+            // Only replace previous auto primary links; keep facets and manual pins.
+            tx.execute(
+                "DELETE FROM chat_projects WHERE chat_id = ?1 AND is_manual = 0 AND role = 'primary' AND project_id != ?2",
+                params![chat_id, project_id],
+            )?;
+        }
+        ProjectLinkRole::Facet => {
+            let existing_manual: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_projects WHERE chat_id = ?1 AND project_id = ?2 AND is_manual = 1)",
+                params![chat_id, project_id],
+                |r| r.get(0),
+            )?;
+            if existing_manual {
+                return Ok(false);
+            }
+        }
     }
 
     let now = now_unix_secs();
     tx.execute(
-        "DELETE FROM chat_projects WHERE chat_id = ?1 AND is_manual = 0",
-        params![chat_id],
-    )?;
-    tx.execute(
-        "INSERT INTO chat_projects (chat_id, project_id, confidence, is_manual, source, updated_at)
-         VALUES (?1, ?2, ?3, 0, ?4, ?5)
+        "INSERT INTO chat_projects (chat_id, project_id, role, context_note, confidence, is_manual, source, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)
          ON CONFLICT(chat_id, project_id) DO UPDATE SET
-             confidence = excluded.confidence,
-             source = excluded.source,
+             role = CASE WHEN chat_projects.is_manual = 1 THEN chat_projects.role ELSE excluded.role END,
+             context_note = COALESCE(excluded.context_note, chat_projects.context_note),
+             confidence = CASE WHEN chat_projects.is_manual = 1 THEN chat_projects.confidence ELSE excluded.confidence END,
+             source = CASE WHEN chat_projects.is_manual = 1 THEN chat_projects.source ELSE excluded.source END,
              updated_at = excluded.updated_at",
         params![
             chat_id,
             project_id,
+            role.as_str(),
+            note_clean,
             confidence.clamp(0.0, 1.0),
             source.as_str(),
             now
@@ -970,6 +1250,35 @@ pub fn assign_chat_to_project(
     refresh_project_activity_tx(&tx, project_id)?;
     tx.commit()?;
     Ok(true)
+}
+
+/// Removes all auto-assigned (`is_manual = 0`) links and any auto-created (`is_manual = 0`)
+/// projects that have no remaining links. Manual projects and manual pins are preserved.
+pub fn clear_auto_project_assignments(
+    db: &IndexDb,
+) -> Result<ClearAutoAssignmentsReport, IndexError> {
+    let mut conn = db.lock_conn()?;
+    let tx = conn.transaction()?;
+    let deleted_links = tx.execute("DELETE FROM chat_projects WHERE is_manual = 0", [])?;
+    let deleted_projects = tx.execute(
+        "DELETE FROM projects
+         WHERE is_manual = 0
+           AND NOT EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.project_id = projects.id)",
+        [],
+    )?;
+    let remaining_pids: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT id FROM projects")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for pid in remaining_pids {
+        refresh_project_activity_tx(&tx, &pid)?;
+    }
+    tx.commit()?;
+    Ok(ClearAutoAssignmentsReport {
+        deleted_links,
+        deleted_projects,
+    })
 }
 
 /// Marks `chat_id` as `is_one_off = 1` in `chat_passports` unless it has a manual project pin.
@@ -1029,26 +1338,28 @@ pub fn load_chat_dates_map(db: &IndexDb) -> Result<HashMap<String, String>, Inde
 
 fn load_project_tx(conn: &Connection, project_id: &str) -> Result<Option<Project>, IndexError> {
     conn.query_row(
-        "SELECT id, name, summary, status, anchors_json, domains_json,
+        "SELECT id, name, kind, summary, status, anchors_json, domains_json,
                 is_manual, first_activity_at, last_activity_at, created_at, updated_at
          FROM projects WHERE id = ?1",
         params![project_id],
         |r| {
-            let status_str: String = r.get(3)?;
-            let anchors_json: String = r.get(4)?;
-            let domains_json: String = r.get(5)?;
+            let kind_str: String = r.get(2)?;
+            let status_str: String = r.get(4)?;
+            let anchors_json: String = r.get(5)?;
+            let domains_json: String = r.get(6)?;
             Ok(Project {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                summary: r.get(2)?,
+                kind: ProjectKind::from_db(&kind_str),
+                summary: r.get(3)?,
                 status: ProjectStatus::from_db(&status_str),
                 anchors: serde_json::from_str(&anchors_json).unwrap_or_default(),
                 domains: serde_json::from_str(&domains_json).unwrap_or_default(),
-                is_manual: r.get::<_, i64>(6)? != 0,
-                first_activity_at: r.get(7)?,
-                last_activity_at: r.get(8)?,
-                created_at: r.get(9)?,
-                updated_at: r.get(10)?,
+                is_manual: r.get::<_, i64>(7)? != 0,
+                first_activity_at: r.get(8)?,
+                last_activity_at: r.get(9)?,
+                created_at: r.get(10)?,
+                updated_at: r.get(11)?,
             })
         },
     )
@@ -1057,39 +1368,44 @@ fn load_project_tx(conn: &Connection, project_id: &str) -> Result<Option<Project
 }
 
 fn map_project_summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectSummary> {
-    let status_str: String = r.get(3)?;
-    let anchors_json: String = r.get(4)?;
-    let domains_json: String = r.get(5)?;
+    let kind_str: String = r.get(2)?;
+    let status_str: String = r.get(4)?;
+    let anchors_json: String = r.get(5)?;
+    let domains_json: String = r.get(6)?;
     Ok(ProjectSummary {
         id: r.get(0)?,
         name: r.get(1)?,
-        summary: r.get(2)?,
+        kind: ProjectKind::from_db(&kind_str),
+        summary: r.get(3)?,
         status: ProjectStatus::from_db(&status_str),
         anchors: serde_json::from_str(&anchors_json).unwrap_or_default(),
         domains: serde_json::from_str(&domains_json).unwrap_or_default(),
-        is_manual: r.get::<_, i64>(6)? != 0,
-        first_activity_at: r.get(7)?,
-        last_activity_at: r.get(8)?,
-        created_at: r.get(9)?,
-        updated_at: r.get(10)?,
-        chat_count: r.get(11)?,
-        manual_chat_count: r.get(12)?,
+        is_manual: r.get::<_, i64>(7)? != 0,
+        first_activity_at: r.get(8)?,
+        last_activity_at: r.get(9)?,
+        created_at: r.get(10)?,
+        updated_at: r.get(11)?,
+        chat_count: r.get(12)?,
+        manual_chat_count: r.get(13)?,
     })
 }
 
 fn map_chat_passport_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatPassport> {
-    let artifacts_json: String = r.get(4)?;
-    let domains_json: String = r.get(5)?;
-    let continuations_json: String = r.get(6)?;
+    let artifacts_json: String = r.get(5)?;
+    let domains_json: String = r.get(6)?;
+    let continuations_json: String = r.get(7)?;
+    let facets_json: String = r.get(8)?;
     Ok(ChatPassport {
         chat_id: r.get(0)?,
         content_hash: r.get(1)?,
-        intent: r.get(2)?,
-        project_hint: r.get(3)?,
+        passport_version: r.get(2)?,
+        intent: r.get(3)?,
+        project_hint: r.get(4)?,
         artifacts: serde_json::from_str(&artifacts_json).unwrap_or_default(),
         domains: serde_json::from_str(&domains_json).unwrap_or_default(),
         continuations: serde_json::from_str(&continuations_json).unwrap_or_default(),
-        is_one_off: r.get::<_, i64>(7)? != 0,
-        updated_at: r.get(8)?,
+        facets: serde_json::from_str(&facets_json).unwrap_or_default(),
+        is_one_off: r.get::<_, i64>(9)? != 0,
+        updated_at: r.get(10)?,
     })
 }

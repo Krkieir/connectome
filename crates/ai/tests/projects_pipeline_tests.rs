@@ -4,13 +4,15 @@ use std::fs;
 use chrono::Utc;
 use connectome_ai::{
     ApplySynthesisRequest, ProjectSynthesisPreview, ProposedChatAssignment, ProposedNewProject,
-    ProposedProjectUpdate, apply_project_synthesis, parse_passport_json,
+    ProposedProjectUpdate, apply_project_synthesis, build_compact_transcript, parse_passport_json,
     parse_synthesis_preview_json, score_chat_against_projects,
 };
 use connectome_core::{ArchiveStore, CURRENT_CHAT_SCHEMA, ChatDocument, MessageNode, Provider, Role};
 use connectome_index::{
-    ChatPassport, CreateProjectInput, IndexDb, ProjectStatus, create_project, get_chat_passport,
-    get_project, list_project_chats, pin_chat_to_project, sync_from_archive, upsert_chat_passport,
+    AiChatMessageRow, CURRENT_PASSPORT_VERSION, ChatPassport, CreateProjectInput, FacetKind,
+    IndexDb, ProjectKind, ProjectLinkRole, ProjectStatus, create_project, get_chat_passport,
+    get_chat_project_context, get_project, list_project_chats, pin_chat_to_project,
+    sync_from_archive, upsert_chat_passport,
 };
 use serde_json::Value;
 
@@ -62,13 +64,33 @@ fn parses_map_passport_and_reduce_synthesis_json() {
       "artifacts": ["rusqlite", "schema.sql"],
       "domains": ["rust", "sqlite"],
       "continuations": ["crates/index/schema.sql"],
-      "is_one_off": false
+      "facets": [
+        {
+          "kind": "project",
+          "topic": "Connectome FTS5",
+          "summary": "Настройка токенизатора SQLite FTS5",
+          "signals": ["rusqlite", "schema.sql"],
+          "emotional_tone": null
+        },
+        {
+          "kind": "state",
+          "topic": "Усталость и выгорание",
+          "summary": "В середине чата упомянута усталость после бессонной ночи",
+          "signals": ["усталость", "сон"],
+          "emotional_tone": "истощение"
+        }
+      ],
+      "is_one_off": true
     }
     ```"#;
     let passport = parse_passport_json("gemini_1", "hash1", raw_map).unwrap();
+    assert_eq!(passport.passport_version, CURRENT_PASSPORT_VERSION);
     assert_eq!(passport.intent, "Configure SQLite FTS5 tokenizer");
     assert_eq!(passport.project_hint.as_deref(), Some("Connectome"));
     assert_eq!(passport.artifacts, vec!["rusqlite", "schema.sql"]);
+    assert_eq!(passport.facets.len(), 2);
+    assert_eq!(passport.facets[1].kind, FacetKind::State);
+    // Safeguard overrides is_one_off when meaningful facets exist
     assert!(!passport.is_one_off);
 
     let raw_reduce = r#"{
@@ -76,23 +98,61 @@ fn parses_map_passport_and_reduce_synthesis_json() {
         {
           "temp_id": "new_1",
           "name": "Connectome",
+          "kind": "project",
           "summary": "Local AI chat archive.",
           "status": "active",
           "anchors": ["rusqlite"],
           "domains": ["rust"]
+        },
+        {
+          "temp_id": "new_state",
+          "name": "Режим сна и энергия",
+          "kind": "state",
+          "summary": "Паттерны усталости при переработках.",
+          "status": "ongoing",
+          "anchors": ["сон"],
+          "domains": ["health"]
         }
       ],
       "project_updates": [],
       "chat_assignments": [
-        {"chat_id": "gemini_1", "project_ref": "new_1", "confidence": 0.92, "reason": "exact match"}
+        {"chat_id": "gemini_1", "project_ref": "new_1", "role": "primary", "context_note": "Настройка FTS5", "confidence": 0.92, "reason": "exact match"},
+        {"chat_id": "gemini_1", "project_ref": "new_state", "role": "facet", "context_note": "Усталость после бессонной ночи", "confidence": 0.85}
       ],
       "merge_suggestions": [],
       "one_off_chat_ids": ["gemini_2"]
     }"#;
     let preview = parse_synthesis_preview_json(raw_reduce, "gemini-4").unwrap();
-    assert_eq!(preview.new_projects.len(), 1);
-    assert_eq!(preview.chat_assignments.len(), 1);
+    assert_eq!(preview.new_projects.len(), 2);
+    assert_eq!(preview.new_projects[1].kind, ProjectKind::State);
+    assert_eq!(preview.new_projects[1].status, ProjectStatus::Ongoing);
+    assert_eq!(preview.chat_assignments.len(), 2);
+    assert_eq!(preview.chat_assignments[1].role, ProjectLinkRole::Facet);
     assert_eq!(preview.one_off_chat_ids, vec!["gemini_2"]);
+}
+
+#[test]
+fn build_compact_transcript_preserves_middle_user_messages() {
+    let mut messages = Vec::new();
+    for i in 0..20 {
+        messages.push(AiChatMessageRow {
+            node_id: format!("u{i}"),
+            role: "user".to_string(),
+            timestamp: None,
+            content_md: format!("USER_MARKER_{i}: обсуждаем важный фрагмент номер {i}"),
+        });
+        messages.push(AiChatMessageRow {
+            node_id: format!("a{i}"),
+            role: "assistant".to_string(),
+            timestamp: None,
+            content_md: format!("Ответ ассистента {i}\n```rust\nlet x = 42;\n```\nИтог {i}"),
+        });
+    }
+    let transcript = build_compact_transcript("Длинный чат", &messages);
+    assert!(transcript.contains("USER_MARKER_0:"));
+    assert!(transcript.contains("USER_MARKER_10:"));
+    assert!(transcript.contains("USER_MARKER_19:"));
+    assert!(!transcript.contains("let x = 42;"));
 }
 
 #[test]
@@ -119,11 +179,13 @@ fn apply_synthesis_protects_manual_pins_and_manual_projects() {
         &ChatPassport {
             chat_id: c_oneoff.id.clone(),
             content_hash: c_oneoff.content_hash.clone(),
+            passport_version: CURRENT_PASSPORT_VERSION,
             intent: "Quick syntax question".to_string(),
             project_hint: None,
             artifacts: Vec::new(),
             domains: Vec::new(),
             continuations: Vec::new(),
+            facets: Vec::new(),
             is_one_off: false,
             updated_at: 1,
         },
@@ -143,37 +205,70 @@ fn apply_synthesis_protects_manual_pins_and_manual_projects() {
         },
     )
     .unwrap();
-    pin_chat_to_project(&db, &manual_proj.id, &c_manual.id).unwrap();
+    pin_chat_to_project(
+        &db,
+        &manual_proj.id,
+        &c_manual.id,
+        ProjectLinkRole::Primary,
+        Some("Pinned by user"),
+        true,
+    )
+    .unwrap();
 
     let plan = ProjectSynthesisPreview {
-        new_projects: vec![ProposedNewProject {
-            temp_id: "new_x".to_string(),
-            name: "AI Project".to_string(),
-            summary: "Synthesized project".to_string(),
-            status: ProjectStatus::Active,
-            anchors: vec!["AnchorX".to_string()],
-            domains: vec!["rust".to_string()],
-        }],
+        new_projects: vec![
+            ProposedNewProject {
+                temp_id: "new_x".to_string(),
+                name: "AI Project".to_string(),
+                kind: ProjectKind::Project,
+                summary: "Synthesized project".to_string(),
+                status: ProjectStatus::Active,
+                anchors: vec!["AnchorX".to_string()],
+                domains: vec!["rust".to_string()],
+            },
+            ProposedNewProject {
+                temp_id: "new_state".to_string(),
+                name: "Energy & Mood".to_string(),
+                kind: ProjectKind::State,
+                summary: "Patterns of fatigue".to_string(),
+                status: ProjectStatus::Ongoing,
+                anchors: vec!["fatigue".to_string()],
+                domains: vec!["health".to_string()],
+            },
+        ],
         project_updates: vec![ProposedProjectUpdate {
             project_id: manual_proj.id.clone(),
             name: Some("AI Overwrite Attempt".to_string()),
+            kind: Some(ProjectKind::Sphere),
             summary: Some("AI Summary Attempt".to_string()),
             add_anchors: vec!["Anchor2".to_string()],
             add_domains: Vec::new(),
         }],
         chat_assignments: vec![
-            // Attempt to move manually pinned chat to new_x -> must be skipped
+            // Attempt to move manually pinned chat primary to new_x -> must be skipped
             ProposedChatAssignment {
                 chat_id: c_manual.id.clone(),
                 project_ref: "new_x".to_string(),
+                role: ProjectLinkRole::Primary,
+                context_note: None,
                 confidence: 0.99,
                 reason: None,
             },
-            // Auto chat -> must be assigned to new_x
+            // Auto chat -> must be assigned to new_x (primary) and new_state (facet)
             ProposedChatAssignment {
                 chat_id: c_auto.id.clone(),
                 project_ref: "new_x".to_string(),
+                role: ProjectLinkRole::Primary,
+                context_note: Some("Основная разработка".to_string()),
                 confidence: 0.88,
+                reason: None,
+            },
+            ProposedChatAssignment {
+                chat_id: c_auto.id.clone(),
+                project_ref: "new_state".to_string(),
+                role: ProjectLinkRole::Facet,
+                context_note: Some("Лёгкое выгорание".to_string()),
+                confidence: 0.8,
                 reason: None,
             },
         ],
@@ -188,15 +283,19 @@ fn apply_synthesis_protects_manual_pins_and_manual_projects() {
         &ApplySynthesisRequest {
             plan,
             apply_merges: false,
+            replace_auto_assignments: true,
         },
     )
     .unwrap();
 
-    assert_eq!(report.created_projects.len(), 1);
-    assert_eq!(report.assigned_chats, 1);
+    assert_eq!(report.created_projects.len(), 2);
+    assert_eq!(report.assigned_chats, 2);
     assert_eq!(report.skipped_manual_projects, 1);
     assert!(report.skipped_manual_chats >= 1);
     assert_eq!(report.marked_one_off, 1);
+
+    let ctx_auto = get_chat_project_context(&db, &c_auto.id).unwrap();
+    assert_eq!(ctx_auto.links.len(), 2);
 
     // Manual project kept its name & summary, while gaining Anchor2
     let reloaded_manual = get_project(&db, &manual_proj.id).unwrap().unwrap();
@@ -251,11 +350,13 @@ fn incremental_scoring_ranks_matching_project_highest() {
     let passport = ChatPassport {
         chat_id: "c_new".to_string(),
         content_hash: "h".to_string(),
+        passport_version: CURRENT_PASSPORT_VERSION,
         intent: "Add projects table to connectome-index".to_string(),
         project_hint: Some("Connectome".to_string()),
         artifacts: vec!["connectome-index".to_string(), "schema.sql".to_string()],
         domains: vec!["rust".to_string()],
         continuations: Vec::new(),
+        facets: Vec::new(),
         is_one_off: false,
         updated_at: 1,
     };

@@ -39,14 +39,17 @@ pub use graph::{
 };
 pub use media::{MediaItem, list_media_items};
 pub use projects::{
-    ChatPassport, ChatProjectLink, CreateProjectInput, InboxChatItem, Project, ProjectChatItem,
+    CURRENT_PASSPORT_VERSION, ChatPassport, ChatPassportFacet, ChatProjectContext,
+    ChatProjectContextLink, ChatProjectLink, ClearAutoAssignmentsReport, CreateProjectInput,
+    FacetKind, InboxChatItem, Project, ProjectChatItem, ProjectKind, ProjectLinkRole,
     ProjectLinkSource, ProjectStatus, ProjectSummary, UpdateProjectInput, assign_chat_to_project,
-    create_project, dedup_strings_preserve_order, delete_project, find_manual_project_for_chat,
-    get_chat_header_for_passport, get_chat_passport, get_project, list_all_chat_passports,
-    list_chats_needing_passport, list_inbox_chats, list_project_chats, list_projects,
-    load_chat_dates_map, mark_chat_one_off, merge_projects, now_unix_secs,
-    parse_rfc3339_unix_secs, pin_chat_to_project, refresh_project_activity_tx,
-    slugify_project_id, unpin_chat_from_project, update_project, upsert_chat_passport,
+    clear_auto_project_assignments, create_project, dedup_strings_preserve_order, delete_project,
+    find_manual_project_for_chat, get_chat_header_for_passport, get_chat_passport,
+    get_chat_project_context, get_project, list_all_chat_passports, list_chats_needing_passport,
+    list_inbox_chats, list_project_chats, list_projects, load_chat_dates_map, mark_chat_one_off,
+    merge_projects, now_unix_secs, parse_rfc3339_unix_secs, pin_chat_to_project,
+    refresh_project_activity_tx, slugify_project_id, unpin_chat_from_project, update_project,
+    upsert_chat_passport,
 };
 pub use search::{SearchHit, SearchQuery, sanitize_fts5_query, search_archive};
 pub use stats::{

@@ -49,7 +49,7 @@ pub struct TagCount {
     pub count: i64,
 }
 
-pub const INDEX_SCHEMA_VERSION: &str = "6";
+pub const INDEX_SCHEMA_VERSION: &str = "7";
 
 /// Normalizes Cyrillic `'ё'` / `'Ё'` to `'е'` / `'Е'` for consistent FTS5 indexing and querying.
 pub fn normalize_yo(input: &str) -> String {
@@ -105,13 +105,18 @@ impl IndexDb {
                     |row| row.get(0),
                 )
                 .optional()?;
-            !matches!(version.as_deref(), Some("5") | Some(INDEX_SCHEMA_VERSION))
+            !matches!(
+                version.as_deref(),
+                Some("5") | Some("6") | Some(INDEX_SCHEMA_VERSION)
+            )
         } else {
             false
         };
 
         if needs_reset {
             drop_all_objects(&conn)?;
+        } else if meta_exists {
+            migrate_to_v7(&conn)?;
         }
 
         conn.execute_batch(SCHEMA_SQL)?;
@@ -335,6 +340,111 @@ fn apply_pragmas(conn: &Connection) -> Result<(), IndexError> {
          PRAGMA cache_size = -16000;
          PRAGMA busy_timeout = 5000;",
     )?;
+    Ok(())
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool, IndexError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        params![table],
+        |r| r.get(0),
+    )
+    .map_err(Into::into)
+}
+
+fn table_has_column(conn: &Connection, table: &str, col: &str) -> Result<bool, IndexError> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for row in rows {
+        if row? == col {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Idempotent in-place migration from schema v5/v6 to v7 without dropping chats, tags, or manual projects.
+fn migrate_to_v7(conn: &Connection) -> Result<(), IndexError> {
+    // 1. projects: add `kind` and widen `status` CHECK to include 'ongoing'
+    if table_exists(conn, "projects")? {
+        let has_kind = table_has_column(conn, "projects", "kind")?;
+        let table_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let has_ongoing_check = table_sql
+            .as_deref()
+            .map(|s| s.contains("'ongoing'"))
+            .unwrap_or(false);
+
+        if !has_kind || !has_ongoing_check {
+            let kind_expr = if has_kind { "kind" } else { "'project'" };
+            conn.execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 CREATE TABLE projects_v7 (
+                     id                TEXT PRIMARY KEY,
+                     name              TEXT NOT NULL,
+                     kind              TEXT NOT NULL DEFAULT 'project' CHECK (kind IN ('project', 'sphere', 'state')),
+                     summary           TEXT NOT NULL DEFAULT '',
+                     status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'done', 'ongoing')),
+                     anchors_json      TEXT NOT NULL DEFAULT '[]',
+                     domains_json      TEXT NOT NULL DEFAULT '[]',
+                     is_manual         INTEGER NOT NULL DEFAULT 0,
+                     first_activity_at INTEGER,
+                     last_activity_at  INTEGER,
+                     created_at        INTEGER NOT NULL,
+                     updated_at        INTEGER NOT NULL
+                 );
+                 INSERT INTO projects_v7 (
+                     id, name, kind, summary, status, anchors_json, domains_json,
+                     is_manual, first_activity_at, last_activity_at, created_at, updated_at
+                 )
+                 SELECT
+                     id, name, {kind_expr}, summary, status, anchors_json, domains_json,
+                     is_manual, first_activity_at, last_activity_at, created_at, updated_at
+                 FROM projects;
+                 DROP TABLE projects;
+                 ALTER TABLE projects_v7 RENAME TO projects;
+                 PRAGMA foreign_keys = ON;"
+            ))?;
+        }
+    }
+
+    // 2. chat_passports: add `passport_version` (default 1) and `facets_json` (default '[]')
+    if table_exists(conn, "chat_passports")? {
+        if !table_has_column(conn, "chat_passports", "passport_version")? {
+            conn.execute(
+                "ALTER TABLE chat_passports ADD COLUMN passport_version INTEGER NOT NULL DEFAULT 1",
+                [],
+            )?;
+        }
+        if !table_has_column(conn, "chat_passports", "facets_json")? {
+            conn.execute(
+                "ALTER TABLE chat_passports ADD COLUMN facets_json TEXT NOT NULL DEFAULT '[]'",
+                [],
+            )?;
+        }
+    }
+
+    // 3. chat_projects: add `role` (default 'primary') and `context_note`
+    if table_exists(conn, "chat_projects")? {
+        if !table_has_column(conn, "chat_projects", "role")? {
+            conn.execute(
+                "ALTER TABLE chat_projects ADD COLUMN role TEXT NOT NULL DEFAULT 'primary' CHECK (role IN ('primary', 'facet'))",
+                [],
+            )?;
+        }
+        if !table_has_column(conn, "chat_projects", "context_note")? {
+            conn.execute(
+                "ALTER TABLE chat_projects ADD COLUMN context_note TEXT",
+                [],
+            )?;
+        }
+    }
+
     Ok(())
 }
 
