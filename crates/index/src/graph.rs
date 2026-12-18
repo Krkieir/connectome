@@ -21,7 +21,7 @@ pub struct GraphConfig {
 impl Default for GraphConfig {
     fn default() -> Self {
         Self {
-            min_similarity: 0.15,
+            min_similarity: 0.14,
             top_k: 5,
             temporal_tau_days: 3.0,
         }
@@ -138,7 +138,9 @@ type EdgeValue = (EdgeType, f64, Option<String>);
 
 struct ChatGraphInput {
     chat_id: String,
-    text: String,
+    header_text: String,
+    user_text: String,
+    assistant_text: String,
     updated_ts: Option<i64>,
     artifacts: HashSet<String>,
     domains: HashSet<String>,
@@ -220,8 +222,9 @@ pub fn rebuild_graph_edges(
             let mut stmt = conn.prepare(
                 "SELECT c.chat_id,
                         c.updated_at,
-                        c.title_norm || ' ' || c.custom_title_norm || ' ' || c.notes_md_norm || ' ' ||
-                        COALESCE((SELECT group_concat(m.content_md_norm, ' ') FROM messages m WHERE m.chat_id = c.chat_id), '')
+                        c.title_norm || ' ' || c.custom_title_norm || ' ' || c.notes_md_norm,
+                        COALESCE((SELECT group_concat(m.content_md_norm, ' ') FROM messages m WHERE m.chat_id = c.chat_id AND m.role = 'user'), ''),
+                        COALESCE((SELECT group_concat(m.content_md_norm, ' ') FROM messages m WHERE m.chat_id = c.chat_id AND m.role != 'user'), '')
                  FROM chats c",
             )?;
             let rows = stmt.query_map([], |r| {
@@ -229,13 +232,15 @@ pub fn rebuild_graph_edges(
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             })?;
             for row in rows {
-                let (id, updated_at, raw_txt) = row?;
+                let (id, updated_at, header_txt, user_txt, assistant_txt) = row?;
                 active_ids.insert(id.clone());
                 let updated_ts = parse_rfc3339_unix_secs(&updated_at);
-                let (text, artifacts, domains, continuations) =
+                let (header_text, user_text, assistant_text, artifacts, domains, continuations) =
                     if let Some(PassportRow {
                         intent,
                         project_hint: hint,
@@ -252,18 +257,29 @@ pub fn rebuild_graph_edges(
                         );
                         (
                             compact,
+                            String::new(),
+                            String::new(),
                             arts.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
                             doms.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
                             conts.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
                         )
                     } else {
-                        (raw_txt, HashSet::new(), HashSet::new(), HashSet::new())
+                        (
+                            header_txt,
+                            user_txt,
+                            assistant_txt,
+                            HashSet::new(),
+                            HashSet::new(),
+                            HashSet::new(),
+                        )
                     };
                 let project_ids = chat_projects_map.remove(&id).unwrap_or_default();
                 let passport_vec = passport_embs.get(&id).cloned();
                 inputs.push(ChatGraphInput {
                     chat_id: id,
-                    text,
+                    header_text,
+                    user_text,
+                    assistant_text,
                     updated_ts,
                     artifacts,
                     domains,
@@ -510,9 +526,9 @@ fn compute_multifactor_edges(
         return Vec::new();
     }
 
-    let tokenized: Vec<HashMap<String, usize>> = inputs
+    let tokenized: Vec<HashMap<String, f64>> = inputs
         .par_iter()
-        .map(|item| tokenize_counts(&item.text))
+        .map(tokenize_chat_weighted)
         .collect();
 
     let mut df: HashMap<String, usize> = HashMap::new();
@@ -523,33 +539,23 @@ fn compute_multifactor_edges(
     }
 
     let n_f = n as f64;
-    let tfidf_vecs: Vec<HashMap<String, f64>> = tokenized
+    let tfidf_vecs = build_tfidf_vecs(&tokenized, n_f, &df);
+
+    let title_tokenized: Vec<HashMap<String, f64>> = inputs
         .par_iter()
-        .map(|counts| {
-            let total: usize = counts.values().sum();
-            if total == 0 {
-                return HashMap::new();
-            }
-            let total_f = total as f64;
-            let mut vec = HashMap::with_capacity(counts.len());
-            let mut norm_sq = 0.0;
-            for (term, &cnt) in counts {
-                let tf = (cnt as f64) / total_f;
-                let doc_freq = df.get(term).copied().unwrap_or(1) as f64;
-                let idf = ((n_f + 1.0) / (doc_freq + 1.0)).ln() + 1.0;
-                let w = tf * idf;
-                norm_sq += w * w;
-                vec.insert(term.clone(), w);
-            }
-            let norm = norm_sq.sqrt();
-            if norm > 0.0 {
-                for w in vec.values_mut() {
-                    *w /= norm;
-                }
-            }
-            vec
+        .map(|item| {
+            let mut c = HashMap::new();
+            add_weighted_tokens_and_bigrams(&item.header_text, 1.0, &mut c);
+            c
         })
         .collect();
+    let mut title_df: HashMap<String, usize> = HashMap::new();
+    for counts in &title_tokenized {
+        for term in counts.keys() {
+            *title_df.entry(term.clone()).or_insert(0) += 1;
+        }
+    }
+    let title_tfidf_vecs = build_tfidf_vecs(&title_tokenized, n_f, &title_df);
 
     let all_artifacts: Vec<HashSet<String>> =
         inputs.iter().map(|i| i.artifacts.clone()).collect();
@@ -580,10 +586,22 @@ fn compute_multifactor_edges(
                     0.0
                 };
 
-                // 2. Passport Embedding (with TF-IDF fallback)
+                // 2. Passport Embedding (with title-blended TF-IDF fallback)
                 let emb_sim = match (&a.passport_vec, &b.passport_vec) {
                     (Some(va), Some(vb)) => (cosine_similarity(va, vb) as f64).clamp(0.0, 1.0),
-                    _ => cosine_sparse(&tfidf_vecs[i], &tfidf_vecs[j]),
+                    _ => {
+                        let (cos_full, shared_terms) =
+                            cosine_sparse_with_overlap(&tfidf_vecs[i], &tfidf_vecs[j]);
+                        if shared_terms < 4 && cos_full < 0.28 {
+                            0.0
+                        } else {
+                            let (cos_title, _) = cosine_sparse_with_overlap(
+                                &title_tfidf_vecs[i],
+                                &title_tfidf_vecs[j],
+                            );
+                            0.78 * cos_full + 0.22 * cos_title
+                        }
+                    }
                 };
 
                 // 3. Explicit Continuations
@@ -606,19 +624,22 @@ fn compute_multifactor_edges(
                 shared_doms.sort();
                 let domain_score = 0.08 * (shared_doms.len().min(3) as f64 / 3.0);
 
-                // 4. Temporal Burst (ONLY when at least a weak semantic/anchor bridge exists)
-                let has_bridge = entity_score > 0.05
-                    || emb_sim >= config.min_similarity
+                // 4. Temporal Burst: strictly multiplicative and gated on a strong base bridge
+                let has_passport_vecs = a.passport_vec.is_some() && b.passport_vec.is_some();
+                let emb_weight = if has_passport_vecs { 0.55 } else { 0.80 };
+                let base_score =
+                    (emb_weight * emb_sim + 0.40 * entity_score + domain_score).min(1.0);
+                let has_strong_bridge = entity_score >= 0.25
+                    || emb_sim >= 0.25
                     || continuation_score > 0.0
                     || !shared_projs.is_empty();
-                let burst = if has_bridge {
-                    0.25 * temporal_burst(a.updated_ts, b.updated_ts, config.temporal_tau_days)
+                let burst_multiplier = if has_strong_bridge {
+                    1.0 + 0.20 * temporal_burst(a.updated_ts, b.updated_ts, config.temporal_tau_days)
                 } else {
-                    0.0
+                    1.0
                 };
 
-                let mut score = (0.45 * emb_sim + 0.40 * entity_score + burst + domain_score)
-                    .min(1.0);
+                let mut score = (base_score * burst_multiplier).min(1.0);
                 if !shared_projs.is_empty() {
                     score = score.max(0.75);
                 }
@@ -657,7 +678,7 @@ fn compute_multifactor_edges(
                         .collect::<Vec<_>>()
                         .join(", ");
                     (EdgeType::SharedEntity, Some(lbl))
-                } else if emb_sim + burst >= config.min_similarity {
+                } else if emb_sim >= config.min_similarity {
                     (EdgeType::Semantic, None)
                 } else if !shared_doms.is_empty() {
                     let lbl = shared_doms
@@ -674,7 +695,12 @@ fn compute_multifactor_edges(
                 candidates.push((j, edge_type, score, label));
             }
             candidates.sort_by(|x, y| y.2.total_cmp(&x.2));
-            candidates.truncate(config.top_k);
+            let k_cap = if a.passport_vec.is_some() {
+                config.top_k
+            } else {
+                config.top_k.min(3)
+            };
+            candidates.truncate(k_cap);
             candidates
         })
         .collect();
@@ -771,15 +797,49 @@ fn compute_project_edges(projects: &[ProjectNode]) -> Vec<ProjectEdge> {
     edges
 }
 
-fn cosine_sparse(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> f64 {
+fn build_tfidf_vecs(
+    tokenized: &[HashMap<String, f64>],
+    n_f: f64,
+    df: &HashMap<String, usize>,
+) -> Vec<HashMap<String, f64>> {
+    tokenized
+        .par_iter()
+        .map(|counts| {
+            if counts.is_empty() {
+                return HashMap::new();
+            }
+            let mut vec = HashMap::with_capacity(counts.len());
+            let mut norm_sq = 0.0;
+            for (term, &cnt) in counts {
+                let tf = 1.0 + cnt.ln();
+                let doc_freq = df.get(term).copied().unwrap_or(1) as f64;
+                let idf = ((n_f + 1.0) / (doc_freq + 1.0)).ln() + 1.0;
+                let w = tf * idf;
+                norm_sq += w * w;
+                vec.insert(term.clone(), w);
+            }
+            let norm = norm_sq.sqrt();
+            if norm > 0.0 {
+                for w in vec.values_mut() {
+                    *w /= norm;
+                }
+            }
+            vec
+        })
+        .collect()
+}
+
+fn cosine_sparse_with_overlap(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> (f64, usize) {
     let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let mut dot = 0.0;
+    let mut overlap = 0usize;
     for (k, v) in small {
         if let Some(other) = large.get(k) {
             dot += v * other;
+            overlap += 1;
         }
     }
-    dot
+    (dot, overlap)
 }
 
 fn compute_tag_edges(tag_map: &HashMap<String, Vec<String>>) -> Vec<GraphEdge> {
@@ -858,16 +918,89 @@ fn load_manual_edges(
     Ok(edges)
 }
 
-fn tokenize_counts(text: &str) -> HashMap<String, usize> {
-    let norm = normalize_yo(text).to_lowercase();
+fn tokenize_chat_weighted(item: &ChatGraphInput) -> HashMap<String, f64> {
     let mut counts = HashMap::new();
+    add_weighted_tokens_and_bigrams(&item.header_text, 3.0, &mut counts);
+    add_weighted_tokens_and_bigrams(&item.user_text, 2.0, &mut counts);
+    add_weighted_tokens_and_bigrams(&item.assistant_text, 1.0, &mut counts);
+    counts
+}
+
+fn add_weighted_tokens_and_bigrams(
+    text: &str,
+    weight: f64,
+    counts: &mut HashMap<String, f64>,
+) {
+    if text.trim().is_empty() {
+        return;
+    }
+    let norm = normalize_yo(text).to_lowercase();
+    let mut prev_stem: Option<String> = None;
     for tok in norm.split(|c: char| !c.is_alphanumeric()) {
-        if tok.chars().count() < 2 || is_stop_word(tok) {
+        if tok.chars().count() < 3
+            || tok.chars().all(|c| c.is_ascii_digit())
+            || is_stop_word(tok)
+        {
+            prev_stem = None;
             continue;
         }
-        *counts.entry(tok.to_string()).or_insert(0) += 1;
+        let stem = stem_token(tok);
+        if stem.chars().count() < 3 || is_stop_word(&stem) {
+            prev_stem = None;
+            continue;
+        }
+        *counts.entry(stem.clone()).or_insert(0.0) += weight;
+        if let Some(prev) = prev_stem {
+            let bigram = format!("{prev}_{stem}");
+            *counts.entry(bigram).or_insert(0.0) += weight * 0.6;
+        }
+        prev_stem = Some(stem);
     }
-    counts
+}
+
+/// Lightweight RU/EN inflectional stemmer so case/plural/tense variations collapse to one stem.
+fn stem_token(tok: &str) -> String {
+    let char_count = tok.chars().count();
+    if char_count < 5 {
+        return tok.to_string();
+    }
+    if tok.is_ascii() {
+        const EN_SUFFIXES: &[&str] = &[
+            "ations", "ation", "tions", "tion", "ments", "ment", "ness", "ing", "ied", "ies", "ed",
+            "es", "s",
+        ];
+        for suf in EN_SUFFIXES {
+            if let Some(stem) = tok.strip_suffix(suf) {
+                if *suf == "s" && tok.ends_with("ss") {
+                    continue;
+                }
+                if stem.len() >= 3 {
+                    return if *suf == "ies" {
+                        format!("{stem}y")
+                    } else {
+                        stem.to_string()
+                    };
+                }
+            }
+        }
+        return tok.to_string();
+    }
+
+    const RU_SUFFIXES: &[&str] = &[
+        "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими", "иях", "ость", "ости",
+        "ение", "ения", "ении", "ание", "ания", "ании", "ство", "ства", "ать", "ять", "ить",
+        "еть", "уть", "ий", "ый", "ой", "ая", "яя", "ое", "ее", "ые", "ие", "ую", "юю", "ов",
+        "ев", "ей", "ам", "ям", "ом", "ем", "ах", "ях", "ти", "а", "я", "о", "е", "у", "ю", "ы",
+        "и", "ь",
+    ];
+    for suf in RU_SUFFIXES {
+        if let Some(stem) = tok.strip_suffix(suf)
+            && stem.chars().count() >= 4
+        {
+            return stem.to_string();
+        }
+    }
+    tok.to_string()
 }
 
 fn is_stop_word(tok: &str) -> bool {
@@ -877,13 +1010,21 @@ fn is_stop_word(tok: &str) -> bool {
         "the" | "and" | "for" | "that" | "this" | "with" | "from" | "are" | "was" | "were"
             | "have" | "has" | "had" | "not" | "but" | "you" | "your" | "can" | "will" | "just"
             | "about" | "into" | "than" | "then" | "what" | "when" | "where" | "which" | "how"
-            | "all" | "any" | "use" | "using" | "used"
-            // Russian stop words (normalized ё -> е)
-            | "и" | "в" | "во" | "не" | "что" | "он" | "на" | "я" | "с" | "со" | "как" | "а"
-            | "то" | "все" | "она" | "так" | "его" | "но" | "да" | "ты" | "к" | "у" | "же" | "вы"
-            | "за" | "бы" | "по" | "только" | "ее" | "мне" | "было" | "вот" | "от" | "меня"
-            | "еще" | "нет" | "о" | "из" | "ему" | "теперь" | "когда" | "даже" | "ну" | "ли"
-            | "если" | "уже" | "или" | "ни" | "быть" | "был" | "него" | "до" | "вас" | "для"
-            | "это" | "при" | "про" | "без" | "под" | "над" | "где" | "чем"
+            | "all" | "any" | "use" | "using" | "used" | "also" | "more" | "only" | "here"
+            | "there" | "their" | "them" | "they" | "could" | "would" | "should" | "make"
+            // Russian stop words & LLM boilerplate (normalized ё -> е)
+            | "что" | "как" | "все" | "она" | "так" | "его" | "только" | "мне" | "было" | "вот"
+            | "меня" | "еще" | "нет" | "ему" | "теперь" | "когда" | "даже" | "если" | "уже"
+            | "или" | "быть" | "был" | "него" | "вас" | "для" | "это" | "при" | "про" | "без"
+            | "под" | "над" | "где" | "чем" | "чтобы" | "очень" | "просто" | "можно" | "нужно"
+            | "надо" | "более" | "менее" | "примерно" | "привет" | "пожалуйста" | "спасибо"
+            | "скажи" | "напиши" | "сделай" | "вариант" | "задача" | "задачи" | "ответ"
+            | "вопрос" | "текст" | "система" | "работа" | "время" | "секунду" | "данные"
+            | "может" | "будет" | "есть" | "были" | "будут" | "этого" | "этом" | "этой"
+            | "этот" | "эти" | "также" | "между" | "через" | "после" | "перед" | "около"
+            | "давайте" | "разберем" | "шаг" | "шагом" | "обратите" | "внимание" | "пример"
+            | "случае" | "итоге" | "итак" | "далее" | "затем" | "начала" | "сначала"
+            | "обычно" | "конечно" | "хорошо" | "отлично" | "понял" | "какой" | "какая"
+            | "какие" | "каких" | "случай" | "данном" | "данной"
     )
 }

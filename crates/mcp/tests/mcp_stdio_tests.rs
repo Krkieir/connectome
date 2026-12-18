@@ -130,7 +130,7 @@ async fn mcp_jsonrpc_handles_initialize_tools_and_errors() {
     .unwrap();
     let list_val: Value = serde_json::from_str(&list_resp).unwrap();
     let tools = list_val["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 9);
 
     // 4. tools/call search_chats
     let search_resp = handle_jsonrpc_line(
@@ -208,6 +208,159 @@ async fn mcp_jsonrpc_handles_initialize_tools_and_errors() {
     let err_resp = handle_jsonrpc_line("{not valid json", &ctx).await.unwrap();
     let err_val: Value = serde_json::from_str(&err_resp).unwrap();
     assert_eq!(err_val["error"]["code"], -32700);
+
+    let _ = fs::remove_dir_all(&archive_dir);
+    let _ = fs::remove_dir_all(&cache_dir);
+}
+
+#[tokio::test]
+async fn mcp_projects_passports_and_rebuild_graph_flow() {
+    let archive_dir = temp_dir("connectome_mcp_proj_arch");
+    let cache_dir = temp_dir("connectome_mcp_proj_cache");
+
+    let store = ArchiveStore::new(&archive_dir);
+    store.ensure_layout().expect("layout");
+    let c1 = sample_chat("p1", "Connectome Graph", "Build 4-layer graph");
+    let c2 = sample_chat("p2", "Connectome MCP", "Add project MCP tools");
+    store.write_chat(&c1).expect("write c1");
+    store.write_chat(&c2).expect("write c2");
+
+    let ctx = McpContext::open(archive_dir.clone(), cache_dir.clone())
+        .expect("open mcp")
+        .with_allow_write(true);
+
+    // 1. list_chats_needing_passport
+    let pending_resp = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "list_chats_needing_passport", "arguments": { "limit": 10 } }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let pending_val: Value = serde_json::from_str(&pending_resp).unwrap();
+    assert_eq!(pending_val["result"]["isError"], false);
+    assert!(
+        pending_val["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("gemini_p1")
+    );
+
+    // 2. upsert_chat_passports
+    let upsert_resp = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_chat_passports",
+                "arguments": {
+                    "passports": [
+                        {
+                            "chat_id": c1.id,
+                            "content_hash": c1.content_hash,
+                            "intent": "Build Connectome graph",
+                            "project_hint": "Connectome",
+                            "artifacts": ["connectome-index"],
+                            "domains": ["rust"],
+                            "continuations": [],
+                            "is_one_off": false
+                        },
+                        {
+                            "chat_id": c2.id,
+                            "content_hash": c2.content_hash,
+                            "intent": "Extend Connectome MCP",
+                            "project_hint": "Connectome",
+                            "artifacts": ["connectome-mcp"],
+                            "domains": ["rust"],
+                            "continuations": [],
+                            "is_one_off": false
+                        }
+                    ]
+                }
+            }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let upsert_val: Value = serde_json::from_str(&upsert_resp).unwrap();
+    assert_eq!(upsert_val["result"]["isError"], false);
+
+    // 3. apply_project_plan
+    let apply_resp = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "apply_project_plan",
+                "arguments": {
+                    "plan": {
+                        "new_projects": [{
+                            "temp_id": "new_1",
+                            "name": "Connectome",
+                            "summary": "Local AI chat archive and knowledge graph.",
+                            "status": "active",
+                            "anchors": ["connectome-index", "connectome-mcp"],
+                            "domains": ["rust"]
+                        }],
+                        "project_updates": [],
+                        "chat_assignments": [
+                            { "chat_id": c1.id, "project_ref": "new_1", "confidence": 0.95 },
+                            { "chat_id": c2.id, "project_ref": "new_1", "confidence": 0.95 }
+                        ],
+                        "merge_suggestions": [],
+                        "one_off_chat_ids": [],
+                        "model": "mcp-agent"
+                    },
+                    "apply_merges": false
+                }
+            }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let apply_val: Value = serde_json::from_str(&apply_resp).unwrap();
+    assert_eq!(apply_val["result"]["isError"], false);
+
+    // 4. list_projects + rebuild_graph
+    let projs_resp = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": { "name": "list_projects", "arguments": {} }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(projs_resp.contains("Connectome"));
+
+    let rebuild_resp = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": { "name": "rebuild_graph", "arguments": {} }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let rebuild_val: Value = serde_json::from_str(&rebuild_resp).unwrap();
+    assert_eq!(rebuild_val["result"]["isError"], false);
 
     let _ = fs::remove_dir_all(&archive_dir);
     let _ = fs::remove_dir_all(&cache_dir);

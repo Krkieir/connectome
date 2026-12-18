@@ -4,11 +4,13 @@ import type { ApiClient } from "../api/client";
 import type { GetChatResponse, GoogleAccountSummary, MessageNode } from "../api/types";
 import { ChatView } from "./ChatView";
 import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
+import { ProjectPicker } from "./ProjectPicker";
 
 interface ChatPreviewSheetProps {
   chatId: string | null;
   client: ApiClient;
   accounts?: GoogleAccountSummary[];
+  onProjectAssigned?: () => void;
   onClose: () => void;
   onOpenFull: (chatId: string) => void;
 }
@@ -41,6 +43,7 @@ export function ChatPreviewSheet({
   chatId,
   client,
   accounts = [],
+  onProjectAssigned,
   onClose,
   onOpenFull,
 }: ChatPreviewSheetProps) {
@@ -163,6 +166,13 @@ export function ChatPreviewSheet({
           )}
         </div>
         <div className="gem-preview-sheet-actions">
+          <ProjectPicker
+            client={client}
+            chatId={chatId}
+            compact
+            label="Перенести в проект"
+            onAssigned={() => onProjectAssigned?.()}
+          />
           <button
             type="button"
             className="gem-icon-btn-xs"

@@ -3,13 +3,32 @@ import Graph from "graphology";
 import { circular } from "graphology-layout";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
-import { LocateFixed, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Inbox,
+  LocateFixed,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { GraphData, GraphNode, GoogleAccountSummary } from "../api/types";
+import type {
+  EdgeType,
+  GoogleAccountSummary,
+  GraphData,
+  GraphNode,
+  InboxChatItem,
+  ProjectNode,
+  ProjectSummary,
+} from "../api/types";
 import { AccountSelect } from "./AccountSelect";
 import { ProviderSelect } from "./ProviderSelect";
 import { getProviderColor } from "../utils/providers";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
+import { ProjectDetailDrawer } from "./ProjectDetailDrawer";
+import { ProjectSynthesisPreviewModal } from "./ProjectSynthesisPreviewModal";
 import {
   accountsForProviderFilter,
   buildAccountCatalog,
@@ -18,6 +37,17 @@ import {
 } from "../utils/accounts";
 
 type ColorMode = "provider" | "tag" | "cluster";
+type GraphViewMode = "projects" | "chats";
+
+const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
+  { type: "same_project", label: "Проект" },
+  { type: "shared_entity", label: "Якоря" },
+  { type: "continuation", label: "Продолжения" },
+  { type: "shared_topic", label: "Домены" },
+  { type: "semantic", label: "Смысл" },
+  { type: "tag", label: "Теги" },
+  { type: "manual", label: "Ручные" },
+];
 
 const PALETTE = [
   "#a8c7fa",
@@ -92,14 +122,31 @@ export function GraphView({
   const graphRef = useRef<Graph | null>(null);
 
   const [rawData, setRawData] = useState<GraphData | null>(null);
+  const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
+  const [inboxItems, setInboxItems] = useState<InboxChatItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Obsidian-style Graph Settings
-  const [showSemantic, setShowSemantic] = useState(true);
-  const [showTag, setShowTag] = useState(true);
-  const [showManual, setShowManual] = useState(true);
+  // Semantic zoom & project view state
+  const [viewMode, setViewMode] = useState<GraphViewMode>("chats");
+  const userToggledModeRef = useRef(false);
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  const [inboxOnly, setInboxOnly] = useState(false);
+  const [hideOneOff, setHideOneOff] = useState(false);
+  const [synthModalOpen, setSynthModalOpen] = useState(false);
+  const loadSeqRef = useRef(0);
+
+  // Obsidian-style Graph Settings + typed edge filters
+  const [visibleEdgeTypes, setVisibleEdgeTypes] = useState<Record<EdgeType, boolean>>({
+    same_project: true,
+    shared_entity: true,
+    continuation: true,
+    shared_topic: true,
+    semantic: true,
+    tag: true,
+    manual: true,
+  });
   const [minWeight, setMinWeight] = useState(0);
   const [nodeScale, setNodeScale] = useState(2.0);
   const [edgeScale, setEdgeScale] = useState(1.0);
@@ -114,6 +161,7 @@ export function GraphView({
   const [previewChatId, setPreviewChatId] = useState<string | null>(null);
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
+  const [hoveredProject, setHoveredProject] = useState<ProjectNode | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const hoveredNeighborsRef = useRef<Set<string>>(new Set());
   const nodeScaleRef = useRef(nodeScale);
@@ -124,15 +172,34 @@ export function GraphView({
   }, [nodeScale]);
 
   const loadGraph = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const data = await client.getGraph();
+      const [data, projList, inboxList] = await Promise.all([
+        client.getGraph(),
+        client.listProjects().catch(() => [] as ProjectSummary[]),
+        client.listInboxChats(1000, 0).catch(() => [] as InboxChatItem[]),
+      ]);
+      if (seq !== loadSeqRef.current) return;
       setRawData(data);
+      setAllProjects(projList);
+      setInboxItems(inboxList);
+
+      const hasProjects = (data.projects?.length ?? 0) > 0 || projList.length > 0;
+      if (!userToggledModeRef.current) {
+        setViewMode(hasProjects ? "projects" : "chats");
+      } else if (!hasProjects) {
+        setViewMode("chats");
+        setExpandedProjectId(null);
+      }
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [client]);
 
@@ -159,103 +226,195 @@ export function GraphView({
     [accountCatalog, providerFilter],
   );
 
-  // Build graphology instance + Sigma WebGL renderer (with Obsidian-like node dragging)
+  const inboxIdSet = useMemo(
+    () => new Set(inboxItems.map((i) => i.chat_id)),
+    [inboxItems],
+  );
+
+  const projectsList = useMemo(() => rawData?.projects ?? [], [rawData]);
+
+  // Build graphology instance + Sigma WebGL renderer (supports Projects super-graph & Chat sub-graph)
   useEffect(() => {
     const container = containerRef.current;
     if (!container || !rawData) return;
 
-    const filteredNodes = rawData.nodes.filter((n) => {
-      if (providerFilter && n.provider !== providerFilter) return false;
-      if (
-        accountFilter &&
-        !matchesAccountFilter(accountFilter, n.account_id, n.account_label)
-      ) {
-        return false;
-      }
-      if (tagFilter && !n.tags.includes(tagFilter)) return false;
-      return true;
-    });
-    const nodeSet = new Set(filteredNodes.map((n) => n.chat_id));
-
-    const filteredEdges = rawData.edges.filter((e) => {
-      if (!nodeSet.has(e.source_chat_id) || !nodeSet.has(e.target_chat_id)) {
-        return false;
-      }
-      if (e.edge_type === "semantic" && !showSemantic) return false;
-      if (e.edge_type === "tag" && !showTag) return false;
-      if (e.edge_type === "manual" && !showManual) return false;
-      if (e.edge_type !== "manual" && e.weight < minWeight) return false;
-      return true;
-    });
-
-    const clusterMap = computeClusters(
-      filteredNodes.map((n) => n.chat_id),
-      filteredEdges.map((e) => ({
-        source: e.source_chat_id,
-        target: e.target_chat_id,
-      })),
-    );
-
-    const degreeMap = new Map<string, number>();
-    for (const e of filteredEdges) {
-      degreeMap.set(e.source_chat_id, (degreeMap.get(e.source_chat_id) ?? 0) + 1);
-      degreeMap.set(e.target_chat_id, (degreeMap.get(e.target_chat_id) ?? 0) + 1);
-    }
+    const isLight =
+      document.documentElement.getAttribute("data-theme") === "light";
+    const isProjectsOverview =
+      viewMode === "projects" && !expandedProjectId && !inboxOnly && projectsList.length > 0;
 
     const graph = new Graph({ multi: false, type: "undirected" });
 
-    for (const n of filteredNodes) {
-      const deg = degreeMap.get(n.chat_id) ?? 0;
-      const baseSize = Math.max(
-        4.5,
-        Math.min(20, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.3 + deg * 0.45),
-      );
-      let color = providerColor(n.provider);
-      if (colorMode === "tag") {
-        color = n.tags[0] ? hashColor(n.tags[0]) : "#8e918f";
-      } else if (colorMode === "cluster") {
-        color = PALETTE[(clusterMap.get(n.chat_id) ?? 0) % PALETTE.length];
+    if (isProjectsOverview) {
+      for (const p of projectsList) {
+        const baseSize = Math.max(
+          8,
+          Math.min(26, 8 + Math.sqrt(Math.max(1, p.chat_count)) * 3.0),
+        );
+        const color =
+          p.status === "done"
+            ? isLight
+              ? "#188038"
+              : "#81c995"
+            : p.status === "paused"
+              ? isLight
+                ? "#b55908"
+                : "#fdd663"
+              : isLight
+                ? "#0b57d0"
+                : "#a8c7fa";
+        graph.addNode(p.id, {
+          label: `${p.name} (${p.chat_count})`,
+          size: baseSize,
+          baseSize,
+          color,
+          x: 0,
+          y: 0,
+          rawProject: p,
+        });
       }
 
-      graph.addNode(n.chat_id, {
-        label: n.custom_title ?? n.title,
-        size: baseSize,
-        baseSize,
-        color,
-        x: 0,
-        y: 0,
-        raw: n,
+      if (inboxItems.length > 0) {
+        graph.addNode("__inbox__", {
+          label: `Inbox (${inboxItems.length})`,
+          size: 9,
+          baseSize: 9,
+          color: isLight ? "#747775" : "#8e918f",
+          x: 0,
+          y: 0,
+          isInbox: true,
+        });
+      }
+
+      for (const pe of rawData.project_edges ?? []) {
+        if (
+          !graph.hasNode(pe.source_project_id) ||
+          !graph.hasNode(pe.target_project_id) ||
+          graph.hasEdge(pe.source_project_id, pe.target_project_id)
+        ) {
+          continue;
+        }
+        graph.addEdge(pe.source_project_id, pe.target_project_id, {
+          color: isLight
+            ? "rgba(11, 87, 208, 0.36)"
+            : "rgba(168, 199, 250, 0.38)",
+          size: Math.max(1.0, Math.min(3.2, pe.weight * 3.2)) * edgeScale,
+          edgeType: "project_bridge",
+        });
+      }
+    } else {
+      const filteredNodes = rawData.nodes.filter((n) => {
+        if (expandedProjectId) {
+          if (!(n.project_ids ?? []).includes(expandedProjectId)) return false;
+        } else if (inboxOnly) {
+          if (!inboxIdSet.has(n.chat_id)) return false;
+        } else if (hideOneOff) {
+          const hasProject = (n.project_ids?.length ?? 0) > 0;
+          if (!hasProject && !inboxIdSet.has(n.chat_id)) return false;
+        }
+        if (providerFilter && n.provider !== providerFilter) return false;
+        if (
+          accountFilter &&
+          !matchesAccountFilter(accountFilter, n.account_id, n.account_label)
+        ) {
+          return false;
+        }
+        if (tagFilter && !n.tags.includes(tagFilter)) return false;
+        return true;
       });
-    }
+      const nodeSet = new Set(filteredNodes.map((n) => n.chat_id));
 
-    const isLight =
-      document.documentElement.getAttribute("data-theme") === "light";
+      const filteredEdges = rawData.edges.filter((e) => {
+        if (!nodeSet.has(e.source_chat_id) || !nodeSet.has(e.target_chat_id)) {
+          return false;
+        }
+        if (!visibleEdgeTypes[e.edge_type]) return false;
+        if (e.edge_type !== "manual" && e.weight < minWeight) return false;
+        return true;
+      });
 
-    for (const e of filteredEdges) {
-      if (graph.hasEdge(e.source_chat_id, e.target_chat_id)) continue;
-      const edgeColor =
-        e.edge_type === "manual"
-          ? isLight
-            ? "rgba(11, 87, 208, 0.72)"
-            : "rgba(168, 199, 250, 0.72)"
-          : e.edge_type === "tag"
+      const clusterMap = computeClusters(
+        filteredNodes.map((n) => n.chat_id),
+        filteredEdges.map((e) => ({
+          source: e.source_chat_id,
+          target: e.target_chat_id,
+        })),
+      );
+
+      const degreeMap = new Map<string, number>();
+      for (const e of filteredEdges) {
+        degreeMap.set(e.source_chat_id, (degreeMap.get(e.source_chat_id) ?? 0) + 1);
+        degreeMap.set(e.target_chat_id, (degreeMap.get(e.target_chat_id) ?? 0) + 1);
+      }
+
+      for (const n of filteredNodes) {
+        const deg = degreeMap.get(n.chat_id) ?? 0;
+        const baseSize = Math.max(
+          4.5,
+          Math.min(20, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.3 + deg * 0.45),
+        );
+        let color = providerColor(n.provider);
+        if (colorMode === "tag") {
+          color = n.tags[0] ? hashColor(n.tags[0]) : "#8e918f";
+        } else if (colorMode === "cluster") {
+          color = PALETTE[(clusterMap.get(n.chat_id) ?? 0) % PALETTE.length];
+        }
+
+        graph.addNode(n.chat_id, {
+          label: n.custom_title ?? n.title,
+          size: baseSize,
+          baseSize,
+          color,
+          x: 0,
+          y: 0,
+          raw: n,
+        });
+      }
+
+      for (const e of filteredEdges) {
+        if (graph.hasEdge(e.source_chat_id, e.target_chat_id)) continue;
+        const edgeColor =
+          e.edge_type === "manual"
             ? isLight
-              ? "rgba(24, 128, 56, 0.52)"
-              : "rgba(129, 201, 149, 0.50)"
-            : isLight
-              ? "rgba(68, 71, 70, 0.22)"
-              : "rgba(142, 145, 143, 0.25)";
-      const baseEdgeSize =
-        e.edge_type === "manual"
-          ? 2.2
-          : e.edge_type === "tag"
-            ? 1.4
-            : Math.max(0.6, Math.min(2.8, e.weight * 2.8));
-      graph.addEdge(e.source_chat_id, e.target_chat_id, {
-        color: edgeColor,
-        size: baseEdgeSize * edgeScale,
-        edgeType: e.edge_type,
-      });
+              ? "rgba(11, 87, 208, 0.78)"
+              : "rgba(168, 199, 250, 0.78)"
+            : e.edge_type === "same_project"
+              ? isLight
+                ? "rgba(11, 87, 208, 0.50)"
+                : "rgba(168, 199, 250, 0.50)"
+              : e.edge_type === "continuation"
+                ? isLight
+                  ? "rgba(132, 48, 206, 0.65)"
+                  : "rgba(197, 138, 249, 0.68)"
+                : e.edge_type === "shared_entity"
+                  ? isLight
+                    ? "rgba(24, 128, 56, 0.62)"
+                    : "rgba(129, 201, 149, 0.62)"
+                  : e.edge_type === "shared_topic"
+                    ? isLight
+                      ? "rgba(116, 119, 117, 0.16)"
+                      : "rgba(142, 145, 143, 0.16)"
+                    : e.edge_type === "tag"
+                      ? isLight
+                        ? "rgba(24, 128, 56, 0.45)"
+                        : "rgba(129, 201, 149, 0.45)"
+                      : isLight
+                        ? "rgba(68, 71, 70, 0.22)"
+                        : "rgba(142, 145, 143, 0.25)";
+        const baseEdgeSize =
+          e.edge_type === "manual" || e.edge_type === "continuation"
+            ? 2.2
+            : e.edge_type === "same_project" || e.edge_type === "shared_entity"
+              ? 1.7
+              : e.edge_type === "shared_topic"
+                ? 0.7
+                : Math.max(0.6, Math.min(2.6, e.weight * 2.6));
+        graph.addEdge(e.source_chat_id, e.target_chat_id, {
+          color: edgeColor,
+          size: baseEdgeSize * edgeScale,
+          edgeType: e.edge_type,
+        });
+      }
     }
 
     if (graph.order === 1) {
@@ -479,7 +638,11 @@ export function GraphView({
       hoveredIdRef.current = node;
       hoveredNeighborsRef.current = new Set(graph.neighbors(node));
       const raw = graph.getNodeAttribute(node, "raw") as GraphNode | undefined;
+      const rawProj = graph.getNodeAttribute(node, "rawProject") as
+        | ProjectNode
+        | undefined;
       setHoveredNode(raw ?? null);
+      setHoveredProject(rawProj ?? null);
       container.style.cursor = "grab";
       renderer.refresh();
     });
@@ -488,6 +651,7 @@ export function GraphView({
       hoveredIdRef.current = null;
       hoveredNeighborsRef.current = new Set();
       setHoveredNode(null);
+      setHoveredProject(null);
       container.style.cursor = "default";
       renderer.refresh();
     });
@@ -497,8 +661,30 @@ export function GraphView({
         movedDuringDrag = false;
         return;
       }
+      if (isProjectsOverview) {
+        if (node === "__inbox__") {
+          setInboxOnly(true);
+          setExpandedProjectId(null);
+          return;
+        }
+        setExpandedProjectId(node);
+        setPreviewChatId(null);
+        return;
+      }
       setPreviewChatId(node);
     });
+
+    // Semantic zoom: zooming deep onto a hovered project super-node expands its subgraph
+    if (isProjectsOverview) {
+      renderer.getCamera().on("updated", (state) => {
+        if (state.ratio < 0.36 && hoveredIdRef.current) {
+          const nid = hoveredIdRef.current;
+          if (nid !== "__inbox__" && graph.hasNode(nid)) {
+            setExpandedProjectId(nid);
+          }
+        }
+      });
+    }
 
     sigmaRef.current = renderer;
 
@@ -512,9 +698,14 @@ export function GraphView({
     };
   }, [
     rawData,
-    showSemantic,
-    showTag,
-    showManual,
+    viewMode,
+    expandedProjectId,
+    inboxOnly,
+    hideOneOff,
+    projectsList,
+    inboxItems,
+    inboxIdSet,
+    visibleEdgeTypes,
     minWeight,
     edgeScale,
     labelThreshold,
@@ -579,6 +770,78 @@ export function GraphView({
 
         {/* Floating Gemini M3 Top-Left Search & Actions Pill */}
         <div className="gem-graph-floating-bar">
+          <div className="proj-mode-switch" role="tablist" aria-label="Уровень графа">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "projects"}
+              className={`proj-mode-btn ${viewMode === "projects" ? "active" : ""}`}
+              disabled={projectsList.length === 0}
+              onClick={() => {
+                userToggledModeRef.current = true;
+                setViewMode("projects");
+                setExpandedProjectId(null);
+                setInboxOnly(false);
+              }}
+              title={
+                projectsList.length === 0
+                  ? "Сначала запустите AI-синтез или создайте проект"
+                  : "Показать супер-узлы проектов"
+              }
+            >
+              Проекты ({projectsList.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "chats"}
+              className={`proj-mode-btn ${viewMode === "chats" ? "active" : ""}`}
+              onClick={() => {
+                userToggledModeRef.current = true;
+                setViewMode("chats");
+                setExpandedProjectId(null);
+              }}
+            >
+              Все чаты
+            </button>
+          </div>
+
+          {expandedProjectId && (
+            <button
+              type="button"
+              className="gem-graph-rebuild-pill"
+              onClick={() => setExpandedProjectId(null)}
+              title="Вернуться к обзору проектов"
+            >
+              <ArrowLeft size={14} />
+              <span>
+                {projectsList.find((p) => p.id === expandedProjectId)?.name ?? "Проект"}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`proj-filter-chip ${inboxOnly ? "active" : ""}`}
+            onClick={() => {
+              setInboxOnly((v) => !v);
+              setExpandedProjectId(null);
+            }}
+            title="Показать только непривязанные чаты (Inbox)"
+          >
+            <Inbox size={13} />
+            <span>Inbox ({inboxItems.length})</span>
+          </button>
+
+          <button
+            type="button"
+            className={`proj-filter-chip ${hideOneOff ? "active" : ""}`}
+            onClick={() => setHideOneOff((v) => !v)}
+            title="Скрыть разовые вопросы (one-off)"
+          >
+            <span>Скрыть разовые</span>
+          </button>
+
           <div className="gem-graph-search">
             <Search size={15} />
             <input
@@ -613,6 +876,16 @@ export function GraphView({
           <button
             type="button"
             className="gem-graph-rebuild-pill"
+            onClick={() => setSynthModalOpen(true)}
+            title="Запустить AI-синтез проектов (Map-Reduce)"
+          >
+            <Sparkles size={14} />
+            <span className="hide-sm">AI-синтез</span>
+          </button>
+
+          <button
+            type="button"
+            className="gem-graph-rebuild-pill"
             onClick={handleRebuildGraph}
             disabled={rebuilding}
             title="Пересчитать граф связей"
@@ -623,6 +896,26 @@ export function GraphView({
             </span>
           </button>
         </div>
+
+        {(viewMode === "chats" || expandedProjectId || inboxOnly) && (
+          <div className="proj-edge-chips-bar">
+            {EDGE_TYPE_META.map(({ type, label }) => {
+              const active = visibleEdgeTypes[type];
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  className={`proj-edge-chip edge-${type} ${active ? "active" : ""}`}
+                  onClick={() =>
+                    setVisibleEdgeTypes((prev) => ({ ...prev, [type]: !prev[type] }))
+                  }
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Obsidian-style Floating Settings Panel */}
         {settingsOpen && (
@@ -705,30 +998,21 @@ export function GraphView({
             <div className="gem-graph-settings-section">
               <div className="gem-graph-settings-label">Связи и фильтры</div>
               <div className="gem-graph-checks">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={showSemantic}
-                    onChange={(e) => setShowSemantic(e.target.checked)}
-                  />
-                  <span>Semantic</span>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={showTag}
-                    onChange={(e) => setShowTag(e.target.checked)}
-                  />
-                  <span>Tag</span>
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={showManual}
-                    onChange={(e) => setShowManual(e.target.checked)}
-                  />
-                  <span>Manual</span>
-                </label>
+                {EDGE_TYPE_META.map(({ type, label }) => (
+                  <label key={type}>
+                    <input
+                      type="checkbox"
+                      checked={visibleEdgeTypes[type]}
+                      onChange={(e) =>
+                        setVisibleEdgeTypes((prev) => ({
+                          ...prev,
+                          [type]: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
               </div>
 
               <label className="gem-graph-slider-col">
@@ -810,6 +1094,19 @@ export function GraphView({
           </div>
         )}
 
+        {hoveredProject && !hoveredNode && !previewChatId && (
+          <div className="gem-graph-tooltip">
+            <div className="gem-tooltip-title">{hoveredProject.name}</div>
+            <div className="gem-tooltip-meta">
+              <span className="badge">{hoveredProject.status}</span>
+              <span>{hoveredProject.chat_count} чатов</span>
+            </div>
+            {hoveredProject.summary && (
+              <div className="gem-tooltip-tags">{hoveredProject.summary}</div>
+            )}
+          </div>
+        )}
+
         {hoveredNode && !previewChatId && (
           <div className="gem-graph-tooltip">
             <div className="gem-tooltip-title">
@@ -840,10 +1137,31 @@ export function GraphView({
           chatId={previewChatId}
           client={client}
           accounts={accounts}
+          onProjectAssigned={() => void loadGraph()}
           onClose={() => setPreviewChatId(null)}
           onOpenFull={(id) => {
             setPreviewChatId(null);
             onSelectChat(id);
+          }}
+        />
+
+        <ProjectDetailDrawer
+          projectId={expandedProjectId}
+          client={client}
+          allProjects={allProjects}
+          onClose={() => setExpandedProjectId(null)}
+          onOpenChat={(id) => onSelectChat(id)}
+          onChanged={() => void loadGraph()}
+        />
+
+        <ProjectSynthesisPreviewModal
+          open={synthModalOpen}
+          client={client}
+          existingProjects={projectsList}
+          chatNodes={rawData?.nodes ?? []}
+          onClose={() => setSynthModalOpen(false)}
+          onApplied={() => {
+            void loadGraph();
           }}
         />
       </div>

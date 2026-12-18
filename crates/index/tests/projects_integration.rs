@@ -397,3 +397,43 @@ fn multifactor_graph_idf_temporal_burst_and_edge_types() {
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn regression_same_week_unrelated_chats_with_2char_units_do_not_link() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "connectome_same_week_regression_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let store = ArchiveStore::new(temp_root.join("archive"));
+    store.ensure_layout().unwrap();
+
+    // Two thematically different chats from the same week sharing 2-char unit "ГБ" and numbers
+    let c1 = make_chat_at(
+        "sw1",
+        "Апгрейд ОЗУ Switch OLED",
+        "Замена чипов памяти LPDDR4X 16 ГБ 32 ГБ на Nintendo Switch OLED консоль пайка",
+        1_733_200_000,
+    );
+    let c2 = make_chat_at(
+        "sw2",
+        "Mac mini для локального ИИ",
+        "Mac mini M4 Pro 64 ГБ unified memory для запуска локальных LLM нейросетей",
+        1_733_330_000, // ~1.5 days later
+    );
+    store.write_chat(&c1).unwrap();
+    store.write_chat(&c2).unwrap();
+
+    let db = IndexDb::open_in_memory().unwrap();
+    sync_from_archive(&db, &store).unwrap();
+    rebuild_graph_edges(&db, &store, &GraphConfig::default()).unwrap();
+
+    let graph = get_graph(&db, None).unwrap();
+    assert!(
+        graph.edges.is_empty(),
+        "Unrelated same-week chats should not be linked by 2-char units or temporal burst, got: {:?}",
+        graph.edges
+    );
+
+    let _ = fs::remove_dir_all(&temp_root);
+}

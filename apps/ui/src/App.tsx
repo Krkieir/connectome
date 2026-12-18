@@ -1458,6 +1458,8 @@ export function App() {
                       annotation={activeChatData.annotation}
                       isPinned={activeSummary?.is_pinned ?? false}
                       accounts={accounts}
+                      client={client}
+                      onProjectChanged={() => setGraphRefreshSignal((s) => s + 1)}
                       onClose={() => setChatInfoOpen(false)}
                     />
                   )}

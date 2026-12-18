@@ -1,0 +1,207 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, FolderKanban, Loader2, Pin, Plus } from "lucide-react";
+import type { ApiClient } from "../api/client";
+import type { ProjectSummary } from "../api/types";
+
+interface ProjectPickerProps {
+  client: ApiClient;
+  chatId: string;
+  currentProjectId?: string | null;
+  projects?: ProjectSummary[];
+  compact?: boolean;
+  label?: string;
+  onAssigned?: (projectId: string, projectName: string) => void;
+}
+
+export function ProjectPicker({
+  client,
+  chatId,
+  currentProjectId = null,
+  projects: externalProjects,
+  compact = false,
+  label = "Перенести в проект",
+  onAssigned,
+}: ProjectPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [projects, setProjects] = useState<ProjectSummary[]>(externalProjects ?? []);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [newName, setNewName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (externalProjects) {
+      setProjects(externalProjects);
+    }
+  }, [externalProjects]);
+
+  useEffect(() => {
+    if (!open || externalProjects) return;
+    let cancelled = false;
+    setLoading(true);
+    client
+      .listProjects()
+      .then((list) => {
+        if (!cancelled) setProjects(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, externalProjects, client]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handleDown);
+    return () => window.removeEventListener("mousedown", handleDown);
+  }, [open]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.anchors.some((a) => a.toLowerCase().includes(q)),
+    );
+  }, [projects, query]);
+
+  const handleAssign = async (proj: ProjectSummary) => {
+    if (busyId || creating) return;
+    setBusyId(proj.id);
+    setError(null);
+    try {
+      await client.pinChatToProject(proj.id, chatId);
+      setOpen(false);
+      onAssigned?.(proj.id, proj.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateAndAssign = async () => {
+    const trimmed = newName.trim();
+    if (!trimmed || creating || busyId) return;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await client.createProject({
+        name: trimmed,
+        summary: "",
+        status: "active",
+        is_manual: true,
+      });
+      await client.pinChatToProject(created.id, chatId);
+      setNewName("");
+      setOpen(false);
+      onAssigned?.(created.id, created.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="proj-picker" ref={rootRef}>
+      <button
+        type="button"
+        className={compact ? "btn-secondary proj-picker-btn-sm" : "btn-secondary"}
+        onClick={() => setOpen((o) => !o)}
+        title="Закрепить чат в проекте (ручной pin)"
+      >
+        <FolderKanban size={14} />
+        <span>{label}</span>
+      </button>
+
+      {open && (
+        <div className="proj-picker-menu" role="dialog" aria-label="Выбор проекта">
+          <input
+            type="text"
+            className="gem-search-input proj-picker-search"
+            placeholder="Найти проект..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            autoFocus
+          />
+
+          {error && <div className="gem-graph-error">{error}</div>}
+
+          <div className="proj-picker-list">
+            {loading ? (
+              <div className="proj-picker-empty">
+                <Loader2 size={14} className="spin" /> Загрузка...
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="proj-picker-empty">Проекты не найдены</div>
+            ) : (
+              filtered.map((p) => {
+                const isCurrent = p.id === currentProjectId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`proj-picker-item ${isCurrent ? "active" : ""}`}
+                    disabled={busyId === p.id}
+                    onClick={() => void handleAssign(p)}
+                  >
+                    <span className={`proj-status-dot status-${p.status}`} />
+                    <span className="proj-picker-item-name">{p.name}</span>
+                    <span className="proj-picker-item-count">{p.chat_count}</span>
+                    {busyId === p.id ? (
+                      <Loader2 size={13} className="spin" />
+                    ) : isCurrent ? (
+                      <Check size={13} />
+                    ) : (
+                      <Pin size={12} className="proj-picker-pin-hint" />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="proj-picker-create">
+            <input
+              type="text"
+              className="gem-search-input"
+              placeholder="Новый проект..."
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleCreateAndAssign();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!newName.trim() || creating}
+              onClick={() => void handleCreateAndAssign()}
+              title="Создать проект и закрепить чат"
+            >
+              {creating ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

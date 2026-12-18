@@ -512,6 +512,7 @@ name = "connectome-mcp"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "connectome-ai",
  "connectome-core",
  "connectome-index",
  "serde",

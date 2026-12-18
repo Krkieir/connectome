@@ -8,6 +8,8 @@ import type {
   AiConfig,
   AiProviderProfile,
   AppConfig,
+  ApplySynthesisReport,
+  ApplySynthesisRequest,
   ArchiveStats,
   AskRequest,
   AskResponse,
@@ -19,26 +21,39 @@ import type {
   ChatAnnotation,
   ChatDocument,
   ChatGptAuthStatus,
+  ChatProjectLink,
   ChatSummaryItem,
   ContinueChatRequest,
   ContinueChatResponse,
+  CreateProjectInput,
   EmbeddingStatus,
+  ExtractPassportsProgress,
+  ExtractPassportsReport,
   GeminiAuthStatus,
   GeminiSyncProgress,
   GetChatResponse,
   GoogleAccountSummary,
   GraphData,
   ImportChatGptJsonResult,
+  InboxChatItem,
   IndexUpdateEvent,
   MediaItem,
+  Project,
+  ProjectChatItem,
+  ProjectDetailResponse,
+  ProjectSummary,
+  ProjectSynthesisPreview,
   ProvidersSnapshot,
+  RouteChatResult,
   SearchHit,
   SearchQuery,
   StartSyncOptions,
   StatsQuery,
   SyncReport,
+  SynthesizeProjectsRequest,
   SynthesizeRequest,
   TagCount,
+  UpdateProjectInput,
 } from "./types";
 
 export interface ApiClient {
@@ -140,6 +155,24 @@ export interface ApiClient {
   ): Promise<ContinueChatResponse>;
   aiEmbeddingStatus(): Promise<EmbeddingStatus>;
   aiRebuildEmbeddings(): Promise<EmbeddingStatus>;
+  listProjects(): Promise<ProjectSummary[]>;
+  getProject(id: string): Promise<ProjectDetailResponse>;
+  listProjectChats(id: string): Promise<ProjectChatItem[]>;
+  createProject(input: CreateProjectInput): Promise<Project>;
+  updateProject(id: string, input: UpdateProjectInput): Promise<Project>;
+  deleteProject(id: string): Promise<boolean>;
+  mergeProjects(sourceId: string, targetId: string): Promise<ProjectSummary>;
+  pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink>;
+  unpinChatFromProject(projectId: string, chatId: string): Promise<boolean>;
+  listInboxChats(limit?: number, offset?: number): Promise<InboxChatItem[]>;
+  aiExtractPassports(
+    onProgress?: (progress: ExtractPassportsProgress) => void,
+  ): Promise<ExtractPassportsReport>;
+  aiSynthesizeProjectsPreview(
+    req?: SynthesizeProjectsRequest,
+  ): Promise<ProjectSynthesisPreview>;
+  aiSynthesizeProjectsApply(req: ApplySynthesisRequest): Promise<ApplySynthesisReport>;
+  aiRouteChatToProject(chatId: string): Promise<RouteChatResult>;
 }
 
 export class TauriApiClient implements ApiClient {
@@ -590,6 +623,77 @@ export class TauriApiClient implements ApiClient {
 
   aiRebuildEmbeddings(): Promise<EmbeddingStatus> {
     return invoke<EmbeddingStatus>("ai_rebuild_embeddings");
+  }
+
+  listProjects(): Promise<ProjectSummary[]> {
+    return invoke<ProjectSummary[]>("list_projects_cmd");
+  }
+
+  getProject(id: string): Promise<ProjectDetailResponse> {
+    return invoke<ProjectDetailResponse>("get_project_cmd", { id });
+  }
+
+  listProjectChats(id: string): Promise<ProjectChatItem[]> {
+    return invoke<ProjectChatItem[]>("list_project_chats_cmd", { id });
+  }
+
+  createProject(input: CreateProjectInput): Promise<Project> {
+    return invoke<Project>("create_project_cmd", { input });
+  }
+
+  updateProject(id: string, input: UpdateProjectInput): Promise<Project> {
+    return invoke<Project>("update_project_cmd", { id, input });
+  }
+
+  deleteProject(id: string): Promise<boolean> {
+    return invoke<boolean>("delete_project_cmd", { id });
+  }
+
+  mergeProjects(sourceId: string, targetId: string): Promise<ProjectSummary> {
+    return invoke<ProjectSummary>("merge_projects_cmd", { sourceId, targetId });
+  }
+
+  pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink> {
+    return invoke<ChatProjectLink>("pin_chat_to_project_cmd", { projectId, chatId });
+  }
+
+  unpinChatFromProject(projectId: string, chatId: string): Promise<boolean> {
+    return invoke<boolean>("unpin_chat_from_project_cmd", { projectId, chatId });
+  }
+
+  listInboxChats(limit = 200, offset = 0): Promise<InboxChatItem[]> {
+    return invoke<InboxChatItem[]>("list_inbox_chats_cmd", { limit, offset });
+  }
+
+  async aiExtractPassports(
+    onProgress?: (progress: ExtractPassportsProgress) => void,
+  ): Promise<ExtractPassportsReport> {
+    const unlisten = onProgress
+      ? await listen<ExtractPassportsProgress>("ai-passports-progress", (e) =>
+          onProgress(e.payload),
+        )
+      : null;
+    try {
+      return await invoke<ExtractPassportsReport>("ai_extract_passports_cmd");
+    } finally {
+      unlisten?.();
+    }
+  }
+
+  aiSynthesizeProjectsPreview(
+    req?: SynthesizeProjectsRequest,
+  ): Promise<ProjectSynthesisPreview> {
+    return invoke<ProjectSynthesisPreview>("ai_synthesize_projects_preview_cmd", {
+      req: req ?? null,
+    });
+  }
+
+  aiSynthesizeProjectsApply(req: ApplySynthesisRequest): Promise<ApplySynthesisReport> {
+    return invoke<ApplySynthesisReport>("ai_synthesize_projects_apply_cmd", { req });
+  }
+
+  aiRouteChatToProject(chatId: string): Promise<RouteChatResult> {
+    return invoke<RouteChatResult>("ai_route_chat_to_project_cmd", { chatId });
   }
 }
 
@@ -1063,6 +1167,7 @@ export class HttpApiClient implements ApiClient {
     body: unknown,
     onDelta?: (delta: string) => void,
     onStatus?: (status: string) => void,
+    onProgress?: (payload: unknown) => void,
   ): Promise<T> {
     const token = getStoredApiToken();
     const headers = new Headers({ "Content-Type": "application/json" });
@@ -1105,6 +1210,8 @@ export class HttpApiClient implements ApiClient {
               onDelta(parsed.delta as string);
             } else if (currentEvent === "status" && parsed.status && onStatus) {
               onStatus(parsed.status as string);
+            } else if (currentEvent === "progress" && onProgress) {
+              onProgress(parsed);
             } else if (currentEvent === "done") {
               finalResult = parsed as T;
             } else if (currentEvent === "error") {
@@ -1228,6 +1335,109 @@ export class HttpApiClient implements ApiClient {
     return this.request<EmbeddingStatus>("/api/v1/ai/embeddings/rebuild", {
       method: "POST",
     });
+  }
+
+  listProjects(): Promise<ProjectSummary[]> {
+    return this.request<ProjectSummary[]>("/api/v1/projects");
+  }
+
+  getProject(id: string): Promise<ProjectDetailResponse> {
+    return this.request<ProjectDetailResponse>(
+      `/api/v1/projects/${encodeURIComponent(id)}`,
+    );
+  }
+
+  listProjectChats(id: string): Promise<ProjectChatItem[]> {
+    return this.request<ProjectChatItem[]>(
+      `/api/v1/projects/${encodeURIComponent(id)}/chats`,
+    );
+  }
+
+  createProject(input: CreateProjectInput): Promise<Project> {
+    return this.request<Project>("/api/v1/projects", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateProject(id: string, input: UpdateProjectInput): Promise<Project> {
+    return this.request<Project>(`/api/v1/projects/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async deleteProject(id: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+    return res.deleted;
+  }
+
+  mergeProjects(sourceId: string, targetId: string): Promise<ProjectSummary> {
+    return this.request<ProjectSummary>("/api/v1/projects/merge", {
+      method: "POST",
+      body: JSON.stringify({ source_id: sourceId, target_id: targetId }),
+    });
+  }
+
+  pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink> {
+    return this.request<ChatProjectLink>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
+      { method: "POST" },
+    );
+  }
+
+  async unpinChatFromProject(projectId: string, chatId: string): Promise<boolean> {
+    const res = await this.request<{ deleted: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}`,
+      { method: "DELETE" },
+    );
+    return res.deleted;
+  }
+
+  listInboxChats(limit = 200, offset = 0): Promise<InboxChatItem[]> {
+    const params = new URLSearchParams({
+      limit: String(limit),
+      offset: String(offset),
+    });
+    return this.request<InboxChatItem[]>(`/api/v1/projects/inbox?${params}`);
+  }
+
+  aiExtractPassports(
+    onProgress?: (progress: ExtractPassportsProgress) => void,
+  ): Promise<ExtractPassportsReport> {
+    return this.postSse<ExtractPassportsReport>(
+      "/api/v1/ai/projects/extract-passports",
+      {},
+      undefined,
+      undefined,
+      onProgress ? (p) => onProgress(p as ExtractPassportsProgress) : undefined,
+    );
+  }
+
+  aiSynthesizeProjectsPreview(
+    req?: SynthesizeProjectsRequest,
+  ): Promise<ProjectSynthesisPreview> {
+    return this.request<ProjectSynthesisPreview>("/api/v1/ai/projects/synthesize/preview", {
+      method: "POST",
+      body: JSON.stringify(req ?? {}),
+    });
+  }
+
+  aiSynthesizeProjectsApply(req: ApplySynthesisRequest): Promise<ApplySynthesisReport> {
+    return this.request<ApplySynthesisReport>("/api/v1/ai/projects/synthesize/apply", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  aiRouteChatToProject(chatId: string): Promise<RouteChatResult> {
+    return this.request<RouteChatResult>(
+      `/api/v1/ai/projects/route/${encodeURIComponent(chatId)}`,
+      { method: "POST" },
+    );
   }
 }
 

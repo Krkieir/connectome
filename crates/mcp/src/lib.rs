@@ -5,12 +5,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use connectome_ai::{ApplySynthesisRequest, apply_project_synthesis};
 use connectome_core::{
     ArchiveStore, CURRENT_ANNOTATION_SCHEMA, ChatAnnotation, ChatDocument, MarkdownExportOptions,
     export_chat_to_markdown, write_atomic,
 };
 use connectome_index::{
-    IndexDb, SearchQuery, get_related_chats, search_archive, sync_from_archive,
+    ChatPassport, GraphConfig, IndexDb, ProjectLinkSource, SearchQuery, assign_chat_to_project,
+    get_project, get_related_chats, list_all_chat_passports, list_chats_needing_passport,
+    list_inbox_chats, list_project_chats, list_projects, load_active_messages_for_ai,
+    now_unix_secs, pin_chat_to_project, rebuild_graph_edges, search_archive, sync_from_archive,
+    upsert_chat_passport,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -195,8 +200,115 @@ fn tool_definitions(allow_write: bool) -> Value {
                 "required": ["chat_id"]
             }
         }),
+        json!({
+            "name": "list_projects",
+            "description": "List all synthesized/manual projects with summaries, anchors, and chat counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }),
+        json!({
+            "name": "get_project",
+            "description": "Get project details and its chronological list of chats.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_id": { "type": "string", "description": "Project ID" }
+                },
+                "required": ["project_id"]
+            }
+        }),
+        json!({
+            "name": "list_inbox_chats",
+            "description": "List chats not assigned to any project and not marked as one-off.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "default": 100 }
+                }
+            }
+        }),
+        json!({
+            "name": "list_all_passports",
+            "description": "List all extracted chat passports for global project synthesis.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }),
+        json!({
+            "name": "list_chats_needing_passport",
+            "description": "List chats missing a passport or with changed content_hash, including compact message snippets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "default": 20 }
+                }
+            }
+        }),
     ];
     if allow_write {
+        tools.push(json!({
+            "name": "upsert_chat_passports",
+            "description": "Batch-save extracted ChatPassport records into SQLite.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "passports": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "chat_id": { "type": "string" },
+                                "content_hash": { "type": "string" },
+                                "intent": { "type": "string" },
+                                "project_hint": { "type": ["string", "null"] },
+                                "artifacts": { "type": "array", "items": { "type": "string" } },
+                                "domains": { "type": "array", "items": { "type": "string" } },
+                                "continuations": { "type": "array", "items": { "type": "string" } },
+                                "is_one_off": { "type": "boolean" }
+                            },
+                            "required": ["chat_id", "content_hash", "intent"]
+                        }
+                    }
+                },
+                "required": ["passports"]
+            }
+        }));
+        tools.push(json!({
+            "name": "apply_project_plan",
+            "description": "Apply a ProjectSynthesisPreview plan (create projects, update summaries, assign chats, mark one_off) while protecting is_manual=1 pins.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "plan": { "type": "object" },
+                    "apply_merges": { "type": "boolean", "default": false }
+                },
+                "required": ["plan"]
+            }
+        }));
+        tools.push(json!({
+            "name": "assign_chat_to_project",
+            "description": "Assign or manually pin a chat to a project.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_id": { "type": "string" },
+                    "chat_id": { "type": "string" },
+                    "pin": { "type": "boolean", "default": true }
+                },
+                "required": ["project_id", "chat_id"]
+            }
+        }));
+        tools.push(json!({
+            "name": "rebuild_graph",
+            "description": "Recompute graph_edges from passports, projects, tags, and manual links.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }));
         tools.push(json!({
             "name": "add_tags",
             "description": "Add tags to a chat's annotation (annotations/<chat_id>.json).",
@@ -329,6 +441,133 @@ fn execute_tool(name: &str, args: &Value, ctx: &McpContext) -> Result<String, St
                 .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
             let related = get_related_chats(&ctx.db, chat_id, 20).map_err(|e| e.to_string())?;
             serde_json::to_string_pretty(&related).map_err(|e| e.to_string())
+        }
+        "list_projects" => {
+            let projects = list_projects(&ctx.db).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&projects).map_err(|e| e.to_string())
+        }
+        "get_project" => {
+            let project_id = args
+                .get("project_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'project_id'".to_string())?;
+            let project = get_project(&ctx.db, project_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Project '{project_id}' not found"))?;
+            let chats = list_project_chats(&ctx.db, project_id).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&json!({ "project": project, "chats": chats }))
+                .map_err(|e| e.to_string())
+        }
+        "list_inbox_chats" => {
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(100)
+                .min(1000) as usize;
+            let items = list_inbox_chats(&ctx.db, limit, 0).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&items).map_err(|e| e.to_string())
+        }
+        "list_all_passports" => {
+            let passports = list_all_chat_passports(&ctx.db).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&passports).map_err(|e| e.to_string())
+        }
+        "list_chats_needing_passport" => {
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20)
+                .min(100) as usize;
+            let pending = list_chats_needing_passport(&ctx.db, limit).map_err(|e| e.to_string())?;
+            let mut out = Vec::with_capacity(pending.len());
+            for (chat_id, content_hash, title, updated_at) in pending {
+                let msgs = load_active_messages_for_ai(&ctx.db, &chat_id).unwrap_or_default();
+                let mut snippet = String::new();
+                for m in msgs.iter().take(4) {
+                    let s: String = m.content_md.chars().take(400).collect();
+                    snippet.push_str(&format!("[{}]: {}\n", m.role, s));
+                }
+                if msgs.len() > 4
+                    && let Some(last) = msgs.last()
+                {
+                    let s: String = last.content_md.chars().take(400).collect();
+                    snippet.push_str(&format!("...[{}]: {}\n", last.role, s));
+                }
+                out.push(json!({
+                    "chat_id": chat_id,
+                    "content_hash": content_hash,
+                    "title": title,
+                    "updated_at": updated_at,
+                    "snippet": snippet,
+                }));
+            }
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())
+        }
+        "upsert_chat_passports" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let arr = args
+                .get("passports")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| "Missing required argument 'passports'".to_string())?;
+            let mut saved = 0usize;
+            for item in arr {
+                let mut p: ChatPassport =
+                    serde_json::from_value(item.clone()).map_err(|e| e.to_string())?;
+                if p.updated_at == 0 {
+                    p.updated_at = now_unix_secs();
+                }
+                upsert_chat_passport(&ctx.db, &p).map_err(|e| e.to_string())?;
+                saved += 1;
+            }
+            serde_json::to_string_pretty(&json!({ "saved": saved })).map_err(|e| e.to_string())
+        }
+        "apply_project_plan" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let req: ApplySynthesisRequest =
+                serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            let report = apply_project_synthesis(&ctx.db, &req).map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
+        }
+        "assign_chat_to_project" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let project_id = args
+                .get("project_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'project_id'".to_string())?;
+            let chat_id = args
+                .get("chat_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument 'chat_id'".to_string())?;
+            let pin = args.get("pin").and_then(|v| v.as_bool()).unwrap_or(true);
+            if pin {
+                let link = pin_chat_to_project(&ctx.db, project_id, chat_id)
+                    .map_err(|e| e.to_string())?;
+                serde_json::to_string_pretty(&link).map_err(|e| e.to_string())
+            } else {
+                let assigned = assign_chat_to_project(
+                    &ctx.db,
+                    chat_id,
+                    project_id,
+                    0.85,
+                    ProjectLinkSource::Incremental,
+                )
+                .map_err(|e| e.to_string())?;
+                serde_json::to_string_pretty(&json!({ "assigned": assigned }))
+                    .map_err(|e| e.to_string())
+            }
+        }
+        "rebuild_graph" => {
+            if !ctx.allow_write {
+                return Err("Write tools are disabled (start connectome-mcp with --allow-write)".into());
+            }
+            let count = rebuild_graph_edges(&ctx.db, &ctx.store, &GraphConfig::default())
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string_pretty(&json!({ "edges": count })).map_err(|e| e.to_string())
         }
         "add_tags" => {
             if !ctx.allow_write {

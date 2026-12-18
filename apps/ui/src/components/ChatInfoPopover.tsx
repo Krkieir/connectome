@@ -1,13 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
-import type { ChatAnnotation, ChatDocument, GoogleAccountSummary } from "../api/types";
+import type { ApiClient } from "../api/client";
+import type {
+  ChatAnnotation,
+  ChatDocument,
+  GoogleAccountSummary,
+  ProjectSummary,
+} from "../api/types";
 import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
+import { ProjectPicker } from "./ProjectPicker";
 
 interface ChatInfoPopoverProps {
   chat: ChatDocument;
   annotation: ChatAnnotation | null;
   isPinned: boolean;
   accounts?: GoogleAccountSummary[];
+  client?: ApiClient;
+  onProjectChanged?: () => void;
   onClose: () => void;
 }
 
@@ -16,9 +25,52 @@ export function ChatInfoPopover({
   annotation,
   isPinned,
   accounts = [],
+  client,
+  onProjectChanged,
   onClose,
 }: ChatInfoPopoverProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [currentProject, setCurrentProject] = useState<ProjectSummary | null>(null);
+  const [passportIntent, setPassportIntent] = useState<string | null>(null);
+  const [passportArtifacts, setPassportArtifacts] = useState<string[]>([]);
+  const [isInbox, setIsInbox] = useState(false);
+
+  const loadProjectContext = async () => {
+    if (!client) return;
+    try {
+      const [projList, graph, inbox] = await Promise.all([
+        client.listProjects(),
+        client.getGraph(),
+        client.listInboxChats(500, 0),
+      ]);
+      setProjects(projList);
+      const node = graph.nodes.find((n) => n.chat_id === chat.id);
+      const pid = node?.project_ids?.[0] ?? null;
+      if (pid) {
+        const matched = projList.find((p) => p.id === pid) ?? null;
+        setCurrentProject(matched);
+        setIsInbox(false);
+        const pChats = await client.listProjectChats(pid);
+        const item = pChats.find((c) => c.chat_id === chat.id);
+        setPassportIntent(item?.intent ?? null);
+        setPassportArtifacts(item?.artifacts ?? []);
+      } else {
+        setCurrentProject(null);
+        const inboxItem = inbox.find((i) => i.chat_id === chat.id);
+        setIsInbox(Boolean(inboxItem));
+        setPassportIntent(inboxItem?.intent ?? null);
+        setPassportArtifacts(inboxItem?.artifacts ?? []);
+      }
+    } catch {
+      // Ignore if backend unavailable
+    }
+  };
+
+  useEffect(() => {
+    void loadProjectContext();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat.id, client]);
 
   const nodes = Object.values(chat.nodes);
   const userMsgs = nodes.filter((n) => n.role === "user").length;
@@ -56,6 +108,49 @@ export function ChatInfoPopover({
       </div>
 
       <div className="gem-info-grid">
+        {client && (
+          <div className="gem-info-row proj-info-section">
+            <span className="gem-info-label">Проект</span>
+            <div className="proj-info-val">
+              <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                {currentProject ? (
+                  <span className="badge">{currentProject.name}</span>
+                ) : isInbox ? (
+                  <span className="badge">Inbox</span>
+                ) : (
+                  <span className="badge">Разовый / без проекта</span>
+                )}
+                <ProjectPicker
+                  client={client}
+                  chatId={chat.id}
+                  currentProjectId={currentProject?.id ?? null}
+                  projects={projects}
+                  compact
+                  label="Сменить проект"
+                  onAssigned={() => {
+                    void loadProjectContext();
+                    onProjectChanged?.();
+                  }}
+                />
+              </div>
+              {passportIntent && (
+                <div className="proj-chat-intent" style={{ marginTop: 4 }}>
+                  {passportIntent}
+                </div>
+              )}
+              {passportArtifacts.length > 0 && (
+                <div className="proj-anchors-list" style={{ marginTop: 4 }}>
+                  {passportArtifacts.slice(0, 6).map((a) => (
+                    <span key={a} className="proj-anchor-chip">
+                      {a}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="gem-info-row">
           <span className="gem-info-label">ID в архиве</span>
           <span className="gem-info-val mono">

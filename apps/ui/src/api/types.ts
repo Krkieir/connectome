@@ -150,6 +150,18 @@ export interface IndexUpdateEvent {
   updated_annotation_chat_ids: string[];
 }
 
+export type EdgeType =
+  | "semantic"
+  | "manual"
+  | "tag"
+  | "same_project"
+  | "shared_entity"
+  | "shared_topic"
+  | "continuation";
+
+export type ProjectStatus = "active" | "paused" | "done";
+export type ProjectLinkSource = "reduce" | "incremental" | "manual";
+
 export interface GraphNode {
   chat_id: string;
   title: string;
@@ -160,20 +172,46 @@ export interface GraphNode {
   updated_at: string;
   message_count: number;
   tags: string[];
+  project_ids?: string[];
 }
 
 export interface GraphEdge {
   source_chat_id: string;
   target_chat_id: string;
-  edge_type: "semantic" | "manual" | "tag";
+  edge_type: EdgeType;
   weight: number;
+  label: string | null;
+}
+
+export interface ProjectNode {
+  id: string;
+  name: string;
+  summary: string;
+  status: ProjectStatus;
+  anchors: string[];
+  domains: string[];
+  chat_count: number;
+  first_activity_at: number | null;
+  last_activity_at: number | null;
+}
+
+export interface ProjectEdge {
+  source_project_id: string;
+  target_project_id: string;
+  weight: number;
+  shared_anchors: string[];
+  shared_domains: string[];
   label: string | null;
 }
 
 export interface GraphData {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  projects?: ProjectNode[];
+  project_edges?: ProjectEdge[];
 }
+
+export type ProjectGraphData = GraphData;
 
 export interface MediaItem {
   chat_id: string;
@@ -629,4 +667,181 @@ export interface AccountHealthStatus {
   has_myactivity: boolean;
   updated_at?: string | null;
   needs_reauth: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  summary: string;
+  status: ProjectStatus;
+  anchors: string[];
+  domains: string[];
+  is_manual: boolean;
+  first_activity_at: number | null;
+  last_activity_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProjectSummary extends Project {
+  chat_count: number;
+  manual_chat_count: number;
+}
+
+export interface CreateProjectInput {
+  id?: string | null;
+  name: string;
+  summary?: string;
+  status?: ProjectStatus;
+  anchors?: string[];
+  domains?: string[];
+  is_manual?: boolean;
+}
+
+export interface UpdateProjectInput {
+  name?: string | null;
+  summary?: string | null;
+  status?: ProjectStatus | null;
+  anchors?: string[] | null;
+  domains?: string[] | null;
+  is_manual?: boolean | null;
+}
+
+export interface ChatPassport {
+  chat_id: string;
+  content_hash: string;
+  intent: string;
+  project_hint: string | null;
+  artifacts: string[];
+  domains: string[];
+  continuations: string[];
+  is_one_off: boolean;
+  updated_at: number;
+}
+
+export interface ChatProjectLink {
+  chat_id: string;
+  project_id: string;
+  confidence: number;
+  is_manual: boolean;
+  source: ProjectLinkSource;
+  updated_at: number;
+}
+
+export interface ProjectChatItem {
+  chat_id: string;
+  title: string;
+  custom_title: string | null;
+  provider: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  confidence: number;
+  is_manual: boolean;
+  source: ProjectLinkSource;
+  intent: string | null;
+  artifacts: string[];
+}
+
+export interface InboxChatItem {
+  chat_id: string;
+  title: string;
+  custom_title: string | null;
+  provider: string;
+  updated_at: string;
+  message_count: number;
+  intent: string | null;
+  project_hint: string | null;
+  artifacts: string[];
+  domains: string[];
+}
+
+export interface ProjectDetailResponse {
+  project: ProjectSummary;
+  chats: ProjectChatItem[];
+}
+
+export interface ExtractPassportsProgress {
+  processed: number;
+  total: number;
+}
+
+export interface ExtractPassportsReport {
+  processed: number;
+  skipped: number;
+  errors: number;
+  total_pending: number;
+}
+
+export interface SynthesizeProjectsRequest {
+  batch_size?: number;
+}
+
+export interface ProposedNewProject {
+  temp_id: string;
+  name: string;
+  summary: string;
+  status: ProjectStatus;
+  anchors: string[];
+  domains: string[];
+}
+
+export interface ProposedProjectUpdate {
+  project_id: string;
+  name?: string | null;
+  summary?: string | null;
+  add_anchors: string[];
+  add_domains: string[];
+}
+
+export interface ProposedChatAssignment {
+  chat_id: string;
+  project_ref: string;
+  confidence: number;
+  reason?: string | null;
+}
+
+export interface ProposedProjectMerge {
+  source_project_id: string;
+  target_project_id: string;
+  reason?: string | null;
+}
+
+export interface ProjectSynthesisPreview {
+  new_projects: ProposedNewProject[];
+  project_updates: ProposedProjectUpdate[];
+  chat_assignments: ProposedChatAssignment[];
+  merge_suggestions: ProposedProjectMerge[];
+  one_off_chat_ids: string[];
+  model: string;
+}
+
+export interface ApplySynthesisRequest {
+  plan: ProjectSynthesisPreview;
+  apply_merges?: boolean;
+}
+
+export interface ApplySynthesisReport {
+  created_projects: Project[];
+  updated_projects: number;
+  assigned_chats: number;
+  skipped_manual_chats: number;
+  skipped_manual_projects: number;
+  marked_one_off: number;
+  merged_projects: number;
+}
+
+export type RouteDecision =
+  | "auto_assigned"
+  | "llm_matched"
+  | "inbox"
+  | "one_off"
+  | "preserved_manual";
+
+export interface RouteChatResult {
+  chat_id: string;
+  assigned_project_id: string | null;
+  confidence: number;
+  decision: RouteDecision;
+  reason: string;
 }
