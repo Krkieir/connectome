@@ -148,7 +148,7 @@ export function GraphView({
     manual: true,
   });
   const [minWeight, setMinWeight] = useState(0);
-  const [nodeScale, setNodeScale] = useState(2.0);
+  const [nodeScale, setNodeScale] = useState(1.0);
   const [edgeScale, setEdgeScale] = useState(1.0);
   const [labelThreshold, setLabelThreshold] = useState(6);
   const [repulsion, setRepulsion] = useState(12);
@@ -249,7 +249,7 @@ export function GraphView({
       for (const p of projectsList) {
         const baseSize = Math.max(
           8,
-          Math.min(26, 8 + Math.sqrt(Math.max(1, p.chat_count)) * 3.0),
+          Math.min(22, 7 + Math.sqrt(Math.max(1, p.chat_count)) * 2.4),
         );
         const color =
           p.status === "done"
@@ -351,7 +351,7 @@ export function GraphView({
         const deg = degreeMap.get(n.chat_id) ?? 0;
         const baseSize = Math.max(
           4.5,
-          Math.min(20, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.3 + deg * 0.45),
+          Math.min(16, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.15 + deg * 0.4),
         );
         let color = providerColor(n.provider);
         if (colorMode === "tag") {
@@ -443,6 +443,14 @@ export function GraphView({
 
     graphRef.current = graph;
 
+    // Adaptive density factor: keep nodes crisp at small counts and prevent
+    // heavy overlap when hundreds/thousands of nodes are shown at overview zoom.
+    const nodeCount = Math.max(1, graph.order);
+    const adaptiveNodeScale =
+      nodeCount <= 30
+        ? 1.0
+        : Math.max(0.55, Math.min(1.0, 1.0 - Math.log10(nodeCount / 30) * 0.28));
+
     // Record rest edge lengths after initial layout for spring physics
     const restLengths = new Map<string, number>();
     graph.forEachEdge((edge, _attrs, src, tgt) => {
@@ -453,6 +461,7 @@ export function GraphView({
 
     const renderer = new Sigma(graph, container, {
       settings: {
+        itemSizesReference: "screen",
         zoomToSizeRatioFunction: (ratio) =>
           ratio > 1 ? Math.pow(ratio, 0.25) : Math.sqrt(Math.max(ratio, 0.05)),
       },
@@ -461,7 +470,7 @@ export function GraphView({
           (graph.getNodeAttribute(node, "baseSize") as number | undefined) ??
           data.size ??
           6;
-        const scaledSize = base * nodeScaleRef.current;
+        const scaledSize = base * adaptiveNodeScale * nodeScaleRef.current;
         const res = {
           ...data,
           size: scaledSize,
