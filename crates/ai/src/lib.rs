@@ -2,6 +2,7 @@ pub mod client;
 pub mod config;
 pub mod error;
 pub mod pipelines;
+pub mod projects_pipeline;
 
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
@@ -16,4 +17,12 @@ pub use pipelines::{
     continue_connectome_chat, extract_and_verify_citations, persist_connectome_exchange,
     persist_connectome_exchange_auto_title, preview_batch_tag, rebuild_embeddings, run_chat_action,
     synthesize_scope,
+};
+pub use projects_pipeline::{
+    ApplySynthesisReport, ApplySynthesisRequest, ExtractPassportsReport, ProjectCandidateScore,
+    ProjectSynthesisPreview, ProposedChatAssignment, ProposedNewProject, ProposedProjectMerge,
+    ProposedProjectUpdate, RouteChatResult, RouteDecision, SynthesizeProjectsRequest,
+    apply_project_synthesis, extract_chat_passports, parse_passport_json,
+    parse_synthesis_preview_json, preview_project_synthesis,
+    refresh_passport_and_project_embeddings, route_chat_to_project, score_chat_against_projects,
 };

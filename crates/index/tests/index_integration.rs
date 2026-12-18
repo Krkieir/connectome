@@ -323,6 +323,7 @@ fn graph_builder_semantic_tag_manual_and_dangling_fk() {
         &GraphConfig {
             min_similarity: 0.05,
             top_k: 5,
+            ..Default::default()
         },
     )
     .unwrap();

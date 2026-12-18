@@ -19,4 +19,7 @@ pub enum IndexError {
 
     #[error("Background task join error: {0}")]
     Join(String),
+
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
 }

@@ -49,7 +49,7 @@ pub struct TagCount {
     pub count: i64,
 }
 
-pub const INDEX_SCHEMA_VERSION: &str = "5";
+pub const INDEX_SCHEMA_VERSION: &str = "6";
 
 /// Normalizes Cyrillic `'ё'` / `'Ё'` to `'е'` / `'Е'` for consistent FTS5 indexing and querying.
 pub fn normalize_yo(input: &str) -> String {
@@ -105,7 +105,7 @@ impl IndexDb {
                     |row| row.get(0),
                 )
                 .optional()?;
-            version.as_deref() != Some(INDEX_SCHEMA_VERSION)
+            !matches!(version.as_deref(), Some("5") | Some(INDEX_SCHEMA_VERSION))
         } else {
             false
         };
@@ -349,6 +349,12 @@ fn drop_all_objects(conn: &Connection) -> Result<(), IndexError> {
          DROP TRIGGER IF EXISTS chats_au;
          DROP TABLE IF EXISTS messages_fts;
          DROP TABLE IF EXISTS chats_fts;
+         DROP TABLE IF EXISTS chat_passport_embeddings;
+         DROP TABLE IF EXISTS project_embeddings;
+         DROP TABLE IF EXISTS chat_projects;
+         DROP TABLE IF EXISTS chat_passports;
+         DROP TABLE IF EXISTS projects;
+         DROP TABLE IF EXISTS ai_chat_summaries;
          DROP TABLE IF EXISTS embedding_meta;
          DROP TABLE IF EXISTS graph_edges;
          DROP TABLE IF EXISTS chat_tags;

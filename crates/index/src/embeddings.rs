@@ -566,6 +566,305 @@ pub fn load_active_messages_for_ai(
     Ok(rows)
 }
 
+/// Formats a compact representation of a `ChatPassport` for vector embedding:
+/// `intent + project_hint + artifacts`.
+pub fn format_chat_passport_embedding_text(
+    intent: &str,
+    project_hint: Option<&str>,
+    artifacts: &[String],
+) -> String {
+    let mut parts = Vec::new();
+    let intent = intent.trim();
+    if !intent.is_empty() {
+        parts.push(intent.to_string());
+    }
+    if let Some(hint) = project_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push(format!("Project: {hint}"));
+    }
+    if !artifacts.is_empty() {
+        parts.push(format!("Artifacts: {}", artifacts.join(", ")));
+    }
+    parts.join("\n")
+}
+
+/// Formats a compact representation of a `Project` for vector embedding:
+/// `name + summary + anchors`.
+pub fn format_project_passport_embedding_text(
+    name: &str,
+    summary: &str,
+    anchors: &[String],
+) -> String {
+    let mut parts = Vec::new();
+    let name = name.trim();
+    if !name.is_empty() {
+        parts.push(name.to_string());
+    }
+    let summary = summary.trim();
+    if !summary.is_empty() {
+        parts.push(summary.to_string());
+    }
+    if !anchors.is_empty() {
+        parts.push(format!("Anchors: {}", anchors.join(", ")));
+    }
+    parts.join("\n")
+}
+
+/// Deterministic 64-bit FNV-1a hash of a project's passport fields for cache invalidation.
+pub fn compute_project_passport_hash(name: &str, summary: &str, anchors: &[String]) -> String {
+    let text = format_project_passport_embedding_text(name, summary, anchors);
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in text.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Lists chats whose compact passport embedding is missing or stale for `model_name`.
+/// Uses `chat_passports` (`intent + project_hint + artifacts`) when present, with a clean
+/// fallback to chat title + first active message snippet when a passport hasn't been extracted yet.
+pub fn list_pending_passport_embedding_chats(
+    db: &IndexDb,
+    model_name: &str,
+    limit: usize,
+) -> Result<Vec<(String, String, String)>, IndexError> {
+    let conn = db.lock_conn()?;
+    let limit = limit.clamp(1, 5000) as i64;
+    let mut stmt = conn.prepare(
+        "SELECT c.chat_id,
+                c.content_hash,
+                COALESCE(NULLIF(trim(c.custom_title), ''), c.title) AS display_title,
+                p.intent,
+                p.project_hint,
+                p.artifacts_json
+         FROM chats c
+         LEFT JOIN chat_passports p ON p.chat_id = c.chat_id
+         WHERE NOT EXISTS (
+             SELECT 1 FROM chat_passport_embeddings e
+             WHERE e.chat_id = c.chat_id
+               AND e.model_name = ?1
+               AND e.content_hash = c.content_hash
+         )
+         ORDER BY c.updated_at DESC
+         LIMIT ?2",
+    )?;
+    let rows = stmt
+        .query_map(params![model_name, limit], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (chat_id, content_hash, title, intent_opt, hint_opt, artifacts_opt) in rows {
+        let text = if let Some(intent) = intent_opt.filter(|s| !s.trim().is_empty()) {
+            let artifacts: Vec<String> = artifacts_opt
+                .as_deref()
+                .and_then(|j| serde_json::from_str(j).ok())
+                .unwrap_or_default();
+            format_chat_passport_embedding_text(&intent, hint_opt.as_deref(), &artifacts)
+        } else {
+            let snippet: Option<String> = conn
+                .query_row(
+                    "SELECT substr(content_md, 1, 800)
+                     FROM messages
+                     WHERE chat_id = ?1 AND is_active_branch = 1 AND length(trim(content_md)) > 0
+                     ORDER BY id ASC LIMIT 1",
+                    params![chat_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            match snippet {
+                Some(s) if !s.trim().is_empty() => format!("{title}\n{s}"),
+                _ => title,
+            }
+        };
+        if !text.trim().is_empty() {
+            out.push((chat_id, content_hash, text));
+        }
+    }
+    Ok(out)
+}
+
+pub fn upsert_chat_passport_embedding(
+    db: &IndexDb,
+    chat_id: &str,
+    model_name: &str,
+    content_hash: &str,
+    vector: &[f32],
+) -> Result<(), IndexError> {
+    if vector.is_empty() {
+        return Ok(());
+    }
+    let conn = db.lock_conn()?;
+    let blob = encode_f32_vec(vector);
+    let now = crate::now_unix_secs();
+    conn.execute(
+        "INSERT INTO chat_passport_embeddings (chat_id, model_name, content_hash, dim, vector_blob, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(chat_id, model_name) DO UPDATE SET
+             content_hash = excluded.content_hash,
+             dim = excluded.dim,
+             vector_blob = excluded.vector_blob,
+             updated_at = excluded.updated_at",
+        params![
+            chat_id,
+            model_name,
+            content_hash,
+            vector.len() as i64,
+            blob,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn load_all_chat_passport_embeddings(
+    db: &IndexDb,
+    model_name: Option<&str>,
+) -> Result<HashMap<String, Vec<f32>>, IndexError> {
+    let conn = db.lock_conn()?;
+    let mut out = HashMap::new();
+    if let Some(m) = model_name {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, vector_blob FROM chat_passport_embeddings WHERE model_name = ?1",
+        )?;
+        let rows = stmt.query_map(params![m], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (cid, blob) = row?;
+            out.insert(cid, decode_f32_vec(&blob));
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, vector_blob FROM chat_passport_embeddings ORDER BY updated_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (cid, blob) = row?;
+            out.insert(cid, decode_f32_vec(&blob));
+        }
+    }
+    Ok(out)
+}
+
+pub fn list_pending_project_embeddings(
+    db: &IndexDb,
+    model_name: &str,
+) -> Result<Vec<(String, String, String)>, IndexError> {
+    let conn = db.lock_conn()?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, summary, anchors_json FROM projects",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut out = Vec::new();
+    for (id, name, summary, anchors_json) in rows {
+        let anchors: Vec<String> = serde_json::from_str(&anchors_json).unwrap_or_default();
+        let hash = compute_project_passport_hash(&name, &summary, &anchors);
+        let up_to_date: bool = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM project_embeddings
+                    WHERE project_id = ?1 AND model_name = ?2 AND passport_hash = ?3
+                )",
+                params![id, model_name, hash],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !up_to_date {
+            let text = format_project_passport_embedding_text(&name, &summary, &anchors);
+            if !text.trim().is_empty() {
+                out.push((id, hash, text));
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn upsert_project_embedding(
+    db: &IndexDb,
+    project_id: &str,
+    model_name: &str,
+    passport_hash: &str,
+    vector: &[f32],
+) -> Result<(), IndexError> {
+    if vector.is_empty() {
+        return Ok(());
+    }
+    let conn = db.lock_conn()?;
+    let blob = encode_f32_vec(vector);
+    let now = crate::now_unix_secs();
+    conn.execute(
+        "INSERT INTO project_embeddings (project_id, model_name, passport_hash, dim, vector_blob, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(project_id, model_name) DO UPDATE SET
+             passport_hash = excluded.passport_hash,
+             dim = excluded.dim,
+             vector_blob = excluded.vector_blob,
+             updated_at = excluded.updated_at",
+        params![
+            project_id,
+            model_name,
+            passport_hash,
+            vector.len() as i64,
+            blob,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn load_all_project_embeddings(
+    db: &IndexDb,
+    model_name: Option<&str>,
+) -> Result<HashMap<String, Vec<f32>>, IndexError> {
+    let conn = db.lock_conn()?;
+    let mut out = HashMap::new();
+    if let Some(m) = model_name {
+        let mut stmt = conn.prepare(
+            "SELECT project_id, vector_blob FROM project_embeddings WHERE model_name = ?1",
+        )?;
+        let rows = stmt.query_map(params![m], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (pid, blob) = row?;
+            out.insert(pid, decode_f32_vec(&blob));
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT project_id, vector_blob FROM project_embeddings ORDER BY updated_at ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        for row in rows {
+            let (pid, blob) = row?;
+            out.insert(pid, decode_f32_vec(&blob));
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

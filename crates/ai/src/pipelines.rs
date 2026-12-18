@@ -239,6 +239,10 @@ where
         }
     }
 
+    if let Err(err) = crate::projects_pipeline::refresh_passport_and_project_embeddings(config, db).await {
+        tracing::debug!("Passport/project embedding refresh skipped: {err}");
+    }
+
     Ok(get_embedding_status(db, model)?)
 }
 

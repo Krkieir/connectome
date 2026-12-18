@@ -1,0 +1,268 @@
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use connectome_ai::{
+    AiConfig, ApplySynthesisReport, ApplySynthesisRequest, ProjectSynthesisPreview,
+    RouteChatResult, SynthesizeProjectsRequest, apply_project_synthesis, extract_chat_passports,
+    preview_project_synthesis, route_chat_to_project,
+};
+use connectome_index::{
+    ChatProjectLink, CreateProjectInput, InboxChatItem, Project, ProjectChatItem, ProjectSummary,
+    UpdateProjectInput, create_project, delete_project, get_project, list_inbox_chats,
+    list_project_chats, list_projects, merge_projects, pin_chat_to_project,
+    unpin_chat_from_project, update_project,
+};
+use futures_util::stream::Stream;
+use serde::Deserialize;
+use tokio::sync::mpsc;
+
+use crate::routes::api::{ApiErrorBody, ApiResult, api_err};
+use crate::state::AppState;
+
+fn ai_config_path(cache_dir: &std::path::Path) -> PathBuf {
+    cache_dir.join("ai_config.json")
+}
+
+async fn load_ai_config(state: &AppState) -> Result<AiConfig, (StatusCode, Json<ApiErrorBody>)> {
+    let path = {
+        let rt = state.runtime.read().await;
+        ai_config_path(&rt.local_cache_dir)
+    };
+    AiConfig::load_or_default(&path)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InboxQuery {
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MergeProjectsRequest {
+    pub source_id: String,
+    pub target_id: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ProjectDetailResponse {
+    pub project: ProjectSummary,
+    pub chats: Vec<ProjectChatItem>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct DeleteProjectResponse {
+    pub deleted: bool,
+}
+
+pub async fn list_projects_route(State(state): State<AppState>) -> ApiResult<Vec<ProjectSummary>> {
+    let db = state.runtime.read().await.db.clone();
+    let projects = tokio::task::spawn_blocking(move || list_projects(&db))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(projects))
+}
+
+pub async fn get_project_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<ProjectDetailResponse> {
+    let db = state.runtime.read().await.db.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<Option<ProjectDetailResponse>, connectome_index::IndexError> {
+        let Some(project) = get_project(&db, &id)? else {
+            return Ok(None);
+        };
+        let chats = list_project_chats(&db, &id)?;
+        Ok(Some(ProjectDetailResponse { project, chats }))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    match res {
+        Some(detail) => Ok(Json(detail)),
+        None => Err(api_err(StatusCode::NOT_FOUND, "Project not found")),
+    }
+}
+
+pub async fn list_project_chats_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Vec<ProjectChatItem>> {
+    let db = state.runtime.read().await.db.clone();
+    let chats = tokio::task::spawn_blocking(move || list_project_chats(&db, &id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(chats))
+}
+
+pub async fn create_project_route(
+    State(state): State<AppState>,
+    Json(input): Json<CreateProjectInput>,
+) -> ApiResult<Project> {
+    let db = state.runtime.read().await.db.clone();
+    let proj = tokio::task::spawn_blocking(move || create_project(&db, &input))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(proj))
+}
+
+pub async fn update_project_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(input): Json<UpdateProjectInput>,
+) -> ApiResult<Project> {
+    let db = state.runtime.read().await.db.clone();
+    let proj = tokio::task::spawn_blocking(move || update_project(&db, &id, &input))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(proj))
+}
+
+pub async fn delete_project_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<DeleteProjectResponse> {
+    let db = state.runtime.read().await.db.clone();
+    let deleted = tokio::task::spawn_blocking(move || delete_project(&db, &id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(DeleteProjectResponse { deleted }))
+}
+
+pub async fn merge_projects_route(
+    State(state): State<AppState>,
+    Json(req): Json<MergeProjectsRequest>,
+) -> ApiResult<ProjectSummary> {
+    let db = state.runtime.read().await.db.clone();
+    let merged =
+        tokio::task::spawn_blocking(move || merge_projects(&db, &req.source_id, &req.target_id))
+            .await
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+            .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(merged))
+}
+
+pub async fn pin_chat_to_project_route(
+    State(state): State<AppState>,
+    Path((id, chat_id)): Path<(String, String)>,
+) -> ApiResult<ChatProjectLink> {
+    let db = state.runtime.read().await.db.clone();
+    let link = tokio::task::spawn_blocking(move || pin_chat_to_project(&db, &id, &chat_id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(link))
+}
+
+pub async fn unpin_chat_from_project_route(
+    State(state): State<AppState>,
+    Path((id, chat_id)): Path<(String, String)>,
+) -> ApiResult<DeleteProjectResponse> {
+    let db = state.runtime.read().await.db.clone();
+    let deleted = tokio::task::spawn_blocking(move || unpin_chat_from_project(&db, &id, &chat_id))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(DeleteProjectResponse { deleted }))
+}
+
+pub async fn list_inbox_route(
+    State(state): State<AppState>,
+    Query(q): Query<InboxQuery>,
+) -> ApiResult<Vec<InboxChatItem>> {
+    let db = state.runtime.read().await.db.clone();
+    let limit = q.limit.unwrap_or(200).min(5000);
+    let offset = q.offset.unwrap_or(0);
+    let items = tokio::task::spawn_blocking(move || list_inbox_chats(&db, limit, offset))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(items))
+}
+
+pub async fn ai_extract_passports_sse(
+    State(state): State<AppState>,
+) -> Result<
+    Sse<impl Stream<Item = Result<Event, Infallible>>>,
+    (StatusCode, Json<ApiErrorBody>),
+> {
+    let cfg = load_ai_config(&state).await?;
+    let db = state.runtime.read().await.db.clone();
+    let (tx, mut rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+
+    tokio::spawn(async move {
+        let tx_prog = tx.clone();
+        let res = extract_chat_passports(&cfg, &db, |processed, total| {
+            let payload = serde_json::json!({
+                "processed": processed,
+                "total": total,
+            })
+            .to_string();
+            let _ = tx_prog.try_send(Ok(Event::default().event("progress").data(payload)));
+        })
+        .await;
+
+        match res {
+            Ok(report) => {
+                if let Ok(json) = serde_json::to_string(&report) {
+                    let _ = tx.send(Ok(Event::default().event("done").data(json))).await;
+                }
+            }
+            Err(err) => {
+                let payload = serde_json::json!({ "error": err.to_string() }).to_string();
+                let _ = tx.send(Ok(Event::default().event("error").data(payload))).await;
+            }
+        }
+    });
+
+    let stream = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx));
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+pub async fn ai_synthesize_projects_preview(
+    State(state): State<AppState>,
+    req: Option<Json<SynthesizeProjectsRequest>>,
+) -> ApiResult<ProjectSynthesisPreview> {
+    let cfg = load_ai_config(&state).await?;
+    let db = state.runtime.read().await.db.clone();
+    let body = req.map(|Json(r)| r).unwrap_or_default();
+    let preview = preview_project_synthesis(&cfg, &db, &body)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(preview))
+}
+
+pub async fn ai_synthesize_projects_apply(
+    State(state): State<AppState>,
+    Json(req): Json<ApplySynthesisRequest>,
+) -> ApiResult<ApplySynthesisReport> {
+    let db = state.runtime.read().await.db.clone();
+    let report = tokio::task::spawn_blocking(move || apply_project_synthesis(&db, &req))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(report))
+}
+
+pub async fn ai_route_chat_to_project(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+) -> ApiResult<RouteChatResult> {
+    let cfg = load_ai_config(&state).await?;
+    let db = state.runtime.read().await.db.clone();
+    let res = route_chat_to_project(&cfg, &db, &chat_id)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    Ok(Json(res))
+}

@@ -122,15 +122,15 @@ CREATE TABLE IF NOT EXISTS chat_tags (
 CREATE INDEX IF NOT EXISTS idx_chat_tags_tag ON chat_tags(tag);
 
 -- Рёбра графа связей.
--- Для неориентированных рёбер ('semantic', 'tag') канонический порядок: source_chat_id < target_chat_id.
+-- Для неориентированных рёбер (все кроме 'manual') канонический порядок: source_chat_id < target_chat_id.
 CREATE TABLE IF NOT EXISTS graph_edges (
     source_chat_id TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
     target_chat_id TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
-    edge_type      TEXT NOT NULL, -- 'semantic' | 'manual' | 'tag'
+    edge_type      TEXT NOT NULL, -- 'semantic' | 'manual' | 'tag' | 'same_project' | 'shared_entity' | 'shared_topic' | 'continuation'
     weight         REAL NOT NULL,
     label          TEXT,
     PRIMARY KEY (source_chat_id, target_chat_id, edge_type),
-    CHECK (edge_type NOT IN ('semantic', 'tag') OR source_chat_id < target_chat_id)
+    CHECK (edge_type = 'manual' OR source_chat_id < target_chat_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(target_chat_id);
@@ -158,4 +158,72 @@ CREATE TABLE IF NOT EXISTS ai_chat_summaries (
     summary_json TEXT NOT NULL,
     updated_at   TEXT NOT NULL,
     PRIMARY KEY (chat_id, content_hash, model_name)
+);
+
+-- Проекты / Инициативы верхнего уровня
+CREATE TABLE IF NOT EXISTS projects (
+    id                TEXT PRIMARY KEY,
+    name              TEXT NOT NULL,
+    summary           TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'done')),
+    anchors_json      TEXT NOT NULL DEFAULT '[]',
+    domains_json      TEXT NOT NULL DEFAULT '[]',
+    is_manual         INTEGER NOT NULL DEFAULT 0,
+    first_activity_at INTEGER,
+    last_activity_at  INTEGER,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
+CREATE INDEX IF NOT EXISTS idx_projects_last_activity ON projects(last_activity_at DESC);
+
+-- Кэш Map-паспортов чатов (привязан к content_hash)
+CREATE TABLE IF NOT EXISTS chat_passports (
+    chat_id            TEXT PRIMARY KEY REFERENCES chats(chat_id) ON DELETE CASCADE,
+    content_hash       TEXT NOT NULL,
+    intent             TEXT NOT NULL,
+    project_hint       TEXT,
+    artifacts_json     TEXT NOT NULL DEFAULT '[]',
+    domains_json       TEXT NOT NULL DEFAULT '[]',
+    continuations_json TEXT NOT NULL DEFAULT '[]',
+    is_one_off         INTEGER NOT NULL DEFAULT 0,
+    updated_at         INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_passports_one_off ON chat_passports(is_one_off);
+
+-- Связь чат <-> проект
+CREATE TABLE IF NOT EXISTS chat_projects (
+    chat_id    TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    confidence REAL NOT NULL DEFAULT 1.0,
+    is_manual  INTEGER NOT NULL DEFAULT 0,
+    source     TEXT NOT NULL CHECK (source IN ('reduce', 'incremental', 'manual')),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, project_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_projects_project ON chat_projects(project_id);
+
+-- Эмбеддинги паспортов проектов (name + summary + anchors)
+CREATE TABLE IF NOT EXISTS project_embeddings (
+    project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    model_name    TEXT NOT NULL,
+    passport_hash TEXT NOT NULL,
+    dim           INTEGER NOT NULL,
+    vector_blob   BLOB NOT NULL,
+    updated_at    INTEGER NOT NULL,
+    PRIMARY KEY (project_id, model_name)
+);
+
+-- Эмбеддинги паспортов чатов (intent + project_hint + artifacts)
+CREATE TABLE IF NOT EXISTS chat_passport_embeddings (
+    chat_id      TEXT NOT NULL REFERENCES chats(chat_id) ON DELETE CASCADE,
+    model_name   TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    dim          INTEGER NOT NULL,
+    vector_blob  BLOB NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (chat_id, model_name)
 );

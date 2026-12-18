@@ -6,6 +6,8 @@ use rayon::prelude::*;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use crate::embeddings::{cosine_similarity, load_all_chat_passport_embeddings};
+use crate::projects::{ProjectStatus, list_projects, parse_rfc3339_unix_secs};
 use crate::sync::is_ignored_sync_file;
 use crate::{IndexDb, IndexError, normalize_yo};
 
@@ -13,6 +15,7 @@ use crate::{IndexDb, IndexError, normalize_yo};
 pub struct GraphConfig {
     pub min_similarity: f64,
     pub top_k: usize,
+    pub temporal_tau_days: f64,
 }
 
 impl Default for GraphConfig {
@@ -20,16 +23,21 @@ impl Default for GraphConfig {
         Self {
             min_similarity: 0.15,
             top_k: 5,
+            temporal_tau_days: 3.0,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum EdgeType {
     Semantic,
     Manual,
     Tag,
+    SameProject,
+    SharedEntity,
+    SharedTopic,
+    Continuation,
 }
 
 impl EdgeType {
@@ -38,6 +46,10 @@ impl EdgeType {
             Self::Semantic => "semantic",
             Self::Manual => "manual",
             Self::Tag => "tag",
+            Self::SameProject => "same_project",
+            Self::SharedEntity => "shared_entity",
+            Self::SharedTopic => "shared_topic",
+            Self::Continuation => "continuation",
         }
     }
 }
@@ -55,6 +67,8 @@ pub struct GraphNode {
     pub updated_at: String,
     pub message_count: i64,
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub project_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -67,9 +81,36 @@ pub struct GraphEdge {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectNode {
+    pub id: String,
+    pub name: String,
+    pub summary: String,
+    pub status: ProjectStatus,
+    pub anchors: Vec<String>,
+    pub domains: Vec<String>,
+    pub chat_count: i64,
+    pub first_activity_at: Option<i64>,
+    pub last_activity_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectEdge {
+    pub source_project_id: String,
+    pub target_project_id: String,
+    pub weight: f64,
+    pub shared_anchors: Vec<String>,
+    pub shared_domains: Vec<String>,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GraphData {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
+    #[serde(default)]
+    pub projects: Vec<ProjectNode>,
+    #[serde(default)]
+    pub project_edges: Vec<ProjectEdge>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -83,30 +124,153 @@ pub struct RelatedChat {
     pub label: Option<String>,
 }
 
-/// Recomputes `graph_edges` from semantic TF-IDF similarity (`rayon`), shared tags,
-/// and `manual_links` in `<ARCHIVE_DIR>/annotations/`.
+struct PassportRow {
+    intent: String,
+    project_hint: Option<String>,
+    artifacts: Vec<String>,
+    domains: Vec<String>,
+    continuations: Vec<String>,
+}
+
+type EdgeCandidate = (usize, EdgeType, f64, Option<String>);
+type EdgeKey = (String, String, &'static str);
+type EdgeValue = (EdgeType, f64, Option<String>);
+
+struct ChatGraphInput {
+    chat_id: String,
+    text: String,
+    updated_ts: Option<i64>,
+    artifacts: HashSet<String>,
+    domains: HashSet<String>,
+    continuations: HashSet<String>,
+    project_ids: HashSet<String>,
+    passport_vec: Option<Vec<f32>>,
+}
+
+/// Recomputes `graph_edges` from multi-factor scoring (entity IDF, passport embeddings / TF-IDF,
+/// explicit continuations, temporal burst with bridge guard, shared projects, minimal-weight domains),
+/// shared tags, and `manual_links` in `<ARCHIVE_DIR>/annotations/`.
 pub fn rebuild_graph_edges(
     db: &IndexDb,
     store: &ArchiveStore,
     config: &GraphConfig,
 ) -> Result<usize, IndexError> {
-    let (chat_texts, tag_pairs, active_ids) = {
+    let passport_embs = load_all_chat_passport_embeddings(db, None)?;
+
+    let (inputs, project_names, tag_pairs, active_ids) = {
         let conn = db.lock_conn()?;
         let mut active_ids = HashSet::new();
-        let mut chat_texts: Vec<(String, String)> = Vec::new();
 
+        let mut project_names: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt = conn.prepare("SELECT id, name FROM projects")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (pid, name) = row?;
+                project_names.insert(pid, name);
+            }
+        }
+
+        let mut chat_projects_map: HashMap<String, HashSet<String>> = HashMap::new();
+        {
+            let mut stmt = conn.prepare("SELECT chat_id, project_id FROM chat_projects")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (cid, pid) = row?;
+                chat_projects_map.entry(cid).or_default().insert(pid);
+            }
+        }
+
+        let mut passports_map: HashMap<String, PassportRow> = HashMap::new();
+        {
+            let mut stmt = conn.prepare(
+                "SELECT chat_id, intent, project_hint, artifacts_json, domains_json, continuations_json
+                 FROM chat_passports",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                let aj: String = r.get(3)?;
+                let dj: String = r.get(4)?;
+                let cj: String = r.get(5)?;
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    serde_json::from_str::<Vec<String>>(&aj).unwrap_or_default(),
+                    serde_json::from_str::<Vec<String>>(&dj).unwrap_or_default(),
+                    serde_json::from_str::<Vec<String>>(&cj).unwrap_or_default(),
+                ))
+            })?;
+            for row in rows {
+                let (cid, intent, hint, arts, doms, conts) = row?;
+                passports_map.insert(
+                    cid,
+                    PassportRow {
+                        intent,
+                        project_hint: hint,
+                        artifacts: arts,
+                        domains: doms,
+                        continuations: conts,
+                    },
+                );
+            }
+        }
+
+        let mut inputs = Vec::new();
         {
             let mut stmt = conn.prepare(
                 "SELECT c.chat_id,
+                        c.updated_at,
                         c.title_norm || ' ' || c.custom_title_norm || ' ' || c.notes_md_norm || ' ' ||
                         COALESCE((SELECT group_concat(m.content_md_norm, ' ') FROM messages m WHERE m.chat_id = c.chat_id), '')
                  FROM chats c",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let rows = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
             for row in rows {
-                let (id, txt) = row?;
+                let (id, updated_at, raw_txt) = row?;
                 active_ids.insert(id.clone());
-                chat_texts.push((id, txt));
+                let updated_ts = parse_rfc3339_unix_secs(&updated_at);
+                let (text, artifacts, domains, continuations) =
+                    if let Some(PassportRow {
+                        intent,
+                        project_hint: hint,
+                        artifacts: arts,
+                        domains: doms,
+                        continuations: conts,
+                    }) = passports_map.remove(&id)
+                    {
+                        let compact = format!(
+                            "{} {} {}",
+                            intent,
+                            hint.as_deref().unwrap_or(""),
+                            arts.join(" ")
+                        );
+                        (
+                            compact,
+                            arts.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+                            doms.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+                            conts.into_iter().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect(),
+                        )
+                    } else {
+                        (raw_txt, HashSet::new(), HashSet::new(), HashSet::new())
+                    };
+                let project_ids = chat_projects_map.remove(&id).unwrap_or_default();
+                let passport_vec = passport_embs.get(&id).cloned();
+                inputs.push(ChatGraphInput {
+                    chat_id: id,
+                    text,
+                    updated_ts,
+                    artifacts,
+                    domains,
+                    continuations,
+                    project_ids,
+                    passport_vec,
+                });
             }
         }
 
@@ -120,14 +284,14 @@ pub fn rebuild_graph_edges(
             }
         }
 
-        (chat_texts, tag_map, active_ids)
+        (inputs, project_names, tag_map, active_ids)
     };
 
-    let semantic_edges = compute_semantic_edges(&chat_texts, config);
+    let multifactor_edges = compute_multifactor_edges(&inputs, &project_names, config);
     let tag_edges = compute_tag_edges(&tag_pairs);
     let manual_edges = load_manual_edges(store, &active_ids)?;
 
-    let total_count = semantic_edges.len() + tag_edges.len() + manual_edges.len();
+    let total_count = multifactor_edges.len() + tag_edges.len() + manual_edges.len();
 
     let mut conn = db.lock_conn()?;
     let tx = conn.transaction()?;
@@ -138,7 +302,7 @@ pub fn rebuild_graph_edges(
             "INSERT OR REPLACE INTO graph_edges (source_chat_id, target_chat_id, edge_type, weight, label)
              VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
-        for edge in semantic_edges
+        for edge in multifactor_edges
             .into_iter()
             .chain(tag_edges)
             .chain(manual_edges)
@@ -158,6 +322,23 @@ pub fn rebuild_graph_edges(
 }
 
 pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, IndexError> {
+    let project_summaries = list_projects(db)?;
+    let projects: Vec<ProjectNode> = project_summaries
+        .iter()
+        .map(|p| ProjectNode {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            summary: p.summary.clone(),
+            status: p.status,
+            anchors: p.anchors.clone(),
+            domains: p.domains.clone(),
+            chat_count: p.chat_count,
+            first_activity_at: p.first_activity_at,
+            last_activity_at: p.last_activity_at,
+        })
+        .collect();
+    let project_edges = compute_project_edges(&projects);
+
     let conn = db.lock_conn()?;
 
     let mut tags_by_chat: HashMap<String, Vec<String>> = HashMap::new();
@@ -167,6 +348,18 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         for row in rows {
             let (cid, tag) = row?;
             tags_by_chat.entry(cid).or_default().push(tag);
+        }
+    }
+
+    let mut projects_by_chat: HashMap<String, Vec<String>> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, project_id FROM chat_projects ORDER BY is_manual DESC, confidence DESC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (cid, pid) = row?;
+            projects_by_chat.entry(cid).or_default().push(pid);
         }
     }
 
@@ -180,6 +373,7 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
             let chat_id: String = r.get(0)?;
             Ok(GraphNode {
                 tags: tags_by_chat.remove(&chat_id).unwrap_or_default(),
+                project_ids: projects_by_chat.remove(&chat_id).unwrap_or_default(),
                 chat_id,
                 title: r.get(1)?,
                 custom_title: r.get(2)?,
@@ -219,7 +413,12 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         }
     }
 
-    Ok(GraphData { nodes, edges })
+    Ok(GraphData {
+        nodes,
+        edges,
+        projects,
+        project_edges,
+    })
 }
 
 pub fn get_related_chats(
@@ -264,19 +463,56 @@ fn parse_edge_type(s: &str) -> EdgeType {
     match s {
         "manual" => EdgeType::Manual,
         "tag" => EdgeType::Tag,
+        "same_project" => EdgeType::SameProject,
+        "shared_entity" => EdgeType::SharedEntity,
+        "shared_topic" => EdgeType::SharedTopic,
+        "continuation" => EdgeType::Continuation,
         _ => EdgeType::Semantic,
     }
 }
 
-fn compute_semantic_edges(chat_texts: &[(String, String)], config: &GraphConfig) -> Vec<GraphEdge> {
-    let n = chat_texts.len();
+/// Computes `IDF = ln(N / df)` (clamped to `>= 0.05`) for each artifact across all chats.
+pub fn compute_entity_idf(chat_artifacts: &[HashSet<String>]) -> HashMap<String, f64> {
+    let n = chat_artifacts.len().max(1) as f64;
+    let mut df: HashMap<String, usize> = HashMap::new();
+    for arts in chat_artifacts {
+        for a in arts {
+            *df.entry(a.clone()).or_insert(0) += 1;
+        }
+    }
+    df.into_iter()
+        .map(|(k, count)| {
+            let idf = (n / (count.max(1) as f64)).ln().max(0.05);
+            (k, idf)
+        })
+        .collect()
+}
+
+/// Exponential temporal burst `exp(-delta_days / tau)`.
+pub fn temporal_burst(ts_a: Option<i64>, ts_b: Option<i64>, tau_days: f64) -> f64 {
+    let (Some(a), Some(b)) = (ts_a, ts_b) else {
+        return 0.0;
+    };
+    if tau_days <= 0.0 {
+        return 0.0;
+    }
+    let delta_days = ((a - b).abs() as f64) / 86_400.0;
+    (-delta_days / tau_days).exp()
+}
+
+fn compute_multifactor_edges(
+    inputs: &[ChatGraphInput],
+    project_names: &HashMap<String, String>,
+    config: &GraphConfig,
+) -> Vec<GraphEdge> {
+    let n = inputs.len();
     if n < 2 || config.top_k == 0 {
         return Vec::new();
     }
 
-    let tokenized: Vec<HashMap<String, usize>> = chat_texts
+    let tokenized: Vec<HashMap<String, usize>> = inputs
         .par_iter()
-        .map(|(_, text)| tokenize_counts(text))
+        .map(|item| tokenize_counts(&item.text))
         .collect();
 
     let mut df: HashMap<String, usize> = HashMap::new();
@@ -315,63 +551,224 @@ fn compute_semantic_edges(chat_texts: &[(String, String)], config: &GraphConfig)
         })
         .collect();
 
-    // Compute top_k neighbors per node in parallel, then deduplicate into canonical (a < b)
-    let per_node_neighbors: Vec<Vec<(usize, f64)>> = (0..n)
+    let all_artifacts: Vec<HashSet<String>> =
+        inputs.iter().map(|i| i.artifacts.clone()).collect();
+    let entity_idf = compute_entity_idf(&all_artifacts);
+
+    let per_node_neighbors: Vec<Vec<EdgeCandidate>> = (0..n)
         .into_par_iter()
         .map(|i| {
-            let vi = &tfidf_vecs[i];
-            if vi.is_empty() {
-                return Vec::new();
-            }
-            let mut sims = Vec::new();
-            for (j, vj) in tfidf_vecs.iter().enumerate() {
-                if i == j || vj.is_empty() {
+            let a = &inputs[i];
+            let mut candidates: Vec<(usize, EdgeType, f64, Option<String>)> = Vec::new();
+            for j in 0..n {
+                if i == j {
                     continue;
                 }
-                let sim = cosine_sparse(vi, vj);
-                if sim >= config.min_similarity {
-                    sims.push((j, sim));
+                let b = &inputs[j];
+
+                // 1. Entity IDF
+                let mut shared_entities: Vec<(&String, f64)> = a
+                    .artifacts
+                    .intersection(&b.artifacts)
+                    .map(|art| (art, entity_idf.get(art).copied().unwrap_or(0.05)))
+                    .collect();
+                shared_entities.sort_by(|x, y| y.1.total_cmp(&x.1));
+                let idf_sum: f64 = shared_entities.iter().map(|(_, w)| *w).sum();
+                let entity_score = if idf_sum > 0.0 {
+                    1.0 - (-0.35 * idf_sum).exp()
+                } else {
+                    0.0
+                };
+
+                // 2. Passport Embedding (with TF-IDF fallback)
+                let emb_sim = match (&a.passport_vec, &b.passport_vec) {
+                    (Some(va), Some(vb)) => (cosine_similarity(va, vb) as f64).clamp(0.0, 1.0),
+                    _ => cosine_sparse(&tfidf_vecs[i], &tfidf_vecs[j]),
+                };
+
+                // 3. Explicit Continuations
+                let mut shared_conts: Vec<&String> =
+                    a.continuations.intersection(&b.continuations).collect();
+                shared_conts.sort();
+                let continuation_score = if shared_conts.is_empty() {
+                    0.0
+                } else {
+                    0.85 + 0.15 * (shared_conts.len().min(3) as f64 / 3.0)
+                };
+
+                // Same project
+                let mut shared_projs: Vec<&String> =
+                    a.project_ids.intersection(&b.project_ids).collect();
+                shared_projs.sort();
+
+                // Domains (minimal weight)
+                let mut shared_doms: Vec<&String> = a.domains.intersection(&b.domains).collect();
+                shared_doms.sort();
+                let domain_score = 0.08 * (shared_doms.len().min(3) as f64 / 3.0);
+
+                // 4. Temporal Burst (ONLY when at least a weak semantic/anchor bridge exists)
+                let has_bridge = entity_score > 0.05
+                    || emb_sim >= config.min_similarity
+                    || continuation_score > 0.0
+                    || !shared_projs.is_empty();
+                let burst = if has_bridge {
+                    0.25 * temporal_burst(a.updated_ts, b.updated_ts, config.temporal_tau_days)
+                } else {
+                    0.0
+                };
+
+                let mut score = (0.45 * emb_sim + 0.40 * entity_score + burst + domain_score)
+                    .min(1.0);
+                if !shared_projs.is_empty() {
+                    score = score.max(0.75);
                 }
+                if continuation_score > 0.0 {
+                    score = score.max(continuation_score);
+                }
+                if entity_score >= 0.25 {
+                    score = score.max((0.35 + 0.55 * entity_score).min(1.0));
+                }
+
+                if score < config.min_similarity {
+                    continue;
+                }
+
+                let (edge_type, label) = if !shared_conts.is_empty() {
+                    let lbl = shared_conts
+                        .into_iter()
+                        .take(2)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (EdgeType::Continuation, Some(lbl))
+                } else if !shared_projs.is_empty() {
+                    let lbl = shared_projs
+                        .into_iter()
+                        .take(2)
+                        .map(|pid| project_names.get(pid).cloned().unwrap_or_else(|| pid.clone()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (EdgeType::SameProject, Some(lbl))
+                } else if entity_score >= 0.25 {
+                    let lbl = shared_entities
+                        .into_iter()
+                        .take(3)
+                        .map(|(art, _)| art.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (EdgeType::SharedEntity, Some(lbl))
+                } else if emb_sim + burst >= config.min_similarity {
+                    (EdgeType::Semantic, None)
+                } else if !shared_doms.is_empty() {
+                    let lbl = shared_doms
+                        .into_iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (EdgeType::SharedTopic, Some(lbl))
+                } else {
+                    (EdgeType::Semantic, None)
+                };
+
+                candidates.push((j, edge_type, score, label));
             }
-            sims.sort_by(|a, b| b.1.total_cmp(&a.1));
-            sims.truncate(config.top_k);
-            sims
+            candidates.sort_by(|x, y| y.2.total_cmp(&x.2));
+            candidates.truncate(config.top_k);
+            candidates
         })
         .collect();
 
-    let mut edge_map: HashMap<(String, String), f64> = HashMap::new();
+    let mut edge_map: HashMap<EdgeKey, EdgeValue> = HashMap::new();
     for (i, neighbors) in per_node_neighbors.into_iter().enumerate() {
-        for (j, sim) in neighbors {
-            let id_a = &chat_texts[i].0;
-            let id_b = &chat_texts[j].0;
-            let key = if id_a < id_b {
+        for (j, edge_type, weight, label) in neighbors {
+            let id_a = &inputs[i].chat_id;
+            let id_b = &inputs[j].chat_id;
+            let (src, dst) = if id_a < id_b {
                 (id_a.clone(), id_b.clone())
             } else if id_b < id_a {
                 (id_b.clone(), id_a.clone())
             } else {
                 continue;
             };
+            let key = (src, dst, edge_type.as_str());
             edge_map
                 .entry(key)
-                .and_modify(|w| {
-                    if sim > *w {
-                        *w = sim;
+                .and_modify(|e| {
+                    if weight > e.1 {
+                        e.1 = weight;
+                        e.2 = label.clone();
                     }
                 })
-                .or_insert(sim);
+                .or_insert((edge_type, weight, label));
         }
     }
 
     edge_map
         .into_iter()
-        .map(|((source_chat_id, target_chat_id), weight)| GraphEdge {
+        .map(|((source_chat_id, target_chat_id, _), (edge_type, weight, label))| GraphEdge {
             source_chat_id,
             target_chat_id,
-            edge_type: EdgeType::Semantic,
+            edge_type,
             weight,
-            label: None,
+            label,
         })
         .collect()
+}
+
+fn compute_project_edges(projects: &[ProjectNode]) -> Vec<ProjectEdge> {
+    let mut edges = Vec::new();
+    for i in 0..projects.len() {
+        let a = &projects[i];
+        let a_anchors: HashSet<String> = a.anchors.iter().map(|s| s.to_lowercase()).collect();
+        let a_domains: HashSet<String> = a.domains.iter().map(|s| s.to_lowercase()).collect();
+        for b in projects.iter().skip(i + 1) {
+            let b_anchors: HashSet<String> = b.anchors.iter().map(|s| s.to_lowercase()).collect();
+            let b_domains: HashSet<String> = b.domains.iter().map(|s| s.to_lowercase()).collect();
+
+            let mut shared_anchors: Vec<String> =
+                a_anchors.intersection(&b_anchors).cloned().collect();
+            shared_anchors.sort();
+            let mut shared_domains: Vec<String> =
+                a_domains.intersection(&b_domains).cloned().collect();
+            shared_domains.sort();
+
+            if shared_anchors.is_empty() && shared_domains.len() < 2 {
+                continue;
+            }
+
+            let weight = (0.35 * shared_anchors.len() as f64 + 0.08 * shared_domains.len() as f64)
+                .min(1.0);
+            if weight < 0.15 {
+                continue;
+            }
+            let (source_project_id, target_project_id) = if a.id < b.id {
+                (a.id.clone(), b.id.clone())
+            } else {
+                (b.id.clone(), a.id.clone())
+            };
+            let label_parts: Vec<String> = shared_anchors
+                .iter()
+                .take(3)
+                .cloned()
+                .chain(shared_domains.iter().take(2).cloned())
+                .collect();
+            edges.push(ProjectEdge {
+                source_project_id,
+                target_project_id,
+                weight,
+                shared_anchors,
+                shared_domains,
+                label: if label_parts.is_empty() {
+                    None
+                } else {
+                    Some(label_parts.join(", "))
+                },
+            });
+        }
+    }
+    edges.sort_by(|a, b| b.weight.total_cmp(&a.weight));
+    edges
 }
 
 fn cosine_sparse(a: &HashMap<String, f64>, b: &HashMap<String, f64>) -> f64 {

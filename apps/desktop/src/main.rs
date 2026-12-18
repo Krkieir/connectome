@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod projects_commands;
 mod state;
 
 use std::fs;
@@ -141,6 +142,20 @@ fn main() {
             commands::ai_continue_chat,
             commands::ai_embedding_status,
             commands::ai_rebuild_embeddings,
+            projects_commands::list_projects_cmd,
+            projects_commands::get_project_cmd,
+            projects_commands::list_project_chats_cmd,
+            projects_commands::create_project_cmd,
+            projects_commands::update_project_cmd,
+            projects_commands::delete_project_cmd,
+            projects_commands::merge_projects_cmd,
+            projects_commands::pin_chat_to_project_cmd,
+            projects_commands::unpin_chat_from_project_cmd,
+            projects_commands::list_inbox_chats_cmd,
+            projects_commands::ai_extract_passports_cmd,
+            projects_commands::ai_synthesize_projects_preview_cmd,
+            projects_commands::ai_synthesize_projects_apply_cmd,
+            projects_commands::ai_route_chat_to_project_cmd,
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|err| {

@@ -10,6 +10,7 @@ pub mod embeddings;
 pub mod error;
 pub mod graph;
 pub mod media;
+pub mod projects;
 pub mod search;
 pub mod stats;
 pub mod sync;
@@ -21,18 +22,32 @@ pub use db::{
 };
 pub use embeddings::{
     AiChatMessageRow, EmbeddingEngine, EmbeddingPendingItem, EmbeddingRecord, EmbeddingStatus,
-    NoopEmbeddingEngine, VerifiedCitation, chunk_text, cosine_similarity, decode_f32_vec,
-    encode_f32_vec, get_cached_ai_summary, get_embedding_status, hybrid_search,
-    list_pending_embedding_chats, load_active_messages_for_ai, load_chat_chunks_for_embedding,
-    reciprocal_rank_fusion, replace_chat_embeddings, upsert_ai_summary, vector_search,
+    NoopEmbeddingEngine, VerifiedCitation, chunk_text, compute_project_passport_hash,
+    cosine_similarity, decode_f32_vec, encode_f32_vec, format_chat_passport_embedding_text,
+    format_project_passport_embedding_text, get_cached_ai_summary, get_embedding_status,
+    hybrid_search, list_pending_embedding_chats, list_pending_passport_embedding_chats,
+    list_pending_project_embeddings, load_active_messages_for_ai,
+    load_all_chat_passport_embeddings, load_all_project_embeddings,
+    load_chat_chunks_for_embedding, reciprocal_rank_fusion, replace_chat_embeddings,
+    upsert_ai_summary, upsert_chat_passport_embedding, upsert_project_embedding, vector_search,
     verify_citation,
 };
 pub use error::IndexError;
 pub use graph::{
-    EdgeType, GraphConfig, GraphData, GraphEdge, GraphNode, RelatedChat, get_graph,
-    get_related_chats, rebuild_graph_edges,
+    EdgeType, GraphConfig, GraphData, GraphEdge, GraphNode, ProjectEdge, ProjectNode, RelatedChat,
+    compute_entity_idf, get_graph, get_related_chats, rebuild_graph_edges, temporal_burst,
 };
 pub use media::{MediaItem, list_media_items};
+pub use projects::{
+    ChatPassport, ChatProjectLink, CreateProjectInput, InboxChatItem, Project, ProjectChatItem,
+    ProjectLinkSource, ProjectStatus, ProjectSummary, UpdateProjectInput, assign_chat_to_project,
+    create_project, dedup_strings_preserve_order, delete_project, find_manual_project_for_chat,
+    get_chat_header_for_passport, get_chat_passport, get_project, list_all_chat_passports,
+    list_chats_needing_passport, list_inbox_chats, list_project_chats, list_projects,
+    load_chat_dates_map, mark_chat_one_off, merge_projects, now_unix_secs,
+    parse_rfc3339_unix_secs, pin_chat_to_project, refresh_project_activity_tx,
+    slugify_project_id, unpin_chat_from_project, update_project, upsert_chat_passport,
+};
 pub use search::{SearchHit, SearchQuery, sanitize_fts5_query, search_archive};
 pub use stats::{
     ArchiveStats, DailyActivityPoint, GraphHubItem, GraphOverviewStats, HourWeekdayCell,

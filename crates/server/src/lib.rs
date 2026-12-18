@@ -23,7 +23,7 @@ use tower_http::trace::TraceLayer;
 use crate::assets::serve_spa;
 use crate::auth::require_auth;
 use crate::config::load_or_init_config;
-use crate::routes::{ai, api, sync};
+use crate::routes::{ai, api, projects, sync};
 use crate::state::{AppState, ServerEvent, ServerRuntime};
 
 #[derive(Debug, Clone)]
@@ -167,6 +167,39 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ai/chat/{id}/continue", post(ai::ai_continue_chat_sse))
         .route("/ai/embeddings/status", get(ai::ai_embedding_status))
         .route("/ai/embeddings/rebuild", post(ai::ai_rebuild_embeddings))
+        .route(
+            "/projects",
+            get(projects::list_projects_route).post(projects::create_project_route),
+        )
+        .route("/projects/inbox", get(projects::list_inbox_route))
+        .route("/projects/merge", post(projects::merge_projects_route))
+        .route(
+            "/projects/{id}",
+            get(projects::get_project_route)
+                .patch(projects::update_project_route)
+                .delete(projects::delete_project_route),
+        )
+        .route("/projects/{id}/chats", get(projects::list_project_chats_route))
+        .route(
+            "/projects/{id}/chats/{chat_id}",
+            post(projects::pin_chat_to_project_route).delete(projects::unpin_chat_from_project_route),
+        )
+        .route(
+            "/ai/projects/extract-passports",
+            post(projects::ai_extract_passports_sse),
+        )
+        .route(
+            "/ai/projects/synthesize/preview",
+            post(projects::ai_synthesize_projects_preview),
+        )
+        .route(
+            "/ai/projects/synthesize/apply",
+            post(projects::ai_synthesize_projects_apply),
+        )
+        .route(
+            "/ai/projects/route/{chat_id}",
+            post(projects::ai_route_chat_to_project),
+        )
         .route("/events", get(api::sse_events))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
