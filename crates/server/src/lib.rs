@@ -23,7 +23,7 @@ use tower_http::trace::TraceLayer;
 use crate::assets::serve_spa;
 use crate::auth::require_auth;
 use crate::config::load_or_init_config;
-use crate::routes::{ai, api, projects, sync};
+use crate::routes::{ai, api, mcp, projects, sync};
 use crate::state::{AppState, ServerEvent, ServerRuntime};
 
 #[derive(Debug, Clone)]
@@ -32,6 +32,7 @@ pub struct ServerInitOptions {
     pub local_cache_dir: PathBuf,
     pub env_token: Option<String>,
     pub no_auth: bool,
+    pub mcp_allow_write: bool,
 }
 
 pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexError> {
@@ -109,6 +110,10 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         ))),
         auto_sync_notify: Arc::new(Notify::new()),
         auth_token,
+        mcp_allow_write: opts.mcp_allow_write
+            || std::env::var("CONNECTOME_MCP_ALLOW_WRITE")
+                .ok()
+                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes")),
         http_client: reqwest::Client::new(),
     };
     sync::spawn_auto_sync_scheduler(state.clone());
@@ -224,8 +229,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/status", get(api::get_status))
         .merge(protected_api);
 
+    let mcp_router = Router::new()
+        .route("/mcp", post(mcp::handle_mcp_http))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
     Router::new()
         .nest("/api/v1", api_router)
+        .merge(mcp_router)
         .fallback(serve_spa)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())

@@ -38,6 +38,7 @@ struct CliArgs {
     archive_dir: Option<PathBuf>,
     cache_dir: PathBuf,
     no_auth: bool,
+    mcp_allow_write: bool,
 }
 
 fn default_cache_dir() -> PathBuf {
@@ -70,6 +71,7 @@ fn parse_cli() -> Result<CliArgs, String> {
         .map(PathBuf::from)
         .unwrap_or_else(default_cache_dir);
     let mut no_auth = false;
+    let mut mcp_allow_write = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -92,6 +94,9 @@ fn parse_cli() -> Result<CliArgs, String> {
             "--no-auth" => {
                 no_auth = true;
             }
+            "--mcp-allow-write" => {
+                mcp_allow_write = true;
+            }
             "--help" | "-h" => {
                 println!(
                     "connectome-server\n\nUsage:\n  connectome-server [--host 0.0.0.0] [--port 8080] [--archive-dir PATH] [--cache-dir PATH] [--no-auth]"
@@ -110,6 +115,7 @@ fn parse_cli() -> Result<CliArgs, String> {
         archive_dir,
         cache_dir,
         no_auth,
+        mcp_allow_write,
     })
 }
 
@@ -148,6 +154,7 @@ async fn main() {
         local_cache_dir: cli.cache_dir,
         env_token,
         no_auth: cli.no_auth,
+        mcp_allow_write: cli.mcp_allow_write,
     })
     .await
     {

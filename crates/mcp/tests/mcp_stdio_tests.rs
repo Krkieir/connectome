@@ -130,7 +130,57 @@ async fn mcp_jsonrpc_handles_initialize_tools_and_errors() {
     .unwrap();
     let list_val: Value = serde_json::from_str(&list_resp).unwrap();
     let tools = list_val["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert!(tools.len() >= 16, "expected >=16 read tools, got {}", tools.len());
+    for expected in [
+        "search_chats",
+        "read_chat",
+        "list_tags",
+        "list_recent_chats",
+        "get_archive_stats",
+        "get_related_chats",
+        "get_graph_overview",
+        "get_wiki_index",
+        "sync_index",
+    ] {
+        assert!(names.contains(&expected), "missing tool {expected}");
+    }
+    // Read-only mode must not expose write tools
+    assert!(!names.contains(&"set_custom_title"));
+    assert!(!names.contains(&"remove_tags"));
+
+    // resources/list & resources/read
+    let res_list = handle_jsonrpc_line(
+        &json!({ "jsonrpc": "2.0", "id": 20, "method": "resources/list" }).to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(res_list.contains("connectome://wiki/index"));
+    assert!(res_list.contains("connectome://projects"));
+
+    let res_read = handle_jsonrpc_line(
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "resources/read",
+            "params": { "uri": "connectome://wiki/index" }
+        })
+        .to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(res_read.contains("Connectome Wiki Index"));
+
+    // prompts/list
+    let prompts_resp = handle_jsonrpc_line(
+        &json!({ "jsonrpc": "2.0", "id": 22, "method": "prompts/list" }).to_string(),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(prompts_resp.contains("inbox_triage"));
 
     // 4. tools/call search_chats
     let search_resp = handle_jsonrpc_line(

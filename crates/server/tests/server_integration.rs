@@ -80,6 +80,7 @@ async fn server_rest_auth_cors_media_sse_and_spa() {
         local_cache_dir: cache_dir.clone(),
         env_token: Some("test-secret-token".to_string()),
         no_auth: false,
+        mcp_allow_write: false,
     })
     .await
     .expect("init state");

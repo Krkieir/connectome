@@ -64,5 +64,6 @@ pub struct AppState {
     pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
     pub auto_sync_notify: Arc<Notify>,
     pub auth_token: Option<String>,
+    pub mcp_allow_write: bool,
     pub http_client: reqwest::Client,
 }
