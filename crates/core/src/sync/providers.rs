@@ -120,6 +120,21 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             sync_sources: Vec::new(),
         },
         ProviderDescriptor {
+            id: "antigravity".to_string(),
+            label: "Antigravity".to_string(),
+            color: "#8b5cf6".to_string(),
+            supports_sync: true,
+            supports_webview_login: false,
+            supports_manual_auth: false,
+            supports_json_import: false,
+            supports_multi_account: false,
+            coming_soon: false,
+            sync_sources: vec![ProviderSyncSource {
+                id: "antigravity".to_string(),
+                label: "Локальный архив (read-only)".to_string(),
+            }],
+        },
+        ProviderDescriptor {
             id: "connectome".to_string(),
             label: "Connectome".to_string(),
             color: "#a855f7".to_string(),
@@ -174,6 +189,18 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
             authenticated: true,
             has_myactivity: false,
             updated_at: Some(gpt.updated_at),
+        });
+    }
+
+    if super::default_antigravity_dir().is_some() {
+        out.push(ServiceAccountSummary {
+            id: "antigravity_local".to_string(),
+            provider: "antigravity".to_string(),
+            label: "Antigravity (локально)".to_string(),
+            source: "local".to_string(),
+            authenticated: true,
+            has_myactivity: false,
+            updated_at: None,
         });
     }
 

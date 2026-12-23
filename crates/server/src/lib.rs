@@ -152,6 +152,7 @@ pub fn build_router(state: AppState) -> Router {
             get(sync::get_chatgpt_auth).post(sync::set_chatgpt_auth),
         )
         .route("/sync/chatgpt/logout", post(sync::logout_chatgpt))
+        .route("/sync/antigravity", post(sync::start_antigravity_sync))
         .route("/providers", get(sync::get_providers))
         .route("/providers/health", get(sync::get_providers_health))
         .route("/sync/provider/{provider}", post(sync::start_provider_sync))

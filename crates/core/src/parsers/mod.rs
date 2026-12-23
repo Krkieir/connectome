@@ -1,7 +1,12 @@
+pub mod antigravity;
 pub mod chatgpt;
 pub mod gemini;
 pub mod myactivity;
 
+pub use antigravity::{
+    AntigravityArtifactRef, AntigravitySummaryMeta, parse_antigravity_legacy_summary,
+    parse_antigravity_timestamp, parse_antigravity_transcript,
+};
 pub use chatgpt::{
     ChatGptAssetRef, ChatGptChatSummary, ChatGptListPage, ParsedChatGptConversation,
     extract_chatgpt_file_id, parse_chatgpt_conversation, parse_chatgpt_conversation_list,

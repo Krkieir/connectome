@@ -5,6 +5,7 @@
 
 pub const SCHEMA_SQL: &str = include_str!("../schema.sql");
 
+pub mod antigravity_reader;
 pub mod db;
 pub mod embeddings;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod stats;
 pub mod sync;
 pub mod watcher;
 
+pub use antigravity_reader::read_antigravity_summaries_readonly;
 pub use db::{
     AccountFilterOption, ChatSummaryItem, ChatSyncMarker, INDEX_SCHEMA_VERSION, IndexDb,
     IndexStats, TagCount, normalize_yo,

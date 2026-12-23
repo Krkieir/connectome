@@ -1,4 +1,4 @@
-export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "connectome" | "other";
+export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "antigravity" | "connectome" | "other";
 export type Role = "user" | "assistant" | "system" | "tool";
 export type WidgetKind = "html" | "svg" | "canvas" | "other";
 

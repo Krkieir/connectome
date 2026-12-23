@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod antigravity_client;
 pub mod auto_sync;
 pub mod chatgpt_client;
 pub mod gemini_client;
@@ -19,6 +20,9 @@ pub use accounts::{
     load_myactivity_session_file, next_new_account_id_and_label, save_gemini_session_file,
     save_google_accounts, save_myactivity_session_file, set_account_myactivity_cookies,
     summarize_google_accounts, update_account_label_if_default, upsert_google_account_cookies,
+};
+pub use antigravity_client::{
+    AntigravitySyncReport, default_antigravity_dir, sync_antigravity_archive,
 };
 pub use auto_sync::{
     AutoSyncConfig, AutoSyncStatus, DEFAULT_EARLY_STOP_THRESHOLD, DeltaEarlyStop,

@@ -2849,9 +2849,120 @@ pub async fn start_provider_sync(
                 .map(|_| ())
         }
         "chatgpt" => start_chatgpt_sync(full_resync, app, state).await,
+        "antigravity" => start_antigravity_sync(full_resync, app, state).await.map(|_| ()),
         other => Err(format!(
-            "Провайдер '{other}' пока не поддерживает онлайн-синхронизацию"
+            "Провайдер '{other}' пока не поддерживается онлайн-синхронизацией"
         )),
+    }
+}
+
+#[tauri::command]
+pub async fn start_antigravity_sync(
+    full_resync: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<GeminiSyncProgress, String> {
+    let full = full_resync.unwrap_or(false);
+    if state.sync_in_progress.swap(true, Ordering::AcqRel) {
+        return Err("Синхронизация уже выполняется".to_string());
+    }
+    let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    state.sync_cancel.store(false, Ordering::Release);
+
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Папка архива не выбрана".to_string())?;
+        (rt.db.clone(), store)
+    };
+    struct WatcherUnpause<'a>(&'a AppState);
+    impl Drop for WatcherUnpause<'_> {
+        fn drop(&mut self) {
+            if let Ok(rt) = self.0.runtime.try_read()
+                && let Some(w) = &rt.watcher
+            {
+                w.set_paused(false);
+            }
+        }
+    }
+    let _unpause = WatcherUnpause(&state);
+
+    let ag_dir = connectome_core::default_antigravity_dir()
+        .ok_or_else(|| "Папка Antigravity (~/.gemini/antigravity) не найдена".to_string())?;
+    let prog = run_desktop_antigravity_sync(&app, &db, &store, ag_dir, full).await;
+    let _ = app.emit("gemini-sync-progress", &prog);
+    Ok(prog)
+}
+
+async fn run_desktop_antigravity_sync(
+    app: &AppHandle,
+    db: &IndexDb,
+    store: &ArchiveStore,
+    ag_dir: PathBuf,
+    full_resync: bool,
+) -> GeminiSyncProgress {
+    let db_c = db.clone();
+    let store_c = store.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let summaries = connectome_index::read_antigravity_summaries_readonly(&ag_dir)
+            .unwrap_or_else(|err| {
+                warn!("Antigravity summaries DB read skipped: {err}");
+                HashMap::new()
+            });
+        let report =
+            connectome_core::sync_antigravity_archive(&ag_dir, &store_c, &summaries, full_resync)?;
+        if !report.updated_chat_ids.is_empty() {
+            let _ = sync_from_archive(&db_c, &store_c);
+            let _ = rebuild_graph_edges(&db_c, &store_c, &GraphConfig::default());
+        }
+        Ok::<_, connectome_core::CoreError>(report)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(report)) => {
+            if !report.updated_chat_ids.is_empty() {
+                let _ = app.emit(
+                    "archive-updated",
+                    IndexUpdateEvent {
+                        updated_chat_ids: report.updated_chat_ids.clone(),
+                        removed_chat_ids: Vec::new(),
+                        updated_annotation_chat_ids: Vec::new(),
+                    },
+                );
+            }
+            GeminiSyncProgress {
+                phase: "done".to_string(),
+                current: report.total_found,
+                total: report.total_found,
+                imported: report.imported,
+                updated: report.updated,
+                skipped: report.skipped,
+                errors: report.errors,
+                provider: Some("antigravity".to_string()),
+                last_error: report.last_error,
+                ..Default::default()
+            }
+        }
+        Ok(Err(e)) => GeminiSyncProgress {
+            phase: "error".to_string(),
+            errors: 1,
+            provider: Some("antigravity".to_string()),
+            last_error: Some(e.to_string()),
+            ..Default::default()
+        },
+        Err(e) => GeminiSyncProgress {
+            phase: "error".to_string(),
+            errors: 1,
+            provider: Some("antigravity".to_string()),
+            last_error: Some(e.to_string()),
+            ..Default::default()
+        },
     }
 }
 
@@ -3087,6 +3198,18 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
                 }
                 any_err = Some(e);
             }
+        }
+    }
+
+    if cfg.sync_antigravity
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(ag_dir) = connectome_core::default_antigravity_dir()
+    {
+        let prog = run_desktop_antigravity_sync(app, &db, &store, ag_dir, false).await;
+        summary_parts.push(format!("Antigravity: +{} / ↻{}", prog.imported, prog.updated));
+        if let Some(err) = prog.last_error {
+            any_err = Some(err);
         }
     }
 

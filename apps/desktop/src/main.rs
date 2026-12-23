@@ -138,6 +138,7 @@ fn main() {
             commands::check_providers_health,
             commands::open_provider_login,
             commands::start_provider_sync,
+            commands::start_antigravity_sync,
             commands::cancel_provider_sync,
             commands::get_auto_sync_status,
             commands::save_auto_sync_config_cmd,

@@ -66,6 +66,18 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     sync_sources: [],
   },
   {
+    id: "antigravity",
+    label: "Antigravity",
+    color: toneVar(2),
+    supports_sync: true,
+    supports_webview_login: false,
+    supports_manual_auth: false,
+    supports_json_import: false,
+    supports_multi_account: false,
+    coming_soon: false,
+    sync_sources: [{ id: "antigravity", label: "Локальный архив (read-only)" }],
+  },
+  {
     id: "connectome",
     label: "Connectome",
     color: toneVar(1),
@@ -117,6 +129,7 @@ const PROVIDER_TONES: Record<string, number> = {
   perplexity: 3,
   chatgpt: 4,
   deepseek: 5,
+  antigravity: 6,
   other: 6,
 };
 

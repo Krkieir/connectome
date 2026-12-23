@@ -20,6 +20,7 @@ pub enum Provider {
     Claude,
     DeepSeek,
     Perplexity,
+    Antigravity,
     Connectome,
     Other,
 }
@@ -32,6 +33,7 @@ impl Provider {
             Self::Claude => "claude",
             Self::DeepSeek => "deepseek",
             Self::Perplexity => "perplexity",
+            Self::Antigravity => "antigravity",
             Self::Connectome => "connectome",
             Self::Other => "other",
         }

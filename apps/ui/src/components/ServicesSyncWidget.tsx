@@ -167,7 +167,55 @@ export function ServicesSyncWidget({
           />
         )}
 
-        {activeTab !== "gemini" && activeTab !== "chatgpt" && (
+        {activeTab === "antigravity" && (
+          <div className="services-coming-soon" style={{ flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
+            <div>
+              <strong>Antigravity (локальный импорт, read-only)</strong>
+              <p style={{ marginTop: 4 }}>
+                Читает <code>~/.gemini/antigravity/</code> (<code>transcript_full.jsonl</code>,{" "}
+                артефакты из <code>brain/</code> и метаданные старых <code>.pb</code> из{" "}
+                <code>conversation_summaries.db</code>) строго в режиме только чтения.
+              </p>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={!archiveReady || autoBusy}
+                onClick={() => {
+                  setAutoBusy(true);
+                  void client
+                    .startProviderSync("antigravity", false)
+                    .finally(() => {
+                      setAutoBusy(false);
+                      handleFinished();
+                    });
+                }}
+              >
+                <RefreshCw size={14} />
+                <span>Импорт изменений</span>
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!archiveReady || autoBusy}
+                onClick={() => {
+                  setAutoBusy(true);
+                  void client
+                    .startProviderSync("antigravity", true)
+                    .finally(() => {
+                      setAutoBusy(false);
+                      handleFinished();
+                    });
+                }}
+              >
+                <span>Полный переимпорт</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab !== "gemini" && activeTab !== "chatgpt" && activeTab !== "antigravity" && (
           <div className="services-coming-soon">
             <Globe size={18} />
             <div>
