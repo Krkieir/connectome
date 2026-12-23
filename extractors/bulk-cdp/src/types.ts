@@ -1,4 +1,4 @@
-export type ProviderId = "gemini" | "chatgpt" | "claude" | "deepseek" | "other";
+export type ProviderId = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "other";
 
 export type Role = "user" | "assistant" | "system" | "tool";
 

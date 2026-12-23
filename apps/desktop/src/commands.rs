@@ -2805,6 +2805,88 @@ pub async fn import_chatgpt_json(
 }
 
 #[tauri::command]
+pub async fn import_deepseek_json(
+    json_text: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(&json_text).map_err(|e| format!("Некорректный JSON: {e}"))?;
+    let docs = connectome_core::parse_deepseek_export(&raw).map_err(|e| e.to_string())?;
+    import_desktop_generic_docs(docs, app, state).await
+}
+
+#[tauri::command]
+pub async fn import_perplexity_json(
+    json_text: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(&json_text).map_err(|e| format!("Некорректный JSON: {e}"))?;
+    let docs = connectome_core::parse_perplexity_export(&raw).map_err(|e| e.to_string())?;
+    import_desktop_generic_docs(docs, app, state).await
+}
+
+async fn import_desktop_generic_docs(
+    docs: Vec<ChatDocument>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err("Папка архива не настроена".to_string());
+            }
+        };
+        (rt.db.clone(), store)
+    };
+
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut updated_ids = Vec::new();
+    for doc in docs {
+        if let Ok(Some(ex)) = store.read_chat(&doc.id)
+            && ex.content_hash == doc.content_hash
+        {
+            skipped += 1;
+            continue;
+        }
+        store.write_chat(&doc).map_err(|e| e.to_string())?;
+        updated_ids.push(doc.id);
+        imported += 1;
+    }
+
+    if imported > 0 {
+        let db_c = db.clone();
+        let store_c = store.clone();
+        let _ = tokio::task::spawn_blocking(move || sync_from_archive(&db_c, &store_c)).await;
+        let _ = app.emit(
+            "archive-updated",
+            IndexUpdateEvent {
+                updated_chat_ids: updated_ids,
+                removed_chat_ids: Vec::new(),
+                updated_annotation_chat_ids: Vec::new(),
+            },
+        );
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(ImportChatGptJsonResult { imported, skipped })
+}
+
+#[tauri::command]
 pub async fn list_providers(state: State<'_, AppState>) -> Result<ProvidersSnapshot, String> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     Ok(build_providers_snapshot(&cache_dir))

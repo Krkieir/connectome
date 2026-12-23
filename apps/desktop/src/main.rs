@@ -134,6 +134,8 @@ fn main() {
             commands::start_chatgpt_sync,
             commands::cancel_chatgpt_sync,
             commands::import_chatgpt_json,
+            commands::import_deepseek_json,
+            commands::import_perplexity_json,
             commands::list_providers,
             commands::check_providers_health,
             commands::open_provider_login,

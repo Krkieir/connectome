@@ -166,6 +166,8 @@ pub fn build_router(state: AppState) -> Router {
             post(sync::cancel_provider_sync),
         )
         .route("/import/chatgpt", post(sync::import_chatgpt_json))
+        .route("/import/deepseek", post(sync::import_deepseek_json))
+        .route("/import/perplexity", post(sync::import_perplexity_json))
         .route("/sync/myactivity", post(sync::start_myactivity_sync))
         .route("/sync/status", get(sync::get_sync_status))
         .route(

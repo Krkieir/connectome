@@ -90,9 +90,9 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             supports_sync: false,
             supports_webview_login: false,
             supports_manual_auth: false,
-            supports_json_import: false,
+            supports_json_import: true,
             supports_multi_account: false,
-            coming_soon: true,
+            coming_soon: false,
             sync_sources: Vec::new(),
         },
         ProviderDescriptor {
@@ -102,9 +102,9 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             supports_sync: false,
             supports_webview_login: false,
             supports_manual_auth: false,
-            supports_json_import: false,
+            supports_json_import: true,
             supports_multi_account: false,
-            coming_soon: true,
+            coming_soon: false,
             sync_sources: Vec::new(),
         },
         ProviderDescriptor {

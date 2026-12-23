@@ -1,7 +1,9 @@
 pub mod antigravity;
 pub mod chatgpt;
+pub mod deepseek;
 pub mod gemini;
 pub mod myactivity;
+pub mod perplexity;
 
 pub use antigravity::{
     AntigravityArtifactRef, AntigravitySummaryMeta, parse_antigravity_legacy_summary,
@@ -12,6 +14,8 @@ pub use chatgpt::{
     extract_chatgpt_file_id, parse_chatgpt_conversation, parse_chatgpt_conversation_list,
     parse_chatgpt_conversations_export,
 };
+pub use deepseek::{parse_deepseek_conversation, parse_deepseek_export};
+pub use perplexity::{parse_perplexity_export, parse_perplexity_thread};
 pub use gemini::{
     BatchExecuteFrame, GeminiChatSummary, GeminiDomFallback, GeminiFixture, GeminiIndexMap,
     GeminiRawCapture, parse_batchexecute_response, parse_gemini_chat_list,

@@ -215,7 +215,50 @@ export function ServicesSyncWidget({
           </div>
         )}
 
-        {activeTab !== "gemini" && activeTab !== "chatgpt" && activeTab !== "antigravity" && (
+        {(activeTab === "deepseek" || activeTab === "perplexity") && (
+          <div className="services-coming-soon" style={{ flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
+            <div>
+              <strong>{activeDesc?.label ?? activeTab} — импорт JSON</strong>
+              <p style={{ marginTop: 4 }}>
+                {activeTab === "deepseek"
+                  ? "Поддерживает официальный экспорт DeepSeek (mapping-дерево с THINK/RESPONSE) и JSON history_messages из живой сессии Chrome."
+                  : "Поддерживает JSON-экспорт тредов Perplexity и ответы /rest/thread/<slug> с сохранением источников/citations."}
+              </p>
+            </div>
+            <label className="btn-primary" style={{ cursor: archiveReady ? "pointer" : "not-allowed", opacity: archiveReady ? 1 : 0.6 }}>
+              <span>Выбрать JSON файл</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                disabled={!archiveReady || autoBusy}
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setAutoBusy(true);
+                  void file
+                    .text()
+                    .then((text) =>
+                      activeTab === "deepseek"
+                        ? client.importDeepSeekJson(text)
+                        : client.importPerplexityJson(text),
+                    )
+                    .finally(() => {
+                      setAutoBusy(false);
+                      handleFinished();
+                    });
+                }}
+              />
+            </label>
+          </div>
+        )}
+
+        {activeTab !== "gemini" &&
+          activeTab !== "chatgpt" &&
+          activeTab !== "antigravity" &&
+          activeTab !== "deepseek" &&
+          activeTab !== "perplexity" && (
           <div className="services-coming-soon">
             <Globe size={18} />
             <div>

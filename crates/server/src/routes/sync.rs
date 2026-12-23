@@ -1654,6 +1654,81 @@ pub async fn import_chatgpt_json(
     Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
 }
 
+async fn import_generic_docs(
+    state: AppState,
+    docs: Vec<connectome_core::ChatDocument>,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "Archive directory not configured",
+                ));
+            }
+        };
+        (rt.db.clone(), store)
+    };
+
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for doc in docs {
+        if let Ok(Some(ex)) = store.read_chat(&doc.id)
+            && ex.content_hash == doc.content_hash
+        {
+            skipped += 1;
+            continue;
+        }
+        store
+            .write_chat(&doc)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        imported += 1;
+    }
+
+    if imported > 0 {
+        let store_clone = store.clone();
+        let db_clone = db.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || sync_from_archive(&db_clone, &store_clone)).await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
+}
+
+pub async fn import_deepseek_json(
+    State(state): State<AppState>,
+    Json(req): Json<ImportChatGptJsonRequest>,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    let raw: serde_json::Value = serde_json::from_str(&req.json_text)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("Некорректный JSON: {e}")))?;
+    let docs = connectome_core::parse_deepseek_export(&raw)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    import_generic_docs(state, docs).await
+}
+
+pub async fn import_perplexity_json(
+    State(state): State<AppState>,
+    Json(req): Json<ImportChatGptJsonRequest>,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    let raw: serde_json::Value = serde_json::from_str(&req.json_text)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("Некорректный JSON: {e}")))?;
+    let docs = connectome_core::parse_perplexity_export(&raw)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    import_generic_docs(state, docs).await
+}
+
 pub async fn get_providers(State(state): State<AppState>) -> ApiResult<ProvidersSnapshot> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     Ok(Json(build_providers_snapshot(&cache_dir)))

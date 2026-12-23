@@ -139,6 +139,8 @@ export interface ApiClient {
   startChatGptSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
   cancelChatGptSync(): Promise<void>;
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult>;
   listProviders(): Promise<ProvidersSnapshot>;
   checkProvidersHealth(): Promise<AccountHealthStatus[]>;
   openProviderLogin(provider: string): Promise<void>;
@@ -486,6 +488,14 @@ export class TauriApiClient implements ApiClient {
 
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult> {
     return invoke<ImportChatGptJsonResult>("import_chatgpt_json", { jsonText });
+  }
+
+  importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_deepseek_json", { jsonText });
+  }
+
+  importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_perplexity_json", { jsonText });
   }
 
   listProviders(): Promise<ProvidersSnapshot> {
@@ -1169,6 +1179,20 @@ export class HttpApiClient implements ApiClient {
 
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult> {
     return this.request<ImportChatGptJsonResult>("/api/v1/import/chatgpt", {
+      method: "POST",
+      body: JSON.stringify({ json_text: jsonText }),
+    });
+  }
+
+  importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/deepseek", {
+      method: "POST",
+      body: JSON.stringify({ json_text: jsonText }),
+    });
+  }
+
+  importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/perplexity", {
       method: "POST",
       body: JSON.stringify({ json_text: jsonText }),
     });

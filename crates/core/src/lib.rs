@@ -22,9 +22,10 @@ pub use parsers::{
     extract_chatgpt_file_id, myactivity_entries_to_chat_documents,
     myactivity_entry_to_chat_document, parse_antigravity_legacy_summary,
     parse_antigravity_timestamp, parse_antigravity_transcript, parse_batchexecute_response, parse_chatgpt_conversation,
-    parse_chatgpt_conversation_list, parse_chatgpt_conversations_export, parse_gemini_chat_list,
-    parse_gemini_fixture_json, parse_gemini_h_nv_q_hb, parse_myactivity_ds4_value,
-    parse_myactivity_html, parse_myactivity_json,
+    parse_chatgpt_conversation_list, parse_chatgpt_conversations_export, parse_deepseek_conversation,
+    parse_deepseek_export, parse_gemini_chat_list, parse_gemini_fixture_json,
+    parse_gemini_h_nv_q_hb, parse_myactivity_ds4_value, parse_myactivity_html,
+    parse_myactivity_json, parse_perplexity_export, parse_perplexity_thread,
 };
 pub use storage::{ArchiveStore, validate_relative_path, write_atomic};
 pub use sync::{
