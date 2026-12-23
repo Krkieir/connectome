@@ -487,7 +487,7 @@ pub struct GeminiSyncProgress {
     pub last_error: Option<String>,
 }
 
-fn spawn_resolve_account_email(
+pub(crate) fn spawn_resolve_account_email(
     local_cache_dir: PathBuf,
     account_id: String,
     cookie_header: String,
@@ -502,7 +502,7 @@ fn spawn_resolve_account_email(
     });
 }
 
-fn collect_gemini_cookies_from_window(win: &tauri::WebviewWindow) -> Option<String> {
+pub(crate) fn collect_gemini_cookies_from_webview(win: &tauri::Webview) -> Option<String> {
     let mut jar: BTreeMap<String, String> = BTreeMap::new();
     for domain_url in ["https://gemini.google.com", "https://google.com"] {
         if let Ok(parsed) = domain_url.parse::<tauri::Url>()
@@ -530,7 +530,7 @@ async fn flush_open_login_window(
     local_cache_dir: &std::path::Path,
 ) -> Option<String> {
     let win = app.get_webview_window("gemini-login")?;
-    let header = collect_gemini_cookies_from_window(&win)?;
+    let header = collect_gemini_cookies_from_webview(win.as_ref())?;
     let target = state.login_window_target.read().await.clone();
     let (target_id, target_label) = match target {
         Some((id, lbl)) => (id, Some(lbl)),
@@ -643,7 +643,7 @@ pub async fn open_gemini_login(
     let cache_for_close = local_cache_dir.clone();
     win.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { .. } = event
-            && let Some(header) = collect_gemini_cookies_from_window(&win_clone)
+            && let Some(header) = collect_gemini_cookies_from_webview(win_clone.as_ref())
         {
             let _ = upsert_google_account_cookies(
                 &cache_for_close,
@@ -922,6 +922,7 @@ pub async fn remove_google_account(
         store.active_account_id = store.accounts.first().map(|a| a.id.clone());
     }
     save_google_accounts(&local_cache_dir, &store)?;
+    crate::gemini_pane::close_pane_of_account(&app, &account_id);
     let prof = local_cache_dir.join(format!("profiles/google_{account_id}"));
     if prof.exists() {
         let _ = fs::remove_dir_all(prof);
@@ -966,6 +967,7 @@ pub async fn logout_gemini(app: AppHandle, state: State<'_, AppState>) -> Result
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let mut store = load_google_accounts(&local_cache_dir);
     if let Some(active_id) = store.active_account_id.take() {
+        crate::gemini_pane::close_pane_of_account(&app, &active_id);
         store.accounts.retain(|a| a.id != active_id);
         store.active_account_id = store.accounts.first().map(|a| a.id.clone());
         let _ = save_google_accounts(&local_cache_dir, &store);
@@ -1039,7 +1041,7 @@ pub async fn toggle_pin_chat(
     Ok(())
 }
 
-struct SyncFlagReset(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub(crate) struct SyncFlagReset(pub(crate) std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl Drop for SyncFlagReset {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);

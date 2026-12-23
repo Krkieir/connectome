@@ -31,7 +31,7 @@ const MAX_CHATS = 600;
 const TISSUE_POINTS = 620;
 const LINKS_PER_POINT = 3;
 const MAX_LINK = 0.34;
-const DEPTH_BUCKETS = 5;
+export const DEPTH_BUCKETS = 5;
 const PULSE_COUNT = 46;
 const INTRO_MS = 1700;
 const HIT_RADIUS = 18;
@@ -49,7 +49,7 @@ interface Scene {
 }
 
 /** Детерминированный ГПСЧ (mulberry32): форма одинакова при каждом запуске */
-function createRng(seed: number): () => number {
+export function createRng(seed: number): () => number {
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;
@@ -90,7 +90,7 @@ function samplePoint(rng: () => number): [number, number, number] {
   return [x + Math.sign(dx) * 0.045, y, dz * r];
 }
 
-function buildScene(chats: BrainFieldChat[]): Scene {
+export function buildScene(chats: BrainFieldChat[]): Scene {
   const rng = createRng(20);
   const count = TISSUE_POINTS + chats.length;
   const pos = new Float32Array(count * 3);

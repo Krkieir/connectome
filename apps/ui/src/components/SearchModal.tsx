@@ -22,6 +22,8 @@ interface SearchModalProps {
   tags: TagCount[];
   accounts?: GoogleAccountSummary[];
   accountCatalog?: AccountOption[];
+  /** Replaces the input placeholder when search is used to pick a chat for something. */
+  hint?: string;
   /** Тег, с которым окно открывается сразу отфильтрованным */
   initialTag?: string | null;
   onClose: () => void;
@@ -34,6 +36,7 @@ export function SearchModal({
   tags,
   accounts = [],
   accountCatalog = [],
+  hint,
   initialTag = null,
   onClose,
   onSelectChat,
@@ -173,7 +176,7 @@ export function SearchModal({
             type="text"
             className="gem-search-modal-input"
             value={queryText}
-            placeholder="Поиск по сообщениям, заголовкам и заметкам... (ё = е)"
+            placeholder={hint ?? "Поиск по сообщениям, заголовкам и заметкам... (ё = е)"}
             onChange={(e) => setQueryText(e.target.value)}
           />
           {(queryText || providerFilter || accountFilter || tagFilter) && (

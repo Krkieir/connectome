@@ -329,6 +329,21 @@ impl GeminiSyncClient {
         self.list_chats_with_progress(tokens, |_| {}).await
     }
 
+    /// Fetches only the most recent page of unpinned chats, without paging through the account.
+    pub async fn list_recent_chats(
+        &self,
+        tokens: &GeminiSessionTokens,
+        limit: u32,
+    ) -> Result<Vec<GeminiChatSummary>, CoreError> {
+        let payload = json!([limit, null, [0, null, 1]]);
+        let raw_text = self.post_batchexecute("MaZiqc", &payload, tokens).await?;
+        Ok(parse_batchexecute_response(&raw_text)
+            .iter()
+            .filter(|f| f.rpc_id == "MaZiqc")
+            .flat_map(|f| parse_gemini_chat_list(&f.payload).0)
+            .collect())
+    }
+
     pub async fn list_chats_with_progress<F>(
         &self,
         tokens: &GeminiSessionTokens,

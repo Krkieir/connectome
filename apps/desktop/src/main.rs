@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod gemini_pane;
 mod projects_commands;
 mod state;
 
@@ -30,6 +31,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(app_state)
+        .manage(gemini_pane::GeminiPane::default())
         .register_uri_scheme_protocol("archive-media", |ctx, request| {
             let app_handle = ctx.app_handle();
             let raw_path = request.uri().path().trim_start_matches('/');
@@ -76,6 +78,7 @@ fn main() {
                 .unwrap_or_default()
         })
         .setup(|app| {
+            gemini_pane::save_on_exit(app.handle());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
@@ -106,6 +109,13 @@ fn main() {
             commands::rebuild_graph,
             commands::list_media,
             commands::open_gemini_login,
+            gemini_pane::gemini_open,
+            gemini_pane::gemini_set_bounds,
+            gemini_pane::gemini_set_covered,
+            gemini_pane::gemini_set_view,
+            gemini_pane::gemini_leave,
+            gemini_pane::gemini_save,
+            gemini_pane::set_window_theme,
             commands::check_gemini_auth,
             commands::set_gemini_manual_cookies,
             commands::list_google_accounts,

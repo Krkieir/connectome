@@ -14,19 +14,25 @@ import {
   Images,
   Info,
   Menu,
+  MessageSquarePlus,
   Mic,
   MicOff,
   Moon,
   Network,
+  Palette,
   PanelLeft,
   Pin,
   Plus,
+  Quote,
   RefreshCw,
+  Save,
   Search,
   SendHorizontal,
   Settings,
+  Sparkle,
   Sparkles,
   Square,
+  SquarePen,
   StickyNote,
   Sun,
   UserPlus,
@@ -48,6 +54,7 @@ import type {
   ChatGptAuthStatus,
   ChatSummaryItem,
   GeminiAuthStatus,
+  GeminiPaneRequest,
   GeminiSyncProgress,
   GetChatResponse,
   GoogleAccountSummary,
@@ -68,6 +75,7 @@ import { SearchModal } from "./components/SearchModal";
 import { SyncProgressPanel } from "./components/SyncProgressPanel";
 import { ChatPill } from "./components/ChatPill";
 import { ChatView } from "./components/ChatView";
+import { GeminiPane } from "./components/GeminiPane";
 import { GeminiSparkle } from "./components/GeminiSparkle";
 import { GraphView } from "./components/GraphView";
 import { HomePage } from "./components/HomePage";
@@ -83,15 +91,17 @@ import {
   DEFAULT_PROVIDER_DESCRIPTORS,
   getProviderLabel,
 } from "./utils/providers";
+import { chatAsContext, geminiChatId } from "./utils/geminiChat";
 import { SettingsModal } from "./components/SettingsModal";
 import { dateGroupLabel } from "./utils/format";
 import { AccountsHealthModal } from "./components/AccountsHealthModal";
 import { StatsView } from "./components/StatsView";
 
-type ActiveTab = "chats" | "graph" | "media" | "stats";
+type ActiveTab = "chats" | "gemini" | "graph" | "media" | "stats";
 type ThemeMode = "dark" | "light";
 
 const VIEW_TABS: { id: Exclude<ActiveTab, "chats">; label: string; icon: typeof Network }[] = [
+  { id: "gemini", label: "Gemini", icon: Sparkle },
   { id: "graph", label: "Граф связей", icon: Network },
   { id: "media", label: "Медиа", icon: Images },
   { id: "stats", label: "Статистика", icon: BarChart3 },
@@ -150,6 +160,20 @@ export function App() {
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
   const [composerToast, setComposerToast] = useState<string | null>(null);
+  /** The next chat chosen in search is copied for Gemini instead of opened. */
+  const [pickingContext, setPickingContext] = useState(false);
+  const [geminiRequest, setGeminiRequest] = useState<GeminiPaneRequest>({});
+  const [geminiPage, setGeminiPage] = useState<{ host: string | null; chatId: string | null }>({
+    host: null,
+    chatId: null,
+  });
+  /** The archived chat being continued in Gemini, and whether Gemini no longer has it. */
+  const [continuedChat, setContinuedChat] = useState<ChatDocument | null>(null);
+  const [continuedMissing, setContinuedMissing] = useState(false);
+  const [geminiNotice, setGeminiNotice] = useState<string | null>(null);
+  const [geminiOriginal, setGeminiOriginal] = useState(false);
+  const [geminiNav, setGeminiNav] = useState(false);
+  const [geminiSaving, setGeminiSaving] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
@@ -234,7 +258,8 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     window.localStorage.setItem("ai-archive-theme", theme);
-  }, [theme]);
+    void client.setWindowTheme(theme === "light").catch(() => {});
+  }, [client, theme]);
 
   // Новая тема раскрывается кругом от кнопки, если браузер умеет View Transitions
   const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -253,6 +278,16 @@ export function App() {
       root.setAttribute("data-theme", next);
     });
   };
+
+  useEffect(() => {
+    void client.geminiSetView(geminiOriginal, geminiNav).catch(() => {});
+  }, [client, geminiOriginal, geminiNav]);
+
+  useEffect(() => {
+    if (!geminiNotice) return;
+    const id = window.setTimeout(() => setGeminiNotice(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [geminiNotice]);
 
   const refreshLists = useCallback(async () => {
     try {
@@ -764,6 +799,109 @@ export function App() {
     [client],
   );
 
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    client
+      .onGeminiPaneEvent((evt) => {
+        if (evt.kind === "state") {
+          setGeminiPage({ host: evt.host, chatId: evt.chat_id });
+        } else if (evt.kind === "chat_missing") {
+          setContinuedMissing(true);
+        } else if (evt.kind === "sign_in_needed") {
+          setGeminiNotice("Войдите в Google, и чат откроется");
+        } else {
+          setErrorMsg(evt.message);
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [client]);
+
+  const showGemini = (request: GeminiPaneRequest) => {
+    if (!client.hasGeminiPane) {
+      window.open(
+        `https://gemini.google.com/app${request.externalId ? `/${request.externalId}` : ""}`,
+        "_blank",
+        "noopener",
+      );
+      return;
+    }
+    goHome();
+    setContinuedChat(null);
+    setContinuedMissing(false);
+    setGeminiRequest(request);
+    setActiveTab("gemini");
+  };
+
+  const copyContext = async (chat: ChatDocument) => {
+    await navigator.clipboard.writeText(chatAsContext(chat));
+    setGeminiNotice("Контекст скопирован: вставьте его через Ctrl+V");
+  };
+
+  const newGeminiChatWithContext = async (chat: ChatDocument) => {
+    try {
+      await copyContext(chat);
+      showGemini({ newChat: true });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /** Opens the same chat in Gemini. Text already typed here goes along on the clipboard. */
+  const continueInGemini = async (chat: ChatDocument) => {
+    const draft = composerText.trim();
+    try {
+      if (draft) {
+        await navigator.clipboard.writeText(draft);
+        setComposerText("");
+        setGeminiNotice("Текст скопирован: вставьте его через Ctrl+V");
+      }
+      showGemini({
+        externalId: geminiChatId(chat),
+        accountId: extractChatMetadataAccount(chat.metadata).account_id,
+      });
+      setContinuedChat(chat);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const copyContextForGemini = async (chatId: string) => {
+    setPickingContext(false);
+    setSearchModalOpen(false);
+    try {
+      await copyContext((await client.getChat(chatId)).chat);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveGeminiChat = async (thenShowGraph: boolean) => {
+    setGeminiSaving(true);
+    setGeminiNotice("Сохраняю…");
+    try {
+      const saved = await client.geminiSave();
+      setGeminiNotice(saved.changed ? "Сохранено в архив" : "В архиве уже свежая версия");
+      if (thenShowGraph) {
+        await openChat(saved.chat_id);
+        setActiveTab("graph");
+      }
+    } catch (err) {
+      setGeminiNotice(null);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGeminiSaving(false);
+    }
+  };
+
   const handleAnnotationSaved = useCallback(
     (ann: ChatAnnotation) => {
       setActiveChatData((prev) => (prev ? { ...prev, annotation: ann } : prev));
@@ -973,6 +1111,11 @@ export function App() {
     aiBatchTag === null &&
     !aiStreaming;
 
+  const isGeminiSignIn =
+    activeTab === "gemini" &&
+    geminiPage.host !== null &&
+    geminiPage.host !== "gemini.google.com";
+
   const activeTitle =
     activeTab !== "chats"
       ? VIEW_TABS.find((t) => t.id === activeTab)?.label ?? ""
@@ -1070,7 +1213,8 @@ export function App() {
               type="button"
               className={`gem-nav-item ${activeTab === id ? "active" : ""}`}
               onClick={() => {
-                setActiveTab((t) => (t === id ? "chats" : id));
+                if (id === "gemini" && activeTab !== "gemini") showGemini({});
+                else setActiveTab((t) => (t === id ? "chats" : id));
                 setMobileSidebarOpen(false);
               }}
               title={label}
@@ -1398,6 +1542,16 @@ export function App() {
               </button>
             )}
             {activeTitle && <span className="gem-topbar-title">{activeTitle}</span>}
+            {isGeminiSignIn && (
+              <span className="gem-model-badge" title="Адрес открытой страницы">
+                {geminiPage.host}
+              </span>
+            )}
+            {activeTab === "gemini" && geminiNotice && (
+              <span className="gem-topbar-notice" role="status">
+                {geminiNotice}
+              </span>
+            )}
             {activeTab === "chats" && activeChatData?.chat.model && (
               <span className="gem-model-badge">{activeChatData.chat.model}</span>
             )}
@@ -1417,8 +1571,74 @@ export function App() {
             >
               <Search size={18} />
             </button>
+            {activeTab === "gemini" && (
+              <>
+                <button
+                  type="button"
+                  className="gem-icon-btn"
+                  onClick={() => showGemini({ newChat: true })}
+                  title="Новый чат Gemini"
+                >
+                  <SquarePen size={18} />
+                </button>
+                <button
+                  type="button"
+                  className={`gem-icon-btn ${geminiNav ? "active" : ""}`}
+                  onClick={() => setGeminiNav((v) => !v)}
+                  title="Меню и список чатов Gemini"
+                >
+                  <PanelLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="gem-icon-btn"
+                  onClick={() => {
+                    setPickingContext(true);
+                    setSearchModalOpen(true);
+                  }}
+                  title="Взять контекст: скопировать чат из архива"
+                >
+                  <Quote size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="gem-icon-btn"
+                  disabled={!geminiPage.chatId || geminiSaving}
+                  onClick={() => void saveGeminiChat(false)}
+                  title="Сохранить чат в архив"
+                >
+                  <Save size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="gem-icon-btn"
+                  disabled={!geminiPage.chatId || geminiSaving}
+                  onClick={() => void saveGeminiChat(true)}
+                  title="Сохранить и открыть в графе"
+                >
+                  <Network size={18} />
+                </button>
+                <button
+                  type="button"
+                  className={`gem-icon-btn ${geminiOriginal ? "active" : ""}`}
+                  onClick={() => setGeminiOriginal((v) => !v)}
+                  title={geminiOriginal ? "Вернуть оформление Connectome" : "Оригинальный вид Gemini"}
+                >
+                  <Palette size={18} />
+                </button>
+                <span className="gem-topbar-divider" aria-hidden="true" />
+              </>
+            )}
             {activeTab === "chats" && activeChatData && (
               <>
+                <button
+                  type="button"
+                  className="gem-icon-btn"
+                  onClick={() => void newGeminiChatWithContext(activeChatData.chat)}
+                  title="Новый чат Gemini с этим контекстом (копируется в буфер)"
+                >
+                  <MessageSquarePlus size={18} />
+                </button>
                 <div className="gem-info-anchor" ref={chatInfoRef}>
                   <button
                     type="button"
@@ -1678,6 +1898,29 @@ export function App() {
           </div>
         )}
 
+        {activeTab === "gemini" && continuedMissing && continuedChat && (
+          <div className="gem-inline-notice" role="status">
+            <span>
+              Чат «{continuedChat.title}» не найден в этом аккаунте Gemini. Возможно, он удалён.
+              Копия в архиве цела.
+            </span>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => void openChat(continuedChat.id)}
+            >
+              Открыть копию
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void newGeminiChatWithContext(continuedChat)}
+            >
+              Новый чат с контекстом
+            </button>
+          </div>
+        )}
+
         {(syncing || syncProgress) && (
           <div className="gem-sync-toast">
             <SyncProgressPanel
@@ -1691,7 +1934,22 @@ export function App() {
         )}
 
         <main className="gem-workspace">
-          {activeTab === "graph" ? (
+          {activeTab === "gemini" ? (
+            <GeminiPane
+              client={client}
+              request={geminiRequest}
+              light={theme === "light"}
+              covered={
+                searchModalOpen ||
+                showSettings ||
+                showAccountsHealth ||
+                authPromptOpen ||
+                accountMenuOpen ||
+                mobileSidebarOpen
+              }
+              onError={setErrorMsg}
+            />
+          ) : activeTab === "graph" ? (
             <GraphView
               client={client}
               theme={theme}
@@ -1899,23 +2157,40 @@ export function App() {
                     </button>
 
                     {activeChatData ? (
-                      <button
-                        type="button"
-                        className={`gem-composer-pill-toggle ${chatComposerMode === "ai" ? "active" : ""}`}
-                        onClick={() =>
-                          setChatComposerMode((m) => (m === "ai" ? "note" : "ai"))
-                        }
-                        title="Переключить: ответ AI (с авто-форком) или заметка"
-                      >
-                        <Sparkles size={13} />
-                        <span>
-                          {chatComposerMode === "ai"
-                            ? activeChatData.chat.provider === "connectome"
-                              ? "Ответить AI"
-                              : "AI (авто-Fork)"
-                            : "Заметка"}
-                        </span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className={`gem-composer-pill-toggle ${chatComposerMode === "ai" ? "active" : ""}`}
+                          onClick={() =>
+                            setChatComposerMode((m) => (m === "ai" ? "note" : "ai"))
+                          }
+                          title="Переключить: ответ AI (с авто-форком) или заметка"
+                        >
+                          <Sparkles size={13} />
+                          <span>
+                            {chatComposerMode === "ai"
+                              ? activeChatData.chat.provider === "connectome"
+                                ? "Ответить AI"
+                                : "AI (авто-Fork)"
+                              : "Заметка"}
+                          </span>
+                        </button>
+                        {geminiChatId(activeChatData.chat) && (
+                          <button
+                            type="button"
+                            className="gem-composer-gemini-btn"
+                            onClick={() => void continueInGemini(activeChatData.chat)}
+                            title={
+                              composerText.trim()
+                                ? "Открыть этот чат в Gemini; набранный текст скопируется"
+                                : "Открыть этот же чат в Gemini"
+                            }
+                          >
+                            <GeminiSparkle size={14} />
+                            <span>Продолжить в Gemini</span>
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <>
                         <select
@@ -2048,11 +2323,15 @@ export function App() {
         accounts={accounts}
         accountCatalog={accountCatalog}
         initialTag={searchTag}
+        hint={pickingContext ? "Выберите чат: он скопируется как контекст для Gemini" : undefined}
         onClose={() => {
           setSearchModalOpen(false);
           setSearchTag(null);
+          setPickingContext(false);
         }}
-        onSelectChat={(chatId) => void openChat(chatId)}
+        onSelectChat={(chatId) =>
+          void (pickingContext ? copyContextForGemini(chatId) : openChat(chatId))
+        }
       />
 
       {showSettings && (

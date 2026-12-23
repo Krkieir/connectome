@@ -31,6 +31,11 @@ import type {
   ExtractPassportsReport,
   GeminiAuthStatus,
   GeminiSyncProgress,
+  GeminiPaneBounds,
+  GeminiPaneDecor,
+  GeminiPaneEvent,
+  GeminiPaneRequest,
+  GeminiSaveResult,
   GetChatResponse,
   GoogleAccountSummary,
   GraphData,
@@ -90,6 +95,21 @@ export interface ApiClient {
   onArchiveUpdated(handler: (event: IndexUpdateEvent) => void): Promise<() => void>;
   getGeminiAuthStatus(): Promise<GeminiAuthStatus>;
   openGeminiLogin(accountId?: string): Promise<void>;
+  /** Whether Gemini can be shown inside the app; a browser can only open it in a new tab. */
+  readonly hasGeminiPane: boolean;
+  geminiOpen(
+    request: GeminiPaneRequest,
+    light: boolean,
+    bounds: GeminiPaneBounds,
+    decor: GeminiPaneDecor,
+  ): Promise<void>;
+  geminiSetBounds(bounds: GeminiPaneBounds): Promise<void>;
+  geminiSetCovered(covered: boolean): Promise<void>;
+  geminiSetView(original: boolean, showNav: boolean): Promise<void>;
+  geminiLeave(): Promise<void>;
+  geminiSave(): Promise<GeminiSaveResult>;
+  onGeminiPaneEvent(handler: (event: GeminiPaneEvent) => void): Promise<() => void>;
+  setWindowTheme(light: boolean): Promise<void>;
   setGeminiManualCookies(
     cookieHeader: string,
     label?: string,
@@ -329,6 +349,52 @@ export class TauriApiClient implements ApiClient {
 
   openGeminiLogin(accountId?: string): Promise<void> {
     return invoke<void>("open_gemini_login", { accountId: accountId ?? null });
+  }
+
+  readonly hasGeminiPane = true;
+
+  geminiOpen(
+    request: GeminiPaneRequest,
+    light: boolean,
+    bounds: GeminiPaneBounds,
+    decor: GeminiPaneDecor,
+  ): Promise<void> {
+    return invoke<void>("gemini_open", {
+      externalId: request.externalId ?? null,
+      newChat: request.newChat ?? false,
+      accountId: request.accountId ?? null,
+      light,
+      bounds,
+      decor,
+    });
+  }
+
+  geminiSetBounds(bounds: GeminiPaneBounds): Promise<void> {
+    return invoke<void>("gemini_set_bounds", { bounds });
+  }
+
+  geminiSetCovered(covered: boolean): Promise<void> {
+    return invoke<void>("gemini_set_covered", { covered });
+  }
+
+  geminiSetView(original: boolean, showNav: boolean): Promise<void> {
+    return invoke<void>("gemini_set_view", { original, showNav });
+  }
+
+  geminiLeave(): Promise<void> {
+    return invoke<void>("gemini_leave");
+  }
+
+  geminiSave(): Promise<GeminiSaveResult> {
+    return invoke<GeminiSaveResult>("gemini_save");
+  }
+
+  onGeminiPaneEvent(handler: (event: GeminiPaneEvent) => void): Promise<() => void> {
+    return listen<GeminiPaneEvent>("gemini-pane", (e) => handler(e.payload));
+  }
+
+  setWindowTheme(light: boolean): Promise<void> {
+    return invoke<void>("set_window_theme", { light });
   }
 
   setGeminiManualCookies(
@@ -960,6 +1026,26 @@ export class HttpApiClient implements ApiClient {
 
   getGeminiAuthStatus(): Promise<GeminiAuthStatus> {
     return this.request<GeminiAuthStatus>("/api/v1/sync/gemini/auth");
+  }
+
+  readonly hasGeminiPane = false;
+
+  geminiOpen(): Promise<void> {
+    return Promise.reject(new Error("Встроенный Gemini доступен только в десктопном приложении"));
+  }
+
+  async geminiSetBounds(): Promise<void> {}
+  async geminiSetCovered(): Promise<void> {}
+  async geminiSetView(): Promise<void> {}
+  async geminiLeave(): Promise<void> {}
+  async setWindowTheme(): Promise<void> {}
+
+  geminiSave(): Promise<GeminiSaveResult> {
+    return Promise.reject(new Error("Сохранение из окна Gemini доступно только в десктопном приложении"));
+  }
+
+  async onGeminiPaneEvent(): Promise<() => void> {
+    return () => {};
   }
 
   openGeminiLogin(_accountId?: string): Promise<void> {

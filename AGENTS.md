@@ -43,7 +43,7 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 - `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` (`run_stdio_loop` in `lib.rs`, CLI in `main.rs`, `--allow-write`).
 - `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,sync}.rs`), Bearer/`?token=` auth (`auth.rs`), `rust-embed` UI (`assets.rs`).
 - `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`.
-- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`).
+- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`, embedded Gemini page in `gemini_pane.{rs,js,css}`).
 - `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/gemini.ts`, `utils/batchexecute.ts`, CLI `index.ts`).
 
 ## Documentation Index (Progressive Disclosure)
@@ -68,6 +68,7 @@ Read only what matches your task:
 - **`connectome-mcp` stdout is protocol-only:** log strictly to `stderr` (`tracing_subscriber` writer), never `println!` to `stdout`.
 - **`apps/desktop/tauri.conf.json` CWD:** `beforeDevCommand`/`beforeBuildCommand` run `npm --prefix ui ...`, which assumes `apps/` as working directory (`../ui/dist` is relative to `apps/desktop/`).
 - **Resilient Gemini/MyActivity parsing:** update positional indices in `GeminiIndexMap` rather than hardcoding offsets; never panic or drop data on unexpected payloads—log and store fragments in `ChatDocument.unknown_blocks`.
+- **Embedded Gemini page is untrusted:** it is a child webview of window `main`, so `capabilities/` entries for `main` would cover it if they had `remote` URLs: never add them. The skin only styles; it must not type into or submit the conversation. The webview is above all HTML, so any new dialog or menu over the workspace must be added to `covered` in `App.tsx`. With it open, `get_webview_window("main")` returns `None`: use `get_window`/`get_webview`.
 - **Generated / locked paths:** do NOT hand-edit `apps/desktop/gen/schemas/`, `Cargo.lock` (except via Cargo), `apps/ui/dist/`, or `extractors/bulk-cdp/dist/`.
 
 ## Boundaries (`Always` / `Ask first` / `Never`)

@@ -247,6 +247,40 @@ export interface GoogleAccountSummary {
   updated_at: string;
 }
 
+// Gemini pane of the desktop app; mirrors `apps/desktop/src/gemini_pane.rs`.
+
+/** What to show when the pane opens. With neither field set it stays where the user left it. */
+export interface GeminiPaneRequest {
+  externalId?: string | null;
+  accountId?: string | null;
+  newChat?: boolean;
+}
+
+/** Physical pixels relative to the window's client area. */
+export interface GeminiPaneBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** `data:image/...` URIs. */
+export interface GeminiPaneDecor {
+  brain_dark: string;
+  brain_light: string;
+}
+
+export type GeminiPaneEvent =
+  | { kind: "state"; host: string | null; chat_id: string | null }
+  | { kind: "error"; message: string }
+  | { kind: "chat_missing"; external_id: string }
+  | { kind: "sign_in_needed" };
+
+export interface GeminiSaveResult {
+  chat_id: string;
+  changed: boolean;
+}
+
 export type SyncMode = "smart" | "check_updates" | "full";
 export type SyncSource = "all" | "gemini" | "myactivity";
 

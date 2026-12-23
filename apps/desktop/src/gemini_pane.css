@@ -1,0 +1,108 @@
+/* Connectome skin for gemini.google.com, off while <html data-connectome-original>.
+   Values mirror apps/ui/src/styles.css and theme/shell.css. If Google renames a selector or
+   token, that part simply falls back to Gemini's own look. */
+html:not([data-connectome-original]) {
+  body.theme-host {
+    --gem-sys-color--surface: #0f1011;
+    --gem-sys-color--surface-container-lowest: #0b0c0d;
+    --gem-sys-color--surface-container-low: #141516;
+    --gem-sys-color--surface-container: #1a1b1d;
+    --gem-sys-color--surface-container-high: #242528;
+    --gem-sys-color--surface-container-highest: #303236;
+    --gem-sys-color--surface-variant: #424448;
+    --gem-sys-color--on-surface: #e6e7e8;
+    --gem-sys-color--on-surface-variant: #afb1b4;
+    --gem-sys-color--on-surface-low: #86888c;
+    --gem-sys-color--primary: #f1f2f3;
+    --gem-sys-color--on-primary: #111213;
+    --gem-sys-color--primary-container: #37393d;
+    --gem-sys-color--on-primary-container: #ffffff;
+    --gem-sys-color--secondary-container: #2b2d30;
+    --gem-sys-color--on-secondary-container: #eeeff0;
+    --gem-sys-color--outline: #6d6f73;
+    --gem-sys-color--outline-variant: #292a2d;
+    --bard-color-sidenav-background-desktop: #0f1011;
+    --bard-color-synthetic--chat-window-surface: #0f1011;
+    --ct-title: #ffffff;
+    --ct-shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --ct-brain: var(--ct-brain-dark);
+    background: var(--gem-sys-color--surface) !important;
+  }
+  body.theme-host.light-theme {
+    --gem-sys-color--surface: #fafafa;
+    --gem-sys-color--surface-container-lowest: #ffffff;
+    --gem-sys-color--surface-container-low: #f4f4f5;
+    --gem-sys-color--surface-container: #eeeeef;
+    --gem-sys-color--surface-container-high: #e4e4e6;
+    --gem-sys-color--surface-container-highest: #d7d8da;
+    --gem-sys-color--surface-variant: #cfd0d2;
+    --gem-sys-color--on-surface: #222325;
+    --gem-sys-color--on-surface-variant: #4c4e51;
+    --gem-sys-color--on-surface-low: #696b6f;
+    --gem-sys-color--primary: #232426;
+    --gem-sys-color--on-primary: #ffffff;
+    --gem-sys-color--primary-container: #d5d6d8;
+    --gem-sys-color--on-primary-container: #111213;
+    --gem-sys-color--secondary-container: #dfe0e1;
+    --gem-sys-color--on-secondary-container: #222325;
+    --gem-sys-color--outline: #7d7f83;
+    --gem-sys-color--outline-variant: #dcdddf;
+    --bard-color-sidenav-background-desktop: #fafafa;
+    --bard-color-synthetic--chat-window-surface: #fafafa;
+    --ct-title: #0b0c0d;
+    --ct-shadow: 0 18px 44px rgba(20, 21, 22, 0.13), 0 2px 6px rgba(20, 21, 22, 0.07);
+    --ct-brain: var(--ct-brain-light);
+  }
+
+  /* Promos, and the navigation Connectome already provides. */
+  chat-loading-animation,
+  chat-app-banners,
+  chat-app-announcement-banners,
+  desktop-get-app-button,
+  .signed-out-buttons .gem-button-type-tonal { display: none !important; }
+  &:not([data-connectome-nav]) {
+    bard-sidenav, .side-nav-menu-button { display: none !important; }
+  }
+  .signed-out-buttons .gem-button-type-accent button {
+    background: var(--gem-sys-color--primary) !important;
+    color: var(--gem-sys-color--on-primary) !important;
+    border-radius: 10px !important;
+  }
+  bard-sidenav { background: var(--gem-sys-color--surface) !important; }
+  /* Signed-out visitors keep Google's sign-in button. */
+  body:not(.viewer-signed-out) .boqOnegoogleliteOgbOneGoogleBar { display: none !important; }
+
+  /* Start screen: the brain of Connectome's home instead of Gemini's coloured glow. */
+  .lm-glow { display: none !important; }
+  body.zero-state-theme bard-sidenav-content {
+    isolation: isolate;
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 calc(50% + 70px);
+      z-index: -1;
+      pointer-events: none;
+      background: var(--ct-brain) center / contain no-repeat;
+    }
+  }
+
+  /* Narrow pages keep the input at the bottom and the greeting higher up. */
+  @media (max-width: 960px) {
+    body.zero-state-theme bard-sidenav-content::before { bottom: calc(50% + 100px); }
+  }
+
+  .greeting-headline {
+    font-size: clamp(1.75rem, 3.6vw, 2.6rem) !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.04em !important;
+    line-height: 1.06 !important;
+    color: var(--ct-title) !important;
+  }
+  .greeting-cta-wrapper { display: none !important; }
+  input-area-v2 {
+    background: var(--gem-sys-color--surface-container) !important;
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 14%, transparent) !important;
+    border-radius: 20px !important;
+    box-shadow: var(--ct-shadow) !important;
+  }
+}
