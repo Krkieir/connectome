@@ -6,6 +6,7 @@
 pub const SCHEMA_SQL: &str = include_str!("../schema.sql");
 
 pub mod antigravity_reader;
+pub mod archive_sync;
 pub mod db;
 pub mod embeddings;
 pub mod error;
@@ -18,6 +19,13 @@ pub mod sync;
 pub mod watcher;
 
 pub use antigravity_reader::read_antigravity_summaries_readonly;
+pub use archive_sync::{
+    ArchivePassportFile, ArchiveProjectFile, CURRENT_PASSPORT_FILE_SCHEMA,
+    CURRENT_PROJECT_FILE_SCHEMA, ContoursSyncReport, ensure_contours_layout,
+    export_all_contours_to_archive, export_chat_passport_and_links_to_archive,
+    export_project_to_archive, list_chat_project_links, remove_project_from_archive,
+    sync_contours_from_archive_tx,
+};
 pub use db::{
     AccountFilterOption, ChatSummaryItem, ChatSyncMarker, INDEX_SCHEMA_VERSION, IndexDb,
     IndexStats, TagCount, normalize_yo,

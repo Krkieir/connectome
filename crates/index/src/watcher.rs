@@ -76,6 +76,14 @@ impl ArchiveWatcher {
             &store.root().join("annotations"),
             RecursiveMode::NonRecursive,
         )?;
+        let projects_dir = store.root().join("projects");
+        if projects_dir.exists() {
+            watcher.watch(&projects_dir, RecursiveMode::NonRecursive)?;
+        }
+        let passports_dir = store.root().join("passports");
+        if passports_dir.exists() {
+            watcher.watch(&passports_dir, RecursiveMode::NonRecursive)?;
+        }
 
         let join_handle = tokio::spawn(async move {
             loop {

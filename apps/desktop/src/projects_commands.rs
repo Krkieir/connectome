@@ -6,8 +6,10 @@ use connectome_ai::{
 use connectome_index::{
     ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
     ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
-    delete_project, get_chat_project_context, get_project, list_inbox_chats, list_project_chats,
-    list_projects, merge_projects, pin_chat_to_project, unpin_chat_from_project, update_project,
+    delete_project, export_all_contours_to_archive, export_chat_passport_and_links_to_archive,
+    export_project_to_archive, get_chat_project_context, get_project, list_inbox_chats,
+    list_project_chats, list_projects, merge_projects, pin_chat_to_project,
+    remove_project_from_archive, unpin_chat_from_project, update_project,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -72,10 +74,19 @@ pub async fn create_project_cmd(
     input: CreateProjectInput,
     state: State<'_, AppState>,
 ) -> Result<Project, String> {
-    let db = state.runtime.read().await.db.clone();
-    tokio::task::spawn_blocking(move || create_project(&db, &input).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    tokio::task::spawn_blocking(move || {
+        let p = create_project(&db, &input).map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &p.id);
+        }
+        Ok(p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -84,18 +95,37 @@ pub async fn update_project_cmd(
     input: UpdateProjectInput,
     state: State<'_, AppState>,
 ) -> Result<Project, String> {
-    let db = state.runtime.read().await.db.clone();
-    tokio::task::spawn_blocking(move || update_project(&db, &id, &input).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    tokio::task::spawn_blocking(move || {
+        let p = update_project(&db, &id, &input).map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &p.id);
+        }
+        Ok(p)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn delete_project_cmd(id: String, state: State<'_, AppState>) -> Result<bool, String> {
-    let db = state.runtime.read().await.db.clone();
-    tokio::task::spawn_blocking(move || delete_project(&db, &id).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    tokio::task::spawn_blocking(move || {
+        let ok = delete_project(&db, &id).map_err(|e| e.to_string())?;
+        if ok && let Some(ref s) = store {
+            let _ = remove_project_from_archive(s, &id);
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok(ok)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -104,9 +134,17 @@ pub async fn merge_projects_cmd(
     target_id: String,
     state: State<'_, AppState>,
 ) -> Result<ProjectSummary, String> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     tokio::task::spawn_blocking(move || {
-        merge_projects(&db, &source_id, &target_id).map_err(|e| e.to_string())
+        let m = merge_projects(&db, &source_id, &target_id).map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = remove_project_from_archive(s, &source_id);
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok(m)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -134,11 +172,14 @@ pub async fn pin_chat_to_project_cmd(
     replace_primary: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ChatProjectLink, String> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let role = role.unwrap_or(ProjectLinkRole::Primary);
     let replace_primary = replace_primary.unwrap_or(true);
     tokio::task::spawn_blocking(move || {
-        pin_chat_to_project(
+        let l = pin_chat_to_project(
             &db,
             &project_id,
             &chat_id,
@@ -146,7 +187,12 @@ pub async fn pin_chat_to_project_cmd(
             context_note.as_deref(),
             replace_primary,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &project_id);
+            let _ = export_chat_passport_and_links_to_archive(&db, s, &chat_id);
+        }
+        Ok(l)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -158,9 +204,17 @@ pub async fn unpin_chat_from_project_cmd(
     chat_id: String,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     tokio::task::spawn_blocking(move || {
-        unpin_chat_from_project(&db, &project_id, &chat_id).map_err(|e| e.to_string())
+        let ok = unpin_chat_from_project(&db, &project_id, &chat_id).map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &project_id);
+            let _ = export_chat_passport_and_links_to_archive(&db, s, &chat_id);
+        }
+        Ok(ok)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -189,15 +243,24 @@ pub async fn ai_extract_passports_cmd(
     state: State<'_, AppState>,
 ) -> Result<ExtractPassportsReport, String> {
     let cfg = load_ai_config(&state).await?;
-    let db = state.runtime.read().await.db.clone();
-    extract_chat_passports(&cfg, &db, force.unwrap_or(false), |processed, total| {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let report = extract_chat_passports(&cfg, &db, force.unwrap_or(false), |processed, total| {
         let _ = app.emit(
             "ai-passports-progress",
             PassportsProgressPayload { processed, total },
         );
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if let Some(ref s) = store {
+        let db_e = db.clone();
+        let s_e = s.clone();
+        let _ = tokio::task::spawn_blocking(move || export_all_contours_to_archive(&db_e, &s_e)).await;
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -217,9 +280,16 @@ pub async fn ai_synthesize_projects_apply_cmd(
     req: ApplySynthesisRequest,
     state: State<'_, AppState>,
 ) -> Result<ApplySynthesisReport, String> {
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     tokio::task::spawn_blocking(move || {
-        apply_project_synthesis(&db, &req).map_err(|e| e.to_string())
+        let r = apply_project_synthesis(&db, &req).map_err(|e| e.to_string())?;
+        if let Some(ref s) = store {
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok(r)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -231,8 +301,21 @@ pub async fn ai_route_chat_to_project_cmd(
     state: State<'_, AppState>,
 ) -> Result<RouteChatResult, String> {
     let cfg = load_ai_config(&state).await?;
-    let db = state.runtime.read().await.db.clone();
-    route_chat_to_project(&cfg, &db, &chat_id)
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let res = route_chat_to_project(&cfg, &db, &chat_id)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(ref s) = store {
+        let cid = chat_id.clone();
+        let db_e = db.clone();
+        let s_e = s.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = export_chat_passport_and_links_to_archive(&db_e, &s_e, &cid);
+        })
+        .await;
+    }
+    Ok(res)
 }

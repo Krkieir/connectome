@@ -14,8 +14,10 @@ use connectome_ai::{
 use connectome_index::{
     ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
     ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
-    delete_project, get_chat_project_context, get_project, list_inbox_chats, list_project_chats,
-    list_projects, merge_projects, pin_chat_to_project, unpin_chat_from_project, update_project,
+    delete_project, export_all_contours_to_archive, export_chat_passport_and_links_to_archive,
+    export_project_to_archive, get_chat_project_context, get_project, list_inbox_chats,
+    list_project_chats, list_projects, merge_projects, pin_chat_to_project,
+    remove_project_from_archive, unpin_chat_from_project, update_project,
 };
 use futures_util::stream::Stream;
 use serde::Deserialize;
@@ -107,11 +109,20 @@ pub async fn create_project_route(
     State(state): State<AppState>,
     Json(input): Json<CreateProjectInput>,
 ) -> ApiResult<Project> {
-    let db = state.runtime.read().await.db.clone();
-    let proj = tokio::task::spawn_blocking(move || create_project(&db, &input))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let proj = tokio::task::spawn_blocking(move || {
+        let p = create_project(&db, &input)?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &p.id);
+        }
+        Ok::<_, connectome_index::IndexError>(p)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(proj))
 }
 
@@ -120,11 +131,20 @@ pub async fn update_project_route(
     Path(id): Path<String>,
     Json(input): Json<UpdateProjectInput>,
 ) -> ApiResult<Project> {
-    let db = state.runtime.read().await.db.clone();
-    let proj = tokio::task::spawn_blocking(move || update_project(&db, &id, &input))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let proj = tokio::task::spawn_blocking(move || {
+        let p = update_project(&db, &id, &input)?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &p.id);
+        }
+        Ok::<_, connectome_index::IndexError>(p)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(proj))
 }
 
@@ -132,11 +152,21 @@ pub async fn delete_project_route(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<DeleteProjectResponse> {
-    let db = state.runtime.read().await.db.clone();
-    let deleted = tokio::task::spawn_blocking(move || delete_project(&db, &id))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let deleted = tokio::task::spawn_blocking(move || {
+        let ok = delete_project(&db, &id)?;
+        if ok && let Some(ref s) = store {
+            let _ = remove_project_from_archive(s, &id);
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok::<_, connectome_index::IndexError>(ok)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(DeleteProjectResponse { deleted }))
 }
 
@@ -144,12 +174,21 @@ pub async fn merge_projects_route(
     State(state): State<AppState>,
     Json(req): Json<MergeProjectsRequest>,
 ) -> ApiResult<ProjectSummary> {
-    let db = state.runtime.read().await.db.clone();
-    let merged =
-        tokio::task::spawn_blocking(move || merge_projects(&db, &req.source_id, &req.target_id))
-            .await
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let merged = tokio::task::spawn_blocking(move || {
+        let m = merge_projects(&db, &req.source_id, &req.target_id)?;
+        if let Some(ref s) = store {
+            let _ = remove_project_from_archive(s, &req.source_id);
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok::<_, connectome_index::IndexError>(m)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(merged))
 }
 
@@ -195,16 +234,24 @@ pub async fn pin_chat_to_project_route(
         context_note: None,
         replace_primary: true,
     });
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let link = tokio::task::spawn_blocking(move || {
-        pin_chat_to_project(
+        let l = pin_chat_to_project(
             &db,
             &id,
             &chat_id,
             req.role,
             req.context_note.as_deref(),
             req.replace_primary,
-        )
+        )?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &id);
+            let _ = export_chat_passport_and_links_to_archive(&db, s, &chat_id);
+        }
+        Ok::<_, connectome_index::IndexError>(l)
     })
     .await
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -216,11 +263,21 @@ pub async fn unpin_chat_from_project_route(
     State(state): State<AppState>,
     Path((id, chat_id)): Path<(String, String)>,
 ) -> ApiResult<DeleteProjectResponse> {
-    let db = state.runtime.read().await.db.clone();
-    let deleted = tokio::task::spawn_blocking(move || unpin_chat_from_project(&db, &id, &chat_id))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let deleted = tokio::task::spawn_blocking(move || {
+        let ok = unpin_chat_from_project(&db, &id, &chat_id)?;
+        if let Some(ref s) = store {
+            let _ = export_project_to_archive(&db, s, &id);
+            let _ = export_chat_passport_and_links_to_archive(&db, s, &chat_id);
+        }
+        Ok::<_, connectome_index::IndexError>(ok)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(DeleteProjectResponse { deleted }))
 }
 
@@ -247,7 +304,10 @@ pub async fn ai_extract_passports_sse(
 > {
     let force = body.map(|Json(r)| r.force).unwrap_or(false);
     let cfg = load_ai_config(&state).await?;
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let (tx, mut rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
@@ -264,6 +324,14 @@ pub async fn ai_extract_passports_sse(
 
         match res {
             Ok(report) => {
+                if let Some(ref s) = store {
+                    let db_e = db.clone();
+                    let s_e = s.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = export_all_contours_to_archive(&db_e, &s_e);
+                    })
+                    .await;
+                }
                 if let Ok(json) = serde_json::to_string(&report) {
                     let _ = tx.send(Ok(Event::default().event("done").data(json))).await;
                 }
@@ -296,11 +364,20 @@ pub async fn ai_synthesize_projects_apply(
     State(state): State<AppState>,
     Json(req): Json<ApplySynthesisRequest>,
 ) -> ApiResult<ApplySynthesisReport> {
-    let db = state.runtime.read().await.db.clone();
-    let report = tokio::task::spawn_blocking(move || apply_project_synthesis(&db, &req))
-        .await
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
+    let report = tokio::task::spawn_blocking(move || {
+        let r = apply_project_synthesis(&db, &req)?;
+        if let Some(ref s) = store {
+            let _ = export_all_contours_to_archive(&db, s);
+        }
+        Ok::<_, connectome_ai::AiError>(r)
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(report))
 }
 
@@ -309,9 +386,21 @@ pub async fn ai_route_chat_to_project(
     Path(chat_id): Path<String>,
 ) -> ApiResult<RouteChatResult> {
     let cfg = load_ai_config(&state).await?;
-    let db = state.runtime.read().await.db.clone();
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        (rt.db.clone(), rt.store.clone())
+    };
     let res = route_chat_to_project(&cfg, &db, &chat_id)
         .await
         .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    if let Some(ref s) = store {
+        let cid = chat_id.clone();
+        let db_e = db.clone();
+        let s_e = s.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = export_chat_passport_and_links_to_archive(&db_e, &s_e, &cid);
+        })
+        .await;
+    }
     Ok(Json(res))
 }

@@ -51,6 +51,8 @@ impl ArchiveStore {
     pub fn ensure_layout(&self) -> Result<(), CoreError> {
         fs::create_dir_all(self.root.join("chats"))?;
         fs::create_dir_all(self.root.join("annotations"))?;
+        fs::create_dir_all(self.root.join("projects"))?;
+        fs::create_dir_all(self.root.join("passports"))?;
         fs::create_dir_all(self.root.join("assets/media"))?;
         fs::create_dir_all(self.root.join("assets/vendor"))?;
         fs::create_dir_all(self.root.join("widgets"))?;

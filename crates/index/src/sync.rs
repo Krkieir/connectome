@@ -144,6 +144,9 @@ pub fn sync_from_archive(db: &IndexDb, store: &ArchiveStore) -> Result<SyncRepor
         }
     }
 
+    // 5. File-First contours sync (projects/*.json and passports/*.json) preserving is_manual=1
+    let _contours = crate::archive_sync::sync_contours_from_archive_tx(&tx, store)?;
+
     tx.commit()?;
     Ok(report)
 }
