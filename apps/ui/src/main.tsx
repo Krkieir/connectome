@@ -4,6 +4,7 @@ import "katex/dist/katex.min.css";
 import "highlight.js/styles/github-dark.css";
 import "./assets/fonts/fonts.css";
 import "./styles.css";
+import "./theme/shell.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

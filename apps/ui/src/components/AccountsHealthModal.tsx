@@ -144,7 +144,7 @@ export function AccountsHealthModal({
             <div className="health-list">
               {items.map((item) => {
                 const provLabel = getProviderLabel(item.provider, descriptors);
-                const provColor = getProviderColor(item.provider, descriptors);
+                const provColor = getProviderColor(item.provider);
                 return (
                   <div key={`${item.provider}:${item.id}`} className="health-card">
                     <div className="health-card-top">

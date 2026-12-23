@@ -25,7 +25,8 @@ import type {
 } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
 import { ProviderSelect } from "./ProviderSelect";
-import { getProviderColor } from "../utils/providers";
+import { TONES, type ThemeMode } from "../utils/palette";
+import { getProviderTone } from "../utils/providers";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import { ProjectDetailDrawer } from "./ProjectDetailDrawer";
 import { ProjectSynthesisPreviewModal } from "./ProjectSynthesisPreviewModal";
@@ -49,29 +50,12 @@ const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
   { type: "manual", label: "Ручные" },
 ];
 
-const PALETTE = [
-  "#a8c7fa",
-  "#c58af9",
-  "#81c995",
-  "#f28b82",
-  "#fdd663",
-  "#7fcfff",
-  "#f472b6",
-  "#fa903e",
-  "#34d399",
-  "#8ab4f8",
-];
-
-function providerColor(provider: string): string {
-  return getProviderColor(provider);
-}
-
-function hashColor(key: string): string {
+function hashColor(key: string, tones: readonly string[]): string {
   let h = 0;
   for (let i = 0; i < key.length; i++) {
     h = (h * 31 + key.charCodeAt(i)) | 0;
   }
-  return PALETTE[Math.abs(h) % PALETTE.length];
+  return tones[Math.abs(h) % tones.length];
 }
 
 function computeClusters(
@@ -106,12 +90,14 @@ function computeClusters(
 
 export function GraphView({
   client,
+  theme,
   selectedChatId,
   refreshSignal,
   accounts = [],
   onSelectChat,
 }: {
   client: ApiClient;
+  theme: ThemeMode;
   selectedChatId: string | null;
   refreshSignal: number;
   accounts?: GoogleAccountSummary[];
@@ -238,8 +224,8 @@ export function GraphView({
     const container = containerRef.current;
     if (!container || !rawData) return;
 
-    const isLight =
-      document.documentElement.getAttribute("data-theme") === "light";
+    const isLight = theme === "light";
+    const tones = TONES[theme];
     const isProjectsOverview =
       viewMode === "projects" && !expandedProjectId && !inboxOnly && projectsList.length > 0;
 
@@ -253,16 +239,10 @@ export function GraphView({
         );
         const color =
           p.status === "done"
-            ? isLight
-              ? "#188038"
-              : "#81c995"
+            ? tones[4]
             : p.status === "paused"
-              ? isLight
-                ? "#b55908"
-                : "#fdd663"
-              : isLight
-                ? "#0b57d0"
-                : "#a8c7fa";
+              ? tones[2]
+              : tones[0];
         graph.addNode(p.id, {
           label: `${p.name} (${p.chat_count})`,
           size: baseSize,
@@ -279,7 +259,7 @@ export function GraphView({
           label: `Inbox (${inboxItems.length})`,
           size: 9,
           baseSize: 9,
-          color: isLight ? "#747775" : "#8e918f",
+          color: tones[5],
           x: 0,
           y: 0,
           isInbox: true,
@@ -296,8 +276,8 @@ export function GraphView({
         }
         graph.addEdge(pe.source_project_id, pe.target_project_id, {
           color: isLight
-            ? "rgba(11, 87, 208, 0.36)"
-            : "rgba(168, 199, 250, 0.38)",
+            ? "rgba(34, 35, 37, 0.36)"
+            : "rgba(241, 242, 243, 0.38)",
           size: Math.max(1.0, Math.min(3.2, pe.weight * 3.2)) * edgeScale,
           edgeType: "project_bridge",
         });
@@ -353,11 +333,11 @@ export function GraphView({
           4.5,
           Math.min(16, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.15 + deg * 0.4),
         );
-        let color = providerColor(n.provider);
+        let color = getProviderTone(n.provider, theme);
         if (colorMode === "tag") {
-          color = n.tags[0] ? hashColor(n.tags[0]) : "#8e918f";
+          color = n.tags[0] ? hashColor(n.tags[0], tones) : tones[6];
         } else if (colorMode === "cluster") {
-          color = PALETTE[(clusterMap.get(n.chat_id) ?? 0) % PALETTE.length];
+          color = tones[(clusterMap.get(n.chat_id) ?? 0) % tones.length];
         }
 
         graph.addNode(n.chat_id, {
@@ -376,31 +356,31 @@ export function GraphView({
         const edgeColor =
           e.edge_type === "manual"
             ? isLight
-              ? "rgba(11, 87, 208, 0.78)"
-              : "rgba(168, 199, 250, 0.78)"
+              ? "rgba(34, 35, 37, 0.78)"
+              : "rgba(241, 242, 243, 0.78)"
             : e.edge_type === "same_project"
               ? isLight
-                ? "rgba(11, 87, 208, 0.50)"
-                : "rgba(168, 199, 250, 0.50)"
+                ? "rgba(34, 35, 37, 0.50)"
+                : "rgba(241, 242, 243, 0.50)"
               : e.edge_type === "continuation"
                 ? isLight
-                  ? "rgba(132, 48, 206, 0.65)"
-                  : "rgba(197, 138, 249, 0.68)"
+                  ? "rgba(34, 35, 37, 0.65)"
+                  : "rgba(205, 207, 210, 0.68)"
                 : e.edge_type === "shared_entity"
                   ? isLight
-                    ? "rgba(24, 128, 56, 0.62)"
-                    : "rgba(129, 201, 149, 0.62)"
+                    ? "rgba(34, 35, 37, 0.62)"
+                    : "rgba(150, 152, 156, 0.62)"
                   : e.edge_type === "shared_topic"
                     ? isLight
-                      ? "rgba(116, 119, 117, 0.16)"
-                      : "rgba(142, 145, 143, 0.16)"
+                      ? "rgba(128, 130, 134, 0.16)"
+                      : "rgba(128, 130, 134, 0.16)"
                     : e.edge_type === "tag"
                       ? isLight
-                        ? "rgba(24, 128, 56, 0.45)"
-                        : "rgba(129, 201, 149, 0.45)"
+                        ? "rgba(34, 35, 37, 0.45)"
+                        : "rgba(150, 152, 156, 0.45)"
                       : isLight
-                        ? "rgba(68, 71, 70, 0.22)"
-                        : "rgba(142, 145, 143, 0.25)";
+                        ? "rgba(34, 35, 37, 0.22)"
+                        : "rgba(128, 130, 134, 0.25)";
         const baseEdgeSize =
           e.edge_type === "manual" || e.edge_type === "continuation"
             ? 2.2
@@ -444,12 +424,12 @@ export function GraphView({
     graphRef.current = graph;
 
     // Adaptive density factor: keep nodes crisp at small counts and prevent
-    // heavy overlap when hundreds/thousands of nodes are shown at overview zoom.
+    // heavy overlap (tones merge into blobs) when hundreds/thousands of nodes are shown at overview zoom.
     const nodeCount = Math.max(1, graph.order);
     const adaptiveNodeScale =
       nodeCount <= 30
         ? 1.0
-        : Math.max(0.55, Math.min(1.0, 1.0 - Math.log10(nodeCount / 30) * 0.28));
+        : Math.max(0.42, Math.min(1.0, 1.0 - Math.log10(nodeCount / 30) * 0.55));
 
     // Record rest edge lengths after initial layout for spring physics
     const restLengths = new Map<string, number>();
@@ -483,13 +463,13 @@ export function GraphView({
             res.zIndex = 2;
           } else {
             res.color = isLight
-              ? "rgba(116, 119, 117, 0.22)"
-              : "rgba(142, 145, 143, 0.16)";
+              ? "rgba(128, 130, 134, 0.22)"
+              : "rgba(128, 130, 134, 0.16)";
             res.label = "";
           }
         } else if (selectedChatId && node === selectedChatId) {
           res.highlighted = true;
-          res.color = "#fdd663";
+          res.color = tones[0];
           res.zIndex = 2;
         } else if (base < labelThreshold) {
           res.label = "";
@@ -501,10 +481,10 @@ export function GraphView({
         const hovered = hoveredIdRef.current;
         if (hovered) {
           if (graph.hasExtremity(edge, hovered)) {
-            res.color = isLight ? "#0b57d0" : "#a8c7fa";
+            res.color = tones[0];
             res.zIndex = 2;
           } else {
-            res.color = "rgba(142, 145, 143, 0.05)";
+            res.color = "rgba(128, 130, 134, 0.05)";
           }
         }
         return res;
@@ -724,6 +704,7 @@ export function GraphView({
     tagFilter,
     colorMode,
     selectedChatId,
+    theme,
   ]);
 
   const handleFocusNodeSearch = () => {

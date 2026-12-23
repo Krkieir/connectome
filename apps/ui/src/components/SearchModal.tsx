@@ -14,6 +14,7 @@ import {
   accountsForProviderFilter,
   resolveChatAccountLabel,
 } from "../utils/accounts";
+import { getProviderLabel } from "../utils/providers";
 
 interface SearchModalProps {
   open: boolean;
@@ -21,6 +22,8 @@ interface SearchModalProps {
   tags: TagCount[];
   accounts?: GoogleAccountSummary[];
   accountCatalog?: AccountOption[];
+  /** Тег, с которым окно открывается сразу отфильтрованным */
+  initialTag?: string | null;
   onClose: () => void;
   onSelectChat: (chatId: string) => void;
 }
@@ -31,6 +34,7 @@ export function SearchModal({
   tags,
   accounts = [],
   accountCatalog = [],
+  initialTag = null,
   onClose,
   onSelectChat,
 }: SearchModalProps) {
@@ -54,6 +58,15 @@ export function SearchModal({
     }, 30);
     return () => window.clearTimeout(id);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !initialTag) return;
+    setQueryText("");
+    setProviderFilter("");
+    setAccountFilter("");
+    setTagFilter(initialTag);
+    setFiltersOpen(true);
+  }, [open, initialTag]);
 
   const accountGroups = useMemo(
     () => accountsForProviderFilter(accountCatalog, providerFilter),
@@ -289,7 +302,7 @@ export function SearchModal({
                   <div className="gem-hit-title">
                     <span>{hit.custom_title ?? hit.title}</span>
                     <span className="gem-hit-meta">
-                      <span className="gem-hit-provider">{hit.provider}</span>
+                      <span className="gem-hit-provider">{getProviderLabel(hit.provider)}</span>
                       {accLabel && (
                         <span className="gem-hit-account">{accLabel}</span>
                       )}

@@ -28,6 +28,7 @@ import type {
 } from "../api/types";
 import { AccountSelect } from "./AccountSelect";
 import { ProviderSelect } from "./ProviderSelect";
+import { toneVar } from "../utils/palette";
 import { getProviderColor } from "../utils/providers";
 import {
   accountsForProviderFilter,
@@ -48,32 +49,10 @@ type TimelineMetric = "messages" | "chats" | "chars";
 type ProviderMetric = "chats" | "messages" | "chars";
 type TopChatTab = "messages" | "chars" | "branches" | "media";
 
-const PROVIDER_COLORS: Record<string, string> = {
-  gemini: getProviderColor("gemini"),
-  chatgpt: getProviderColor("chatgpt"),
-  claude: getProviderColor("claude"),
-  deepseek: getProviderColor("deepseek"),
-  perplexity: getProviderColor("perplexity"),
-  connectome: getProviderColor("connectome"),
-  other: getProviderColor("other"),
-};
-
-const MODEL_PALETTE = [
-  "#6ea8fe",
-  "#81c995",
-  "#c58af9",
-  "#fdd663",
-  "#fa903e",
-  "#f28b82",
-  "#78d9ec",
-  "#8e918f",
-];
+/** Соседние слои стопки контрастны друг другу */
+const MODEL_PALETTE = [0, 3, 1, 5, 2, 4, 6].map(toneVar);
 
 const WEEKDAYS_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-
-function providerColor(provider: string): string {
-  return PROVIDER_COLORS[provider.toLowerCase()] ?? "#8e918f";
-}
 
 function formatNum(n: number): string {
   return n.toLocaleString("ru-RU");
@@ -836,7 +815,7 @@ export function StatsView({
                         cy="60"
                         r={radius}
                         fill="none"
-                        stroke={providerColor(p.provider)}
+                        stroke={getProviderColor(p.provider)}
                         strokeWidth="16"
                         strokeDasharray={`${dash} ${circ - dash}`}
                         strokeDashoffset={-offset}
@@ -901,7 +880,7 @@ export function StatsView({
                     >
                       <span
                         className="gem-legend-dot"
-                        style={{ backgroundColor: providerColor(p.provider) }}
+                        style={{ backgroundColor: getProviderColor(p.provider) }}
                       />
                       <span className="gem-legend-name">{p.provider}</span>
                       <span className="gem-legend-val">
@@ -934,14 +913,14 @@ export function StatsView({
                       <span className="gem-hbar-name" title={m.model}>
                         <span
                           className="gem-legend-dot"
-                          style={{ backgroundColor: providerColor(m.provider) }}
+                          style={{ backgroundColor: getProviderColor(m.provider) }}
                         />
                         {m.model}
                       </span>
                       <span className="gem-hbar-val">
                         {m.chats} чат. · {formatCompact(m.messages)} сообщ.
                         {m.thinking_messages > 0 &&
-                          ` · 🧠 ${m.thinking_messages}`}
+                          ` · thinking ${m.thinking_messages}`}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -949,7 +928,7 @@ export function StatsView({
                         className="gem-hbar-fill"
                         style={{
                           width: `${pct}%`,
-                          backgroundColor: providerColor(m.provider),
+                          backgroundColor: getProviderColor(m.provider),
                         }}
                       />
                     </div>
@@ -1169,7 +1148,7 @@ export function StatsView({
                 <span className="gem-top-rank">#{idx + 1}</span>
                 <span
                   className="gem-legend-dot"
-                  style={{ backgroundColor: providerColor(chat.provider) }}
+                  style={{ backgroundColor: getProviderColor(chat.provider) }}
                 />
                 <span className="gem-top-title">
                   {chat.custom_title || chat.title}
@@ -1333,7 +1312,7 @@ export function StatsView({
                   >
                     <span
                       className="gem-legend-dot"
-                      style={{ backgroundColor: providerColor(hub.provider) }}
+                      style={{ backgroundColor: getProviderColor(hub.provider) }}
                     />
                     <span className="gem-top-title">
                       {hub.custom_title || hub.title}

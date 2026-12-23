@@ -1,86 +1,115 @@
-/* Gemini Desktop / Material 3 Design System (extracted from Gemini.exe via REA) */
+/* Палитра: монохромный графит. Акцент — белый в тёмной теме и чернильный в светлой;
+   цвет остаётся только у ошибок. Шкала --tone-* продублирована в utils/palette.ts.
+   Имена --gem-* сохранены: на них опираются все компоненты. Каркас приложения — theme/shell.css */
 :root,
 :root[data-theme="dark"] {
-  --gem-sys-color--surface: #131314;
-  --gem-sys-color--surface-container-lowest: #0e0e0e;
-  --gem-sys-color--surface-container-low: #1b1b1b;
-  --gem-sys-color--surface-container: #1e1f20;
-  --gem-sys-color--surface-container-high: #282a2c;
-  --gem-sys-color--surface-container-highest: #333537;
-  --gem-sys-color--surface-variant: #444746;
-  --gem-sys-color--on-surface: #e3e3e3;
+  --gem-sys-color--surface: #0f1011;
+  --gem-sys-color--surface-container-lowest: #0b0c0d;
+  --gem-sys-color--surface-container-low: #141516;
+  --gem-sys-color--surface-container: #1a1b1d;
+  --gem-sys-color--surface-container-high: #242528;
+  --gem-sys-color--surface-container-highest: #303236;
+  --gem-sys-color--surface-variant: #424448;
+  --gem-sys-color--on-surface: #e6e7e8;
   --gem-sys-color--on-surface-strong: #ffffff;
-  --gem-sys-color--on-surface-variant: #c4c7c5;
-  --gem-sys-color--on-surface-low: #8e918f;
-  --gem-sys-color--primary: #a8c7fa;
-  --gem-sys-color--on-primary: #003355;
-  --gem-sys-color--primary-container: #0842a0;
-  --gem-sys-color--on-primary-container: #d3e3fd;
-  --gem-sys-color--secondary-container: #004a77;
-  --gem-sys-color--on-secondary-container: #c2e7ff;
-  --gem-sys-color--outline: #8e918f;
-  --gem-sys-color--outline-variant: #444746;
-  --gem-sys-color--error: #f2b8b5;
-  --gem-sys-color--error-container: #8c1d18;
-  --bard-color-sidenav-background-desktop: #131314;
-  --bard-color-code-class: #fdd663;
-  --bard-color-code-comment: #80868b;
-  --bard-color-code-keyword: #c58af9;
-  --bard-color-code-literal: #fa903e;
-  --bard-color-code-quotes-and-meta: #8ab4f8;
-  --bard-color-code-string: #81c995;
-  --bard-color-code-variables: #f28b82;
-  --gem-scrim: rgba(0, 0, 0, 0.65);
-  --gem-shadow: 0 6px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.28);
-  --lm-glow-chat: #1f3b9b;
+  --gem-sys-color--on-surface-variant: #afb1b4;
+  --gem-sys-color--on-surface-low: #86888c;
+  --gem-sys-color--primary: #f1f2f3;
+  --gem-sys-color--on-primary: #111213;
+  --gem-sys-color--primary-container: #37393d;
+  --gem-sys-color--on-primary-container: #ffffff;
+  --gem-sys-color--secondary-container: #2b2d30;
+  --gem-sys-color--on-secondary-container: #eeeff0;
+  --gem-sys-color--outline: #6d6f73;
+  --gem-sys-color--outline-variant: #292a2d;
+  --gem-sys-color--error: #e0a39c;
+  --gem-sys-color--error-container: #3d2422;
+  --bard-color-sidenav-background-desktop: var(--app-frame);
+  --bard-color-code-class: #d6d7d9;
+  --bard-color-code-comment: #7b7d81;
+  --bard-color-code-keyword: #ffffff;
+  --bard-color-code-literal: #c3c5c8;
+  --bard-color-code-quotes-and-meta: #a5a7ab;
+  --bard-color-code-string: #a5a7ab;
+  --bard-color-code-variables: #c3c5c8;
+  --gem-scrim: rgba(5, 5, 6, 0.7);
+  --gem-shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --lm-glow-chat: #2c2e31;
   --lm-glow-bloom: #000000;
   --hover-bg: rgba(255, 255, 255, 0.08);
   --active-bg: rgba(255, 255, 255, 0.12);
   --scrollbar-thumb: rgba(255, 255, 255, 0.2);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.35);
+  --app-frame: #08090a;
+  --accent-fill: #f1f2f3;
+  --on-accent-fill: #111213;
+  --chart-fill: #c6c8cb;
+  --tone-0: #ffffff;
+  --tone-1: #dcdddf;
+  --tone-2: #bdbfc2;
+  --tone-3: #9fa1a5;
+  --tone-4: #838589;
+  --tone-5: #696b6f;
+  --tone-6: #525458;
+  color-scheme: dark;
 }
 
 :root[data-theme="light"] {
-  --gem-sys-color--surface: #ffffff;
+  --gem-sys-color--surface: #fafafa;
   --gem-sys-color--surface-container-lowest: #ffffff;
-  --gem-sys-color--surface-container-low: #f8fafd;
-  --gem-sys-color--surface-container: #f0f4f9;
-  --gem-sys-color--surface-container-high: #e9eef6;
-  --gem-sys-color--surface-container-highest: #dde3ea;
-  --gem-sys-color--surface-variant: #e1e3e1;
-  --gem-sys-color--on-surface: #1f1f1f;
-  --gem-sys-color--on-surface-strong: #000000;
-  --gem-sys-color--on-surface-variant: #444746;
-  --gem-sys-color--on-surface-low: #747775;
-  --gem-sys-color--primary: #0b57d0;
+  --gem-sys-color--surface-container-low: #f4f4f5;
+  --gem-sys-color--surface-container: #eeeeef;
+  --gem-sys-color--surface-container-high: #e4e4e6;
+  --gem-sys-color--surface-container-highest: #d7d8da;
+  --gem-sys-color--surface-variant: #cfd0d2;
+  --gem-sys-color--on-surface: #222325;
+  --gem-sys-color--on-surface-strong: #0b0c0d;
+  --gem-sys-color--on-surface-variant: #4c4e51;
+  --gem-sys-color--on-surface-low: #696b6f;
+  --gem-sys-color--primary: #232426;
   --gem-sys-color--on-primary: #ffffff;
-  --gem-sys-color--primary-container: #d3e3fd;
-  --gem-sys-color--on-primary-container: #0842a0;
-  --gem-sys-color--secondary-container: #c2e7ff;
-  --gem-sys-color--on-secondary-container: #001d35;
-  --gem-sys-color--outline: #747775;
-  --gem-sys-color--outline-variant: #e0e2e0;
-  --gem-sys-color--error: #ba1a1a;
-  --gem-sys-color--error-container: #f9dedc;
-  --bard-color-sidenav-background-desktop: #f0f4f9;
-  --bard-color-code-class: #996900;
-  --bard-color-code-comment: #5f6368;
-  --bard-color-code-keyword: #8430ce;
-  --bard-color-code-literal: #b55908;
-  --bard-color-code-quotes-and-meta: #1967d2;
-  --bard-color-code-string: #188038;
-  --bard-color-code-variables: #d93025;
+  --gem-sys-color--primary-container: #d5d6d8;
+  --gem-sys-color--on-primary-container: #111213;
+  --gem-sys-color--secondary-container: #dfe0e1;
+  --gem-sys-color--on-secondary-container: #222325;
+  --gem-sys-color--outline: #7d7f83;
+  --gem-sys-color--outline-variant: #dcdddf;
+  --gem-sys-color--error: #94352c;
+  --gem-sys-color--error-container: #f3dedb;
+  --bard-color-sidenav-background-desktop: var(--app-frame);
+  --bard-color-code-class: #3d3f42;
+  --bard-color-code-comment: #75777b;
+  --bard-color-code-keyword: #0b0c0d;
+  --bard-color-code-literal: #4c4e51;
+  --bard-color-code-quotes-and-meta: #5f6165;
+  --bard-color-code-string: #5f6165;
+  --bard-color-code-variables: #4c4e51;
   --gem-scrim: rgba(0, 0, 0, 0.4);
-  --gem-shadow: 0 4px 20px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.06);
-  --lm-glow-chat: #9dd2ff;
+  --gem-shadow: 0 18px 44px rgba(20, 21, 22, 0.13), 0 2px 6px rgba(20, 21, 22, 0.07);
+  --lm-glow-chat: #e4e4e6;
   --lm-glow-bloom: #ffffff;
   --hover-bg: rgba(31, 31, 31, 0.08);
   --active-bg: rgba(31, 31, 31, 0.12);
   --scrollbar-thumb: rgba(0, 0, 0, 0.2);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.35);
+  --app-frame: #e9e9ea;
+  --accent-fill: #232426;
+  --on-accent-fill: #ffffff;
+  --chart-fill: #4c4e51;
+  --tone-0: #0f1011;
+  --tone-1: #2f3032;
+  --tone-2: #4b4d50;
+  --tone-3: #66686b;
+  --tone-4: #808286;
+  --tone-5: #999b9f;
+  --tone-6: #b0b2b5;
+  color-scheme: light;
 }
 
 :root {
+  --gem-surface-1: var(--gem-sys-color--surface-container);
+  --gem-surface-2: var(--gem-sys-color--surface-container-high);
+  --gem-border: var(--gem-sys-color--outline-variant);
   --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1.0);
   --md-sys-motion-easing-standard: cubic-bezier(0.2, 0.0, 0.0, 1.0);
   --md-sys-motion-duration-short: 150ms;
@@ -88,13 +117,11 @@
   --md-sys-motion-duration-extra-long4: 1000ms;
   --gemini-spark-spinner-gradient: conic-gradient(
     from 90deg,
-    #4285f5 0deg,
-    #8554d9 60deg,
-    #d94261 120deg,
-    #f5a361 180deg,
-    #f5d961 240deg,
-    #85d961 300deg,
-    #4285f5 360deg
+    var(--gem-sys-color--primary) 0deg,
+    var(--tone-3) 90deg,
+    var(--tone-4) 180deg,
+    var(--tone-2) 270deg,
+    var(--gem-sys-color--primary) 360deg
   );
   font-family: var(--font-family-text, "Google Sans Text", "Google Sans", "Segoe UI", Roboto, sans-serif);
   color: var(--gem-sys-color--on-surface);
@@ -127,378 +154,16 @@ h1, h2, h3, .gem-topbar-title, .gemini-sync-title, .gem-tooltip-title {
   border-radius: 9999px;
 }
 
+button, input, select, textarea {
+  font-family: inherit;
+}
+
 html, body, #root {
   margin: 0;
   height: 100%;
   overflow: hidden;
   background: var(--gem-sys-color--surface);
   color: var(--gem-sys-color--on-surface);
-}
-
-.gem-shell {
-  display: flex;
-  height: 100%;
-  width: 100%;
-  position: relative;
-}
-
-/* Left Sidenav */
-.gem-sidenav {
-  width: 280px;
-  flex-shrink: 0;
-  background: var(--bard-color-sidenav-background-desktop);
-  display: flex;
-  flex-direction: column;
-  padding: 10px 12px 14px;
-  gap: 10px;
-  transition: width var(--gem-transition-sidebar), transform var(--gem-transition-sidebar);
-  z-index: 30;
-}
-
-.gem-sidenav.collapsed {
-  width: 68px;
-  align-items: center;
-  padding: 10px 8px 14px;
-}
-
-.gem-sidenav-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 40px;
-}
-
-.gem-sidenav-action {
-  display: flex;
-}
-
-.gem-new-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 16px;
-  border-radius: 9999px;
-  border: none;
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-sidenav.collapsed .gem-new-pill {
-  width: 40px;
-  padding: 0;
-  justify-content: center;
-}
-
-.gem-new-pill:hover {
-  background: var(--gem-sys-color--surface-container-highest);
-}
-
-.gem-sidenav-recent {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.gem-section-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--gem-sys-color--on-surface-variant);
-  padding: 4px 12px;
-}
-
-.gem-chat-pills {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.gem-chat-pill {
-  width: 100%;
-  text-align: left;
-  border: none;
-  border-radius: 16px;
-  padding: 8px 14px;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 13.5px;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
-}
-
-.gem-chat-pill:hover {
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.gem-chat-pill.active {
-  background: var(--gem-sys-color--secondary-container);
-  color: var(--gem-sys-color--on-secondary-container);
-  font-weight: 500;
-}
-
-.gem-chat-pill-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-  flex: 1;
-}
-
-.gem-chat-pill-text {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gem-chat-pill-account {
-  display: block;
-  font-size: 10.5px;
-  font-weight: 400;
-  opacity: 0.72;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gem-sidebar-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 4px 4px;
-}
-
-.gem-sidebar-select {
-  width: 100%;
-  min-width: 0;
-  padding: 5px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 12px;
-  outline: none;
-  cursor: pointer;
-}
-
-.gem-sidebar-select:focus {
-  border-color: var(--gem-sys-color--primary);
-}
-
-.gem-sidebar-account-select {
-  margin-left: 8px;
-  width: calc(100% - 8px);
-}
-
-.gem-pinned-pills {
-  flex: 0 0 auto;
-  max-height: 180px;
-  margin-bottom: 6px;
-}
-
-.gem-chat-pill-pinned {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.gem-pin-icon {
-  flex-shrink: 0;
-  color: var(--gem-sys-color--primary);
-}
-
-.gem-show-more-pill {
-  text-align: center;
-  color: var(--gem-sys-color--primary);
-  font-weight: 500;
-}
-
-.gem-sidenav-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 6px;
-}
-
-.gem-nav-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 9999px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 13.5px;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-sidenav.collapsed .gem-nav-item {
-  width: 40px;
-  padding: 0;
-  justify-content: center;
-}
-
-.gem-nav-item:hover {
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.gem-nav-item.active {
-  background: var(--gem-sys-color--primary-container);
-  color: var(--gem-sys-color--on-primary-container);
-}
-
-.gem-status-ok {
-  color: #4ade80;
-}
-
-.gem-status-off {
-  color: var(--gem-sys-color--on-surface-low);
-}
-
-/* Main Shell & Minimalist Topbar */
-.gem-main-shell {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--gem-sys-color--surface);
-  position: relative;
-  overflow: hidden;
-}
-
-.gem-topbar {
-  height: 56px;
-  padding: 0 18px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  background: transparent;
-}
-
-.gem-topbar-left, .gem-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.gem-topbar-title {
-  font-size: 16px;
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gem-model-badge,
-.gem-account-badge {
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface-variant);
-  white-space: nowrap;
-}
-
-.gem-account-badge {
-  max-width: 210px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-}
-
-.gem-icon-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 9999px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  position: relative;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-icon-btn:hover, .gem-icon-btn.active {
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.gem-icon-btn-xs {
-  width: 24px;
-  height: 24px;
-  border-radius: 9999px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.gem-icon-btn-xs:hover {
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.gem-dot-badge {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  min-width: 15px;
-  height: 15px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--primary);
-  color: var(--gem-sys-color--on-primary);
-  font-size: 10px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 3px;
-}
-
-.gem-avatar-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 9999px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.gem-avatar-btn.ok {
-  border-color: var(--gem-sys-color--primary);
-}
-
-.gem-workspace {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 /* Chat Feed */
@@ -894,82 +559,17 @@ html, body, #root {
   font-family: "Google Sans Code", "JetBrains Mono", ui-monospace, monospace;
 }
 
-/* Welcome / Empty Stage */
-.gem-empty-stage {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 24px 160px;
-  text-align: center;
-  gap: 12px;
-  overflow: hidden;
+/* В монохроме код различается ещё и начертанием */
+.code-block .hljs-keyword,
+.code-block .hljs-title {
+  font-weight: 600;
 }
 
-.gem-empty-stage > *:not(.lm-glow) {
-  position: relative;
-  z-index: 1;
-}
-
-.gem-greeting {
-  margin: 0;
-  font-size: clamp(26px, 4vw, 40px);
-  font-weight: 500;
-  background: linear-gradient(90deg, #4285f4, #9b72cb, #d96570);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.gem-greeting-sub {
-  margin: 0;
-  font-size: 14px;
-  color: var(--gem-sys-color--on-surface-variant);
-}
-
-.gem-quick-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 10px;
-  max-width: 680px;
-}
-
-.gem-suggestion-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border-radius: 9999px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-suggestion-chip:hover {
-  background: var(--gem-sys-color--surface-container-high);
+.code-block .hljs-comment {
+  font-style: italic;
 }
 
 /* Bottom Floating Input/Search Capsule */
-.gem-bottom-fade {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  padding: 24px 20px 18px;
-  background: linear-gradient(to bottom, transparent, var(--gem-sys-color--surface) 38%);
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
 .gem-input-capsule, .gem-search-popover {
   pointer-events: auto;
   width: 100%;
@@ -1795,7 +1395,7 @@ select optgroup {
 }
 
 .sync-icon-ok {
-  color: #34a853;
+  color: var(--tone-2);
 }
 
 .sync-icon-err {
@@ -1803,7 +1403,7 @@ select optgroup {
 }
 
 .sync-icon-warn {
-  color: #fbbc04;
+  color: var(--gem-sys-color--primary);
 }
 
 .sync-icon-active {
@@ -1848,8 +1448,8 @@ select optgroup {
 }
 
 .sync-step-pill.done {
-  color: #34a853;
-  border-color: rgba(52, 168, 83, 0.35);
+  color: var(--tone-2);
+  border-color: var(--gem-sys-color--outline);
 }
 
 .sync-step-pill.done .sync-step-dot {
@@ -1878,7 +1478,7 @@ select optgroup {
 }
 
 .sync-stat-badge.ok {
-  color: #34a853;
+  color: var(--tone-2);
 }
 
 .sync-stat-badge.media {
@@ -2274,26 +1874,6 @@ select optgroup {
     z-index: 55;
   }
 
-  .gem-sidenav {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    width: min(280px, 85vw);
-    max-width: 85vw;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    z-index: 60;
-    transform: translateX(-100%);
-  }
-
-  .gem-sidenav.mobile-open {
-    transform: translateX(0);
-    width: min(280px, 85vw);
-    align-items: stretch;
-    padding: 10px 12px 14px;
-  }
-
   .mobile-only {
     display: inline-flex;
   }
@@ -2467,119 +2047,6 @@ select optgroup {
 }
 
 /* Bottom Gemini Composer Bar */
-.gem-composer-capsule {
-  pointer-events: auto;
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 28px;
-  padding: 12px 16px 10px;
-  box-shadow: var(--gem-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  transition: border-color var(--gem-transition-pill), box-shadow var(--gem-transition-pill);
-}
-
-.gem-composer-capsule:focus-within {
-  border-color: var(--gem-sys-color--primary);
-}
-
-.gem-composer-textarea {
-  width: 100%;
-  resize: none;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  font-family: inherit;
-  font-size: 15px;
-  line-height: 1.5;
-  max-height: 140px;
-  overflow-y: auto;
-}
-
-.gem-composer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.gem-composer-tools-left,
-.gem-composer-tools-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.gem-composer-circle-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 9999px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
-}
-
-.gem-composer-circle-btn:hover,
-.gem-composer-circle-btn.active {
-  background: var(--hover-bg);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.gem-composer-circle-btn.recording {
-  background: var(--gem-sys-color--error-container);
-  color: var(--gem-sys-color--error);
-}
-
-.gem-composer-send-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 9999px;
-  border: none;
-  background: var(--gem-sys-color--primary);
-  color: var(--gem-sys-color--on-primary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  animation: gemScaleIn var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-emphasized-decelerate);
-  transition: transform var(--gem-transition-pill), opacity var(--gem-transition-pill);
-}
-
-.gem-composer-send-btn:hover {
-  transform: scale(1.05);
-}
-
-.gem-composer-disclaimer {
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--gem-sys-color--on-surface-low);
-  margin-top: 8px;
-}
-
-.gem-composer-toast {
-  pointer-events: auto;
-  align-self: center;
-  margin-bottom: 8px;
-  padding: 6px 14px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--surface-container-highest);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 12.5px;
-  box-shadow: var(--gem-shadow);
-  animation: gemSlideDown var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-emphasized-decelerate);
-}
-
 .gem-plus-popover {
   pointer-events: auto;
   width: 100%;
@@ -2896,8 +2363,8 @@ select optgroup {
 }
 
 .gem-callout-warning {
-  border-left-color: #f7c06d;
-  background: color-mix(in srgb, #f7c06d 8%, var(--gem-sys-color--surface-container));
+  border-left-color: var(--gem-sys-color--primary);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 8%, var(--gem-sys-color--surface-container));
 }
 
 .gem-callout-title {
@@ -2951,7 +2418,7 @@ select optgroup {
 }
 
 .gem-sync-chevron:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--hover-bg);
 }
 
 .gem-sync-dropdown {
@@ -2988,7 +2455,7 @@ select optgroup {
 }
 
 .gem-sync-dropdown-item:hover {
-  background: rgba(168, 199, 250, 0.14);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 14%, transparent);
 }
 
 .gem-sync-dropdown-divider {
@@ -2998,20 +2465,6 @@ select optgroup {
 }
 
 /* Search Trigger & Search Modal */
-.gem-search-trigger {
-  justify-content: space-between;
-}
-
-.gem-kbd {
-  margin-left: auto;
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--gem-border, rgba(255, 255, 255, 0.16));
-  opacity: 0.7;
-  font-family: inherit;
-}
-
 .gem-search-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -3081,7 +2534,7 @@ select optgroup {
 }
 
 .gem-search-modal-hit.selected {
-  background: rgba(168, 199, 250, 0.16);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 16%, transparent);
 }
 
 .gem-hit-meta {
@@ -3170,7 +2623,7 @@ select optgroup {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #a8c7fa;
+  color: var(--gem-sys-color--primary);
   text-decoration: none;
 }
 
@@ -3203,7 +2656,7 @@ select optgroup {
 }
 
 .gem-export-btn:hover {
-  background: rgba(168, 199, 250, 0.14);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 14%, transparent);
 }
 
 /* Graph Chat Preview Sheet (Desktop Card + Mobile Bottom Sheet) */
@@ -3240,7 +2693,7 @@ select optgroup {
   width: 40px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--scrollbar-thumb);
 }
 
 .gem-preview-sheet-head {
@@ -3297,7 +2750,7 @@ select optgroup {
 }
 
 .gem-preview-sheet-state.err {
-  color: #f28b82;
+  color: var(--gem-sys-color--error);
   opacity: 1;
 }
 
@@ -4045,13 +3498,13 @@ select optgroup {
   background: var(--gem-sys-color--surface-container-high);
 }
 .gem-hm-cell.lvl-1 {
-  background: rgba(168, 199, 250, 0.28);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 28%, transparent);
 }
 .gem-hm-cell.lvl-2 {
-  background: rgba(168, 199, 250, 0.52);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 52%, transparent);
 }
 .gem-hm-cell.lvl-3 {
-  background: rgba(168, 199, 250, 0.76);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 76%, transparent);
 }
 .gem-hm-cell.lvl-4 {
   background: var(--gem-sys-color--primary);
@@ -4163,16 +3616,16 @@ select optgroup {
 }
 
 .gem-rhythm-cell.lvl-1 {
-  background: rgba(129, 201, 149, 0.28);
+  background: color-mix(in srgb, var(--tone-2) 28%, transparent);
 }
 .gem-rhythm-cell.lvl-2 {
-  background: rgba(129, 201, 149, 0.52);
+  background: color-mix(in srgb, var(--tone-2) 52%, transparent);
 }
 .gem-rhythm-cell.lvl-3 {
-  background: rgba(129, 201, 149, 0.76);
+  background: color-mix(in srgb, var(--tone-2) 76%, transparent);
 }
 .gem-rhythm-cell.lvl-4 {
-  background: #81c995;
+  background: var(--tone-2);
 }
 
 /* Donut */
@@ -4324,7 +3777,7 @@ select optgroup {
 }
 
 .gem-hbar-fill.tag {
-  background: #c58af9;
+  background: var(--tone-4);
 }
 
 /* Model Evolution Stacked Bars */
@@ -4407,7 +3860,7 @@ select optgroup {
 }
 
 .gem-ratio-assistant {
-  background: #81c995;
+  background: var(--tone-2);
 }
 
 .gem-stats-mini-grid {
@@ -4824,11 +4277,11 @@ select optgroup {
 }
 
 .service-chip-badge.gemini {
-  color: #6ea8fe;
+  color: var(--tone-1);
 }
 
 .service-chip-badge.chatgpt {
-  color: #10a37f;
+  color: var(--tone-2);
 }
 
 .services-tab-bar {
@@ -4867,7 +4320,7 @@ select optgroup {
   font-size: 11px;
   padding: 0 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--active-bg);
 }
 
 .services-tab-panel > .gemini-sync-card {
@@ -5023,23 +4476,23 @@ select optgroup {
 }
 
 .status-pill.health-warn {
-  color: #fdd663;
-  border-color: rgba(253, 214, 99, 0.35);
-  background: rgba(253, 214, 99, 0.12);
+  color: var(--gem-sys-color--primary);
+  border-color: color-mix(in srgb, var(--gem-sys-color--primary) 35%, transparent);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 12%, transparent);
 }
 
 .status-pill.health-err {
-  color: #f28b82;
-  border-color: rgba(242, 139, 130, 0.35);
-  background: rgba(242, 139, 130, 0.12);
+  color: var(--gem-sys-color--error);
+  border-color: color-mix(in srgb, var(--gem-sys-color--error) 35%, transparent);
+  background: color-mix(in srgb, var(--gem-sys-color--error) 12%, transparent);
 }
 
 .gem-status-warn {
-  color: #fdd663;
+  color: var(--gem-sys-color--primary);
 }
 
 .gem-status-err {
-  color: #f28b82;
+  color: var(--gem-sys-color--error);
 }
 
 /* ==========================================================================

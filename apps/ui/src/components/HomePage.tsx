@@ -1,113 +1,137 @@
-import React from "react";
-import { ConnectomeBackground } from "./ConnectomeBackground";
+import React, { useMemo, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { BrainField, type BrainFieldChat, type BrainHighlight } from "./BrainField";
+import { formatRelativeDay, pluralRu } from "../utils/format";
+import { getProviderColor, getProviderLabel } from "../utils/providers";
 import "./connectome.css";
 
-export interface HomePageRecentChat {
-  chat_id: string;
-  title: string;
-  custom_title?: string | null;
-}
-
-export interface HomePageTag {
-  tag: string;
+export interface HomePageChat extends BrainFieldChat {
+  updated_at: string;
 }
 
 export interface HomePageProps {
+  theme: "dark" | "light";
   localChatsCount?: number;
   messagesCount?: number;
   isSyncing?: boolean;
-  recentChats?: HomePageRecentChat[];
-  tags?: HomePageTag[];
-  /** URL логотипа (по умолчанию /icon.png) */
-  logoSrc?: string;
-  onSyncGemini?: () => void;
+  chats?: HomePageChat[];
+  tags?: { tag: string; count: number }[];
+  onSync?: () => void;
   onSelectChat?: (chatId: string) => void;
-  onOpenSearch?: () => void;
+  onSelectTag?: (tag: string) => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
+  theme,
   localChatsCount = 0,
   messagesCount = 0,
   isSyncing = false,
-  recentChats = [],
+  chats = [],
   tags = [],
-  logoSrc = "/icon.png",
-  onSyncGemini,
+  onSync,
   onSelectChat,
-  onOpenSearch,
+  onSelectTag,
 }) => {
+  const [highlight, setHighlight] = useState<BrainHighlight | null>(null);
+  const topTags = useMemo(
+    () => [...tags].sort((a, b) => b.count - a.count).slice(0, 7),
+    [tags],
+  );
+  // Список чатов начинается с закреплённых, а здесь нужны последние по дате
+  const recent = useMemo(
+    () => [...chats].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 3),
+    [chats],
+  );
+  const clear = () => setHighlight(null);
+  const isEmpty = localChatsCount === 0;
+
   return (
     <div className="ct-page">
-      <ConnectomeBackground isSyncing={isSyncing} />
+      <BrainField
+        chats={chats}
+        theme={theme}
+        isSyncing={isSyncing}
+        highlight={highlight}
+        onSelectChat={onSelectChat}
+      />
 
       <section className="ct-hero" aria-label="Главная страница Connectome">
-        <div className="ct-logo">
-          <img src={logoSrc} alt="Connectome" />
-        </div>
-
-        <h1 className="ct-title">Привет, это Connectome</h1>
-
-        <p className="ct-stats">
-          Локальных чатов: <strong>{localChatsCount}</strong>
-          <span className="ct-stats-sep">·</span>
-          Сообщений: <strong>{messagesCount}</strong>
-        </p>
-
-        <div className="ct-actions">
-          <div className="ct-actions-row">
+        {isEmpty ? (
+          <>
+            <h1 className="ct-title">Здесь вырастет ваша память</h1>
+            <p className="ct-stats">
+              Каждый разговор с ИИ станет нейроном в этой сети. Архив хранится
+              только на вашем компьютере.
+            </p>
             <button
               type="button"
-              className="ct-pill-btn"
-              onClick={onSyncGemini}
+              className="ct-cta"
+              onClick={onSync}
               disabled={isSyncing}
             >
-              <svg
-                className={`ct-sync-icon ${
-                  isSyncing ? "ct-sync-icon--spinning" : ""
-                }`}
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                <path d="M3 3v5h5" />
-                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-                <path d="M16 16h5v5" />
-              </svg>
-              <span className="ct-pill-label">
-                {isSyncing ? "Синхронизация..." : "Синхронизировать с Gemini"}
-              </span>
+              <RefreshCw size={16} className={isSyncing ? "spin" : ""} />
+              {isSyncing ? "Синхронизация..." : "Синхронизировать чаты"}
             </button>
+          </>
+        ) : (
+          <>
+            <h1 className="ct-title">
+              {localChatsCount.toLocaleString("ru-RU")}{" "}
+              {pluralRu(localChatsCount, "разговор", "разговора", "разговоров")}.{" "}
+              <em>Одна память.</em>
+            </h1>
+            <p className="ct-stats">
+              {messagesCount.toLocaleString("ru-RU")}{" "}
+              {pluralRu(messagesCount, "сообщение", "сообщения", "сообщений")}.
+              Каждая крупная точка — чат, нажмите на неё, чтобы открыть.
+            </p>
 
-            {recentChats.slice(0, 3).map((chat) => (
-              <button
-                key={chat.chat_id}
-                type="button"
-                className="ct-pill-btn"
-                onClick={() => onSelectChat?.(chat.chat_id)}
-                title={chat.custom_title ?? chat.title}
-              >
-                <span className="ct-pill-label">
-                  {chat.custom_title ?? chat.title}
-                </span>
-              </button>
-            ))}
-          </div>
+            {topTags.length > 0 && (
+              <div className="ct-tags">
+                {topTags.map((t) => (
+                  <button
+                    key={t.tag}
+                    type="button"
+                    className="ct-tag"
+                    onClick={() => onSelectTag?.(t.tag)}
+                    onMouseEnter={() => setHighlight({ tag: t.tag })}
+                    onMouseLeave={clear}
+                    onFocus={() => setHighlight({ tag: t.tag })}
+                    onBlur={clear}
+                    title={`Найти чаты с тегом #${t.tag}`}
+                  >
+                    {t.tag}
+                    <span>{t.count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-          {tags.length > 0 && (
-            <div className="ct-actions-row">
-              {tags.slice(0, 2).map((t) => (
+            <div className="ct-recent">
+              {recent.map((chat) => (
                 <button
-                  key={t.tag}
+                  key={chat.chat_id}
                   type="button"
-                  className="ct-pill-btn"
-                  onClick={onOpenSearch}
+                  className="ct-recent-card"
+                  style={
+                    { "--provider": getProviderColor(chat.provider) } as React.CSSProperties
+                  }
+                  onClick={() => onSelectChat?.(chat.chat_id)}
+                  onMouseEnter={() => setHighlight({ chatId: chat.chat_id })}
+                  onMouseLeave={clear}
+                  onFocus={() => setHighlight({ chatId: chat.chat_id })}
+                  onBlur={clear}
+                  title={chat.custom_title ?? chat.title}
                 >
-                  <span className="ct-pill-label">#{t.tag}</span>
+                  <strong>{chat.custom_title ?? chat.title}</strong>
+                  <span>
+                    {getProviderLabel(chat.provider)}, {formatRelativeDay(chat.updated_at)}
+                  </span>
                 </button>
               ))}
             </div>
-          )}
-        </div>
+          </>
+        )}
       </section>
     </div>
   );

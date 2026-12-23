@@ -4,7 +4,7 @@ import { ChatGptSyncWidget } from "./ChatGptSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
 import type { ApiClient } from "../api/client";
 import type { ProvidersSnapshot } from "../api/types";
-import { DEFAULT_PROVIDER_DESCRIPTORS } from "../utils/providers";
+import { DEFAULT_PROVIDER_DESCRIPTORS, getProviderColor } from "../utils/providers";
 
 export function ServicesSyncWidget({
   client,
@@ -76,7 +76,7 @@ export function ServicesSyncWidget({
               >
                 <span
                   className="service-chip-badge"
-                  style={{ color: desc?.color }}
+                  style={{ color: getProviderColor(acc.provider) }}
                 >
                   {desc?.label ?? acc.provider}
                 </span>

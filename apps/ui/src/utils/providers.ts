@@ -1,10 +1,11 @@
 import type { ProviderDescriptor } from "../api/types";
+import { TONES, toneVar, type ThemeMode } from "./palette";
 
 export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "gemini",
     label: "Gemini",
-    color: "#4285f4",
+    color: toneVar(0),
     supports_sync: true,
     supports_webview_login: true,
     supports_manual_auth: true,
@@ -19,7 +20,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "chatgpt",
     label: "ChatGPT",
-    color: "#10a37f",
+    color: toneVar(4),
     supports_sync: true,
     supports_webview_login: true,
     supports_manual_auth: true,
@@ -31,7 +32,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "perplexity",
     label: "Perplexity",
-    color: "#22b8cf",
+    color: toneVar(3),
     supports_sync: false,
     supports_webview_login: false,
     supports_manual_auth: false,
@@ -43,7 +44,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "deepseek",
     label: "DeepSeek",
-    color: "#4d6bfe",
+    color: toneVar(5),
     supports_sync: false,
     supports_webview_login: false,
     supports_manual_auth: false,
@@ -55,7 +56,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "claude",
     label: "Claude",
-    color: "#d97757",
+    color: toneVar(2),
     supports_sync: false,
     supports_webview_login: false,
     supports_manual_auth: false,
@@ -67,7 +68,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "connectome",
     label: "Connectome",
-    color: "#a855f7",
+    color: toneVar(1),
     supports_sync: false,
     supports_webview_login: false,
     supports_manual_auth: false,
@@ -79,7 +80,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
     id: "other",
     label: "Другое",
-    color: "#9aa0a6",
+    color: toneVar(6),
     supports_sync: false,
     supports_webview_login: false,
     supports_manual_auth: false,
@@ -108,11 +109,29 @@ export function getProviderLabel(
   return getProviderDescriptor(id, descriptors)?.label ?? id;
 }
 
-export function getProviderColor(
-  id: string,
-  descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
-): string {
-  return getProviderDescriptor(id, descriptors)?.color ?? "#9aa0a6";
+/** Место провайдера на графитовой шкале; соседние по частоте провайдеры разнесены */
+const PROVIDER_TONES: Record<string, number> = {
+  gemini: 0,
+  connectome: 1,
+  claude: 2,
+  perplexity: 3,
+  chatgpt: 4,
+  deepseek: 5,
+  other: 6,
+};
+
+function providerToneIndex(id: string): number {
+  return PROVIDER_TONES[id.toLowerCase()] ?? PROVIDER_TONES.other;
+}
+
+/** Тон провайдера для DOM */
+export function getProviderColor(id: string): string {
+  return toneVar(providerToneIndex(id));
+}
+
+/** Тон провайдера для canvas и WebGL */
+export function getProviderTone(id: string, theme: ThemeMode): string {
+  return TONES[theme][providerToneIndex(id)];
 }
 
 export function getFilterableProviderIds(

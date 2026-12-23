@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   ChevronDown,
   Download,
   FileUp,
+  House,
   Images,
   Info,
   Menu,
@@ -16,6 +18,7 @@ import {
   MicOff,
   Moon,
   Network,
+  PanelLeft,
   Pin,
   Plus,
   RefreshCw,
@@ -24,7 +27,6 @@ import {
   Settings,
   Sparkles,
   Square,
-  SquarePen,
   StickyNote,
   Sun,
   UserPlus,
@@ -64,6 +66,7 @@ import {
 import { ChatInfoPopover } from "./components/ChatInfoPopover";
 import { SearchModal } from "./components/SearchModal";
 import { SyncProgressPanel } from "./components/SyncProgressPanel";
+import { ChatPill } from "./components/ChatPill";
 import { ChatView } from "./components/ChatView";
 import { GeminiSparkle } from "./components/GeminiSparkle";
 import { GraphView } from "./components/GraphView";
@@ -81,11 +84,18 @@ import {
   getProviderLabel,
 } from "./utils/providers";
 import { SettingsModal } from "./components/SettingsModal";
+import { dateGroupLabel } from "./utils/format";
 import { AccountsHealthModal } from "./components/AccountsHealthModal";
 import { StatsView } from "./components/StatsView";
 
 type ActiveTab = "chats" | "graph" | "media" | "stats";
 type ThemeMode = "dark" | "light";
+
+const VIEW_TABS: { id: Exclude<ActiveTab, "chats">; label: string; icon: typeof Network }[] = [
+  { id: "graph", label: "Граф связей", icon: Network },
+  { id: "media", label: "Медиа", icon: Images },
+  { id: "stats", label: "Статистика", icon: BarChart3 },
+];
 
 function getInitialTheme(): ThemeMode {
   if (typeof window !== "undefined") {
@@ -162,6 +172,7 @@ export function App() {
   const syncMenuRef = useRef<HTMLDivElement>(null);
   const chatgptImportInputRef = useRef<HTMLInputElement>(null);
   const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [searchTag, setSearchTag] = useState<string | null>(null);
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
   const chatInfoRef = useRef<HTMLDivElement>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -224,6 +235,24 @@ export function App() {
     document.documentElement.setAttribute("data-theme", theme);
     window.localStorage.setItem("ai-archive-theme", theme);
   }, [theme]);
+
+  // Новая тема раскрывается кругом от кнопки, если браузер умеет View Transitions
+  const toggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || typeof document.startViewTransition !== "function") {
+      setTheme(next);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const root = document.documentElement;
+    root.style.setProperty("--reveal-x", `${rect.left + rect.width / 2}px`);
+    root.style.setProperty("--reveal-y", `${rect.top + rect.height / 2}px`);
+    document.startViewTransition(() => {
+      flushSync(() => setTheme(next));
+      root.setAttribute("data-theme", next);
+    });
+  };
 
   const refreshLists = useCallback(async () => {
     try {
@@ -937,9 +966,36 @@ export function App() {
     );
   }, [activeChatData, activeSummary, accounts]);
 
-  const activeTitle = activeChatData
-    ? activeChatData.annotation?.custom_title ?? activeChatData.chat.title
-    : "Connectome";
+  const isHome =
+    activeTab === "chats" &&
+    !activeChatData &&
+    aiTurns.length === 0 &&
+    aiBatchTag === null &&
+    !aiStreaming;
+
+  const activeTitle =
+    activeTab !== "chats"
+      ? VIEW_TABS.find((t) => t.id === activeTab)?.label ?? ""
+      : activeChatData
+        ? activeChatData.annotation?.custom_title ?? activeChatData.chat.title
+        : isHome
+          ? ""
+          : "Ответ по архиву";
+
+  const renderChatPill = (c: ChatSummaryItem) => (
+    <ChatPill
+      key={c.chat_id}
+      chat={c}
+      accountLabel={resolveChatAccountLabel(
+        accounts,
+        c.provider,
+        c.account_id,
+        c.account_label,
+      )}
+      active={selectedChatId === c.chat_id && activeTab === "chats"}
+      onOpen={() => void openChat(c.chat_id)}
+    />
+  );
 
   return (
     <div
@@ -960,29 +1016,70 @@ export function App() {
         <div className="gem-sidenav-top">
           <button
             type="button"
-            className="gem-icon-btn"
+            className="gem-brand"
+            onClick={goHome}
+            title="На главную"
+          >
+            <GeminiSparkle size={26} />
+            <span>Connectome</span>
+          </button>
+          <button
+            type="button"
+            className="gem-icon-btn gem-sidenav-toggle"
             onClick={() => {
               if (window.innerWidth <= 900) {
-                setMobileSidebarOpen((o) => !o);
+                setMobileSidebarOpen(false);
               } else {
                 setSidebarCollapsed((c) => !c);
               }
             }}
-            title="Меню"
+            title={sidebarCollapsed ? "Развернуть панель" : "Свернуть панель"}
           >
-            <Menu size={20} />
+            <PanelLeft size={18} />
           </button>
-          {!sidebarCollapsed && (
-            <button
-              type="button"
-              className="gem-icon-btn"
-              onClick={goHome}
-              title="Новый чат / На главную"
-            >
-              <SquarePen size={18} />
-            </button>
-          )}
         </div>
+
+        <button
+          type="button"
+          className="gem-search-trigger"
+          onClick={() => setSearchModalOpen(true)}
+          title="Поиск по чатам (Ctrl+K)"
+        >
+          <Search size={17} />
+          {!sidebarCollapsed && (
+            <>
+              <span>Поиск</span>
+              <kbd className="gem-kbd">Ctrl K</kbd>
+            </>
+          )}
+        </button>
+
+        <nav className="gem-nav" aria-label="Разделы">
+          <button
+            type="button"
+            className={`gem-nav-item ${isHome ? "active" : ""}`}
+            onClick={goHome}
+            title="Главная"
+          >
+            <House size={18} />
+            {!sidebarCollapsed && <span>Главная</span>}
+          </button>
+          {VIEW_TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`gem-nav-item ${activeTab === id ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab((t) => (t === id ? "chats" : id));
+                setMobileSidebarOpen(false);
+              }}
+              title={label}
+            >
+              <Icon size={18} />
+              {!sidebarCollapsed && <span>{label}</span>}
+            </button>
+          ))}
+        </nav>
 
         <div className="gem-sidenav-action gem-sync-anchor" ref={syncMenuRef}>
           <div className="gem-sync-split">
@@ -1131,23 +1228,6 @@ export function App() {
           )}
         </div>
 
-        <div className="gem-sidenav-action">
-          <button
-            type="button"
-            className="gem-nav-item gem-search-trigger"
-            onClick={() => setSearchModalOpen(true)}
-            title="Поиск по чатам (Ctrl+K)"
-          >
-            <Search size={18} />
-            {!sidebarCollapsed && (
-              <>
-                <span>Поиск</span>
-                <kbd className="gem-kbd">Ctrl+K</kbd>
-              </>
-            )}
-          </button>
-        </div>
-
         {!sidebarCollapsed && (
           <div className="gem-sidenav-recent">
             <>
@@ -1189,139 +1269,48 @@ export function App() {
                 </div>
               )}
 
-              {pinnedChats.length > 0 && (
+              <div className="gem-chat-pills">
+                {pinnedChats.length > 0 && (
                   <>
                     <div className="gem-section-label">Закреплённые</div>
-                    <div className="gem-chat-pills gem-pinned-pills">
-                      {pinnedChats.map((c) => {
-                        const accLabel = resolveChatAccountLabel(
-                          accounts,
-                          c.provider,
-                          c.account_id,
-                          c.account_label,
-                        );
-                        const titleText = c.custom_title ?? c.title;
-                        return (
-                          <button
-                            key={c.chat_id}
-                            type="button"
-                            className={`gem-chat-pill gem-chat-pill-pinned ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
-                            onClick={() => openChat(c.chat_id)}
-                            title={accLabel ? `${titleText} · ${accLabel}` : titleText}
-                          >
-                            <Pin size={12} className="gem-pin-icon" />
-                            <span className="gem-chat-pill-main">
-                              <span className="gem-chat-pill-text">
-                                {titleText}
-                              </span>
-                              {accLabel && (
-                                <span className="gem-chat-pill-account">
-                                  {accLabel}
-                                </span>
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {pinnedChats.map(renderChatPill)}
                   </>
                 )}
 
-                <div className="gem-section-label">Недавние</div>
-                <div className="gem-chat-pills">
-                  {filteredSidebarChats.length === 0 ? (
-                    <div className="gem-empty-hint">
-                      {chats.length === 0
-                        ? "Нет чатов. Нажмите «Синхронизировать» или откройте Настройки."
-                        : "Нет чатов для выбранного фильтра."}
-                    </div>
-                  ) : (
-                    <>
-                      {regularChats.slice(0, visibleChatsLimit).map((c) => {
-                        const accLabel = resolveChatAccountLabel(
-                          accounts,
-                          c.provider,
-                          c.account_id,
-                          c.account_label,
-                        );
-                        const titleText = c.custom_title ?? c.title;
-                        return (
-                          <button
-                            key={c.chat_id}
-                            type="button"
-                            className={`gem-chat-pill ${selectedChatId === c.chat_id && activeTab === "chats" ? "active" : ""}`}
-                            onClick={() => openChat(c.chat_id)}
-                            title={accLabel ? `${titleText} · ${accLabel}` : titleText}
-                          >
-                            <span className="gem-chat-pill-main">
-                              <span className="gem-chat-pill-text">
-                                {titleText}
-                              </span>
-                              {accLabel && (
-                                <span className="gem-chat-pill-account">
-                                  {accLabel}
-                                </span>
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                      {regularChats.length > visibleChatsLimit && (
-                        <button
-                          type="button"
-                          className="gem-chat-pill gem-show-more-pill"
-                          onClick={() => setVisibleChatsLimit((n) => n + 200)}
-                        >
-                          Показать ещё (+{regularChats.length - visibleChatsLimit})
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </>
+                {filteredSidebarChats.length === 0 && (
+                  <div className="gem-empty-hint">
+                    {chats.length === 0
+                      ? "Чатов пока нет. Нажмите «Синхронизировать» или откройте настройки."
+                      : "Для выбранного фильтра чатов нет."}
+                  </div>
+                )}
+
+                {regularChats.slice(0, visibleChatsLimit).map((c, i, list) => {
+                  const group = dateGroupLabel(c.updated_at);
+                  const isFirst =
+                    i === 0 || dateGroupLabel(list[i - 1].updated_at) !== group;
+                  return (
+                    <Fragment key={c.chat_id}>
+                      {isFirst && <div className="gem-section-label">{group}</div>}
+                      {renderChatPill(c)}
+                    </Fragment>
+                  );
+                })}
+                {regularChats.length > visibleChatsLimit && (
+                  <button
+                    type="button"
+                    className="gem-show-more-pill"
+                    onClick={() => setVisibleChatsLimit((n) => n + 200)}
+                  >
+                    Показать ещё {regularChats.length - visibleChatsLimit}
+                  </button>
+                )}
+              </div>
+            </>
           </div>
         )}
 
         <div className="gem-sidenav-footer">
-          <button
-            type="button"
-            className={`gem-nav-item ${activeTab === "media" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab((t) => (t === "media" ? "chats" : "media"));
-              setMobileSidebarOpen(false);
-            }}
-            title="Медиа"
-          >
-            <Images size={18} />
-            {!sidebarCollapsed && <span>Медиа</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`gem-nav-item ${activeTab === "graph" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab((t) => (t === "graph" ? "chats" : "graph"));
-              setMobileSidebarOpen(false);
-            }}
-            title="Граф связей"
-          >
-            <Network size={18} />
-            {!sidebarCollapsed && <span>Граф связей</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`gem-nav-item ${activeTab === "stats" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab((t) => (t === "stats" ? "chats" : "stats"));
-              setMobileSidebarOpen(false);
-            }}
-            title="Статистика"
-          >
-            <BarChart3 size={18} />
-            {!sidebarCollapsed && <span>Статистика</span>}
-          </button>
-
           <button
             type="button"
             className="gem-nav-item"
@@ -1387,7 +1376,7 @@ export function App() {
       </aside>
 
       <div className="gem-main-shell">
-        <header className="gem-topbar">
+        <header className={`gem-topbar ${isHome ? "gem-topbar-overlay" : ""}`}>
           <div className="gem-topbar-left">
             <button
               type="button"
@@ -1397,19 +1386,6 @@ export function App() {
             >
               <Menu size={20} />
             </button>
-            {(activeChatData !== null ||
-              activeTab !== "chats" ||
-              aiTurns.length > 0 ||
-              aiBatchTag !== null) && (
-              <button
-                type="button"
-                className="gem-icon-btn"
-                onClick={goHome}
-                title="Новый чат / На главную"
-              >
-                <SquarePen size={18} />
-              </button>
-            )}
             {returnToChatId && (
               <button
                 type="button"
@@ -1421,11 +1397,11 @@ export function App() {
                 <span>Назад к AI</span>
               </button>
             )}
-            <span className="gem-topbar-title">{activeTitle}</span>
-            {activeChatData?.chat.model && (
+            {activeTitle && <span className="gem-topbar-title">{activeTitle}</span>}
+            {activeTab === "chats" && activeChatData?.chat.model && (
               <span className="gem-model-badge">{activeChatData.chat.model}</span>
             )}
-            {activeAccountLabel && (
+            {activeTab === "chats" && activeAccountLabel && (
               <span className="gem-account-badge" title="Аккаунт чата">
                 {activeAccountLabel}
               </span>
@@ -1435,13 +1411,13 @@ export function App() {
           <div className="gem-topbar-right">
             <button
               type="button"
-              className="gem-icon-btn"
+              className="gem-icon-btn mobile-only"
               onClick={() => setSearchModalOpen(true)}
               title="Поиск по чатам (Ctrl+K)"
             >
               <Search size={18} />
             </button>
-            {activeChatData && (
+            {activeTab === "chats" && activeChatData && (
               <>
                 <div className="gem-info-anchor" ref={chatInfoRef}>
                   <button
@@ -1552,7 +1528,7 @@ export function App() {
             <button
               type="button"
               className="gem-icon-btn"
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              onClick={toggleTheme}
               title={theme === "dark" ? "Светлая тема" : "Тёмная тема"}
             >
               {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
@@ -1718,6 +1694,7 @@ export function App() {
           {activeTab === "graph" ? (
             <GraphView
               client={client}
+              theme={theme}
               selectedChatId={selectedChatId}
               refreshSignal={graphRefreshSignal}
               accounts={accounts}
@@ -1778,16 +1755,20 @@ export function App() {
             />
           ) : (
             <HomePage
+              theme={theme}
               localChatsCount={config?.total_chats ?? 0}
               messagesCount={config?.total_messages ?? 0}
               isSyncing={syncing}
-              recentChats={chats.slice(0, 3)}
-              tags={tags.slice(0, 2)}
-              onSyncGemini={() => void handleSyncButton("all", "smart")}
+              chats={chats}
+              tags={tags}
+              onSync={() => void handleSyncButton("all", "smart")}
               onSelectChat={(chatId) => {
                 void openChat(chatId);
               }}
-              onOpenSearch={() => setSearchModalOpen(true)}
+              onSelectTag={(tag) => {
+                setSearchTag(tag);
+                setSearchModalOpen(true);
+              }}
             />
           )}
 
@@ -2066,7 +2047,11 @@ export function App() {
         tags={tags}
         accounts={accounts}
         accountCatalog={accountCatalog}
-        onClose={() => setSearchModalOpen(false)}
+        initialTag={searchTag}
+        onClose={() => {
+          setSearchModalOpen(false);
+          setSearchTag(null);
+        }}
         onSelectChat={(chatId) => void openChat(chatId)}
       />
 
@@ -2096,7 +2081,7 @@ export function App() {
 
       {authPromptOpen && (
         <div className="gem-modal-backdrop" role="dialog" aria-modal="true">
-          <div className="gem-modal" style={{ maxWidth: 420 }}>
+          <div className="gem-modal">
             <div className="gem-modal-header">
               <h2>Требуется токен доступа</h2>
               <button
@@ -2108,17 +2093,18 @@ export function App() {
                 <X size={18} />
               </button>
             </div>
-            <p className="gem-empty-hint" style={{ marginBottom: 12 }}>
-              Введите Bearer-токен сервера (`CONNECTOME_TOKEN` или из `config.json`).
+            <p className="gem-modal-text">
+              Введите Bearer-токен сервера: он задан в <code>CONNECTOME_TOKEN</code>{" "}
+              или записан в <code>config.json</code>.
             </p>
             <form
+              className="gem-modal-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 setStoredApiToken(tokenInput);
                 setAuthPromptOpen(false);
                 void refreshLists();
               }}
-              style={{ display: "flex", flexDirection: "column", gap: 12 }}
             >
               <input
                 type="password"
@@ -2128,7 +2114,7 @@ export function App() {
                 onChange={(e) => setTokenInput(e.target.value)}
                 autoFocus
               />
-              <button type="submit" className="gem-new-pill" style={{ justifyContent: "center" }}>
+              <button type="submit" className="btn-primary">
                 Сохранить и подключиться
               </button>
             </form>
