@@ -1,125 +1,172 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import "./connectome.css";
 
 export interface ConnectomeBackgroundProps {
   /** Усиливает и ускоряет бегущие импульсы во время синхронизации */
   isSyncing?: boolean;
-  /** Включает лёгкий параллакс мембраны при движении курсора (по умолчанию true) */
+  /** Включает лёгкий параллакс сети при движении курсора (по умолчанию true) */
   enableParallax?: boolean;
 }
 
-const MembraneSvg: React.FC<{
-  side: "left" | "right";
-  patternId: string;
-  gradId: string;
-}> = ({ side, patternId, gradId }) => (
-  <svg
-    className={`ct-mesh ct-mesh--${side}`}
-    viewBox="0 0 520 900"
-    preserveAspectRatio="none"
-    aria-hidden="true"
-  >
-    <defs>
-      {/* Тонкая точечная фактура внутри перемычек мембраны */}
-      <pattern
-        id={patternId}
-        width="12"
-        height="12"
-        patternUnits="userSpaceOnUse"
-      >
-        <circle cx="1.5" cy="2" r="0.6" fill="var(--ct-mesh-dot)" />
-        <circle cx="6.5" cy="3.5" r="0.45" fill="var(--ct-mesh-dot)" opacity="0.65" />
-        <circle cx="10" cy="1.5" r="0.5" fill="var(--ct-mesh-dot)" opacity="0.5" />
-        <circle cx="3.5" cy="7.5" r="0.55" fill="var(--ct-mesh-dot)" opacity="0.8" />
-        <circle cx="8.5" cy="8.5" r="0.45" fill="var(--ct-mesh-dot)" opacity="0.6" />
-        <circle cx="11" cy="11" r="0.5" fill="var(--ct-mesh-dot)" opacity="0.45" />
-      </pattern>
+const VIEW_W = 520;
+const VIEW_H = 900;
+const CELL = 64;
+const MAX_LINK = 104;
 
-      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stopColor="var(--ct-mesh-fill-start)" />
-        <stop offset="100%" stopColor="var(--ct-mesh-fill-end)" />
-      </linearGradient>
-    </defs>
+interface NetNode {
+  x: number;
+  y: number;
+  r: number;
+  hub: boolean;
+  /** 1 у края экрана, 0 на внутренней границе сети */
+  fade: number;
+}
 
-    {/* Основное трабекулярное полотно с широким изгибом и органическими ячейками */}
-    <path
-      d="
-        M -20,-20 L 460,-20
-        C 340,68 235,148 182,250
-        C 134,342 114,398 114,450
-        C 114,502 134,558 182,650
-        C 235,752 340,832 460,920
-        L -20,920 Z
+interface NetLink {
+  a: number;
+  b: number;
+  cx: number;
+  cy: number;
+}
 
-        M 35,-10 C 120,-8 190,12 166,58 C 142,102 68,118 22,82 C -8,58 -4,4 35,-10 Z
-        M 218,-8 C 292,-10 356,14 316,58 C 282,94 218,88 202,48 C 190,18 196,-6 218,-8 Z
-        M 148,88 C 192,76 232,110 198,158 C 168,200 116,192 106,144 C 98,108 116,96 148,88 Z
-        M 12,126 C 64,122 92,162 76,222 C 62,272 16,282 -6,238 C -22,202 -18,130 12,126 Z
-        M 104,218 C 138,208 160,242 136,288 C 116,326 78,322 72,278 C 68,242 82,224 104,218 Z
-        M 6,304 C 54,298 76,348 76,450 C 76,552 54,602 6,596 C -22,592 -24,308 6,304 Z
-        M 104,682 C 82,676 68,658 72,622 C 78,578 116,574 136,612 C 160,658 138,692 104,682 Z
-        M 12,774 C -18,770 -22,698 -6,662 C 16,618 62,628 76,678 C 92,738 64,778 12,774 Z
-        M 148,812 C 116,804 98,792 106,756 C 116,708 168,700 198,742 C 232,790 192,824 148,812 Z
-        M 218,908 C 196,906 190,882 202,852 C 218,812 282,806 316,842 C 356,886 292,910 218,908 Z
-        M 35,910 C -4,896 -8,842 22,818 C 68,782 142,798 166,842 C 190,888 120,908 35,910 Z
-      "
-      fill={`url(#${gradId})`}
-      fillRule="evenodd"
-    />
+interface Network {
+  nodes: NetNode[];
+  links: NetLink[];
+  pulses: string[];
+}
 
-    {/* Повторная заливка точечной фактурой поверх градиента */}
-    <path
-      d="
-        M -20,-20 L 460,-20
-        C 340,68 235,148 182,250
-        C 134,342 114,398 114,450
-        C 114,502 134,558 182,650
-        C 235,752 340,832 460,920
-        L -20,920 Z
+/** Детерминированный ГПСЧ (mulberry32): узор одинаков при каждом рендере */
+function createRng(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-        M 35,-10 C 120,-8 190,12 166,58 C 142,102 68,118 22,82 C -8,58 -4,4 35,-10 Z
-        M 218,-8 C 292,-10 356,14 316,58 C 282,94 218,88 202,48 C 190,18 196,-6 218,-8 Z
-        M 148,88 C 192,76 232,110 198,158 C 168,200 116,192 106,144 C 98,108 116,96 148,88 Z
-        M 12,126 C 64,122 92,162 76,222 C 62,272 16,282 -6,238 C -22,202 -18,130 12,126 Z
-        M 104,218 C 138,208 160,242 136,288 C 116,326 78,322 72,278 C 68,242 82,224 104,218 Z
-        M 6,304 C 54,298 76,348 76,450 C 76,552 54,602 6,596 C -22,592 -24,308 6,304 Z
-        M 104,682 C 82,676 68,658 72,622 C 78,578 116,574 136,612 C 160,658 138,692 104,682 Z
-        M 12,774 C -18,770 -22,698 -6,662 C 16,618 62,628 76,678 C 92,738 64,778 12,774 Z
-        M 148,812 C 116,804 98,792 106,756 C 116,708 168,700 198,742 C 232,790 192,824 148,812 Z
-        M 218,908 C 196,906 190,882 202,852 C 218,812 282,806 316,842 C 356,886 292,910 218,908 Z
-        M 35,910 C -4,896 -8,842 22,818 C 68,782 142,798 166,842 C 190,888 120,908 35,910 Z
-      "
-      fill={`url(#${patternId})`}
-      fillRule="evenodd"
-      stroke="var(--ct-mesh-stroke)"
-      strokeWidth="1.05"
-    />
+function buildNetwork(seed: number): Network {
+  const rng = createRng(seed);
+  const nodes: NetNode[] = [];
 
-    {/* Внутренний деликатный контур вдоль главной дуги */}
-    <path
-      d="M 442,-20 C 324,68 220,148 168,250 C 120,342 100,398 100,450 C 100,502 120,558 168,650 C 220,752 324,832 442,920"
-      fill="none"
-      stroke="var(--ct-mesh-inner-stroke)"
-      strokeWidth="0.85"
-    />
+  // Узлы на сетке со случайным сдвигом; сеть сужается к середине высоты,
+  // оставляя место центральному блоку
+  for (let row = 0; row * CELL <= VIEW_H + CELL; row++) {
+    for (let col = 0; col * CELL <= VIEW_W; col++) {
+      const x = (col + (row % 2) * 0.5 + (rng() - 0.5) * 0.75) * CELL;
+      const y = (row + (rng() - 0.5) * 0.75) * CELL;
+      const bend = (y - VIEW_H / 2) / (VIEW_H / 2);
+      const fade = Math.min(1, 1 - x / (250 + 230 * bend * bend));
+      const keep = rng() < 0.4 + fade;
+      const hub = rng() < 0.16;
+      const r = hub ? 3.6 + rng() * 1.6 : 1.3 + rng() * 1.1;
+      if (fade > 0.04 && keep) nodes.push({ x, y, r, hub, fade });
+    }
+  }
 
-    {/* Бегущие импульсы вдоль основных траекторий */}
-    <path
-      className="ct-pulse-path"
-      d="M 460,-20 C 340,68 235,148 182,250 C 134,342 114,398 114,450 C 114,502 134,558 182,650 C 235,752 340,832 460,920"
-    />
-    <path
-      className="ct-pulse-path ct-pulse-path--delayed"
-      d="M 148,88 C 192,76 232,110 198,158 C 168,200 116,192 106,144"
-    />
-  </svg>
-);
+  // Каждый узел соединяется с ближайшими соседями, хабы — с большим числом
+  const links: NetLink[] = [];
+  const seen = new Set<string>();
+  nodes.forEach((node, i) => {
+    nodes
+      .map((other, j) => ({ j, d: Math.hypot(other.x - node.x, other.y - node.y) }))
+      .filter(({ j, d }) => j !== i && d < MAX_LINK)
+      .sort((p, q) => p.d - q.d)
+      .slice(0, node.hub ? 5 : 2)
+      .forEach(({ j }) => {
+        const a = Math.min(i, j);
+        const b = Math.max(i, j);
+        const key = `${a}-${b}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const bow = (rng() - 0.5) * 0.45;
+        const from = nodes[a];
+        const to = nodes[b];
+        links.push({
+          a,
+          b,
+          cx: (from.x + to.x) / 2 - (to.y - from.y) * bow,
+          cy: (from.y + to.y) / 2 + (to.x - from.x) * bow,
+        });
+      });
+  });
+
+  // Маршруты импульсов: обход связей от хабов без повторного захода в узел
+  const pulses = nodes
+    .flatMap((node, i) => (node.hub ? [i] : []))
+    .map((start) => {
+      const visited = new Set([start]);
+      let current = start;
+      let d = `M${nodes[start].x.toFixed(1)},${nodes[start].y.toFixed(1)}`;
+      while (visited.size < 10) {
+        const options = links.filter(
+          (l) =>
+            (l.a === current && !visited.has(l.b)) ||
+            (l.b === current && !visited.has(l.a))
+        );
+        if (options.length === 0) break;
+        const link = options[Math.floor(rng() * options.length)];
+        current = link.a === current ? link.b : link.a;
+        visited.add(current);
+        d += ` Q${link.cx.toFixed(1)},${link.cy.toFixed(1)} ${nodes[current].x.toFixed(1)},${nodes[current].y.toFixed(1)}`;
+      }
+      return { d, length: visited.size };
+    })
+    .sort((p, q) => q.length - p.length)
+    .slice(0, 5)
+    .map(({ d }) => d);
+
+  return { nodes, links, pulses };
+}
+
+const NETWORKS = { left: buildNetwork(7), right: buildNetwork(42) };
+
+const NeuralSvg: React.FC<{ side: "left" | "right" }> = ({ side }) => {
+  const { nodes, links, pulses } = NETWORKS[side];
+  return (
+    <svg
+      className={`ct-mesh ct-mesh--${side}`}
+      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+      preserveAspectRatio="xMinYMid slice"
+      aria-hidden="true"
+    >
+      {/* Связи (аксоны) */}
+      {links.map(({ a, b, cx, cy }) => (
+        <path
+          key={`${a}-${b}`}
+          className="ct-net-link"
+          d={`M${nodes[a].x.toFixed(1)},${nodes[a].y.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${nodes[b].x.toFixed(1)},${nodes[b].y.toFixed(1)}`}
+          opacity={(0.2 + 0.8 * Math.min(nodes[a].fade, nodes[b].fade)).toFixed(2)}
+        />
+      ))}
+
+      {/* Импульсы, бегущие от хабов по связям */}
+      {pulses.map((d, i) => (
+        <path
+          key={d}
+          className="ct-pulse-path"
+          d={d}
+          pathLength={100}
+          style={{ animationDelay: `${i * -2.7}s` }}
+        />
+      ))}
+
+      {/* Узлы (нейроны); у хабов — дополнительный контур */}
+      {nodes.map(({ x, y, r, hub, fade }, i) => (
+        <g key={i} opacity={(0.3 + 0.7 * fade).toFixed(2)}>
+          {hub && <circle className="ct-net-ring" cx={x} cy={y} r={r + 5} />}
+          <circle className="ct-net-node" cx={x} cy={y} r={r} />
+        </g>
+      ))}
+    </svg>
+  );
+};
 
 export const ConnectomeBackground: React.FC<ConnectomeBackgroundProps> = ({
   isSyncing = false,
   enableParallax = true,
 }) => {
-  const baseId = useId();
   const layerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -160,16 +207,8 @@ export const ConnectomeBackground: React.FC<ConnectomeBackgroundProps> = ({
       aria-hidden="true"
     >
       <div ref={layerRef} className="ct-mesh-layer">
-        <MembraneSvg
-          side="left"
-          patternId={`${baseId}-stipple-left`}
-          gradId={`${baseId}-grad-left`}
-        />
-        <MembraneSvg
-          side="right"
-          patternId={`${baseId}-stipple-right`}
-          gradId={`${baseId}-grad-right`}
-        />
+        <NeuralSvg side="left" />
+        <NeuralSvg side="right" />
       </div>
       <div className="ct-grain" />
     </div>

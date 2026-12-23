@@ -9,12 +9,9 @@
   --ct-text-primary: #f3f3f3;
   --ct-text-secondary: #969696;
   --ct-text-stat: #dedede;
-  --ct-mesh-stroke: rgba(255, 255, 255, 0.28);
-  --ct-mesh-inner-stroke: rgba(255, 255, 255, 0.12);
+  --ct-mesh-stroke: rgba(255, 255, 255, 0.2);
   --ct-mesh-pulse: rgba(255, 255, 255, 0.8);
-  --ct-mesh-dot: rgba(255, 255, 255, 0.24);
-  --ct-mesh-fill-start: rgba(255, 255, 255, 0.055);
-  --ct-mesh-fill-end: rgba(255, 255, 255, 0.015);
+  --ct-mesh-node: rgba(255, 255, 255, 0.55);
   --ct-logo-ring: rgba(255, 255, 255, 0.2);
   --ct-grain-opacity: 0.085;
 }
@@ -30,11 +27,8 @@
   --ct-text-secondary: #5f6368;
   --ct-text-stat: #1f1f1f;
   --ct-mesh-stroke: rgba(31, 31, 31, 0.16);
-  --ct-mesh-inner-stroke: rgba(31, 31, 31, 0.07);
   --ct-mesh-pulse: rgba(11, 87, 208, 0.55);
-  --ct-mesh-dot: rgba(31, 31, 31, 0.14);
-  --ct-mesh-fill-start: rgba(31, 31, 31, 0.035);
-  --ct-mesh-fill-end: rgba(31, 31, 31, 0.008);
+  --ct-mesh-node: rgba(31, 31, 31, 0.34);
   --ct-logo-ring: rgba(31, 31, 31, 0.14);
   --ct-grain-opacity: 0.03;
 }
@@ -81,6 +75,8 @@
   bottom: 0;
   width: min(36vw, 480px);
   height: 100%;
+  /* Плавное исчезновение у внутреннего края, если узор обрезан по ширине */
+  mask-image: linear-gradient(to right, #000 60%, transparent);
   animation: ct-breathe 14s ease-in-out infinite;
 }
 
@@ -96,27 +92,33 @@
   animation-name: ct-breathe-mirrored;
 }
 
-/* Бегущие импульсы вдоль контуров мембраны */
+/* Нейронная сеть: связи и узлы */
+.ct-net-link,
+.ct-net-ring {
+  fill: none;
+  stroke: var(--ct-mesh-stroke);
+  stroke-width: 1;
+}
+
+.ct-net-node {
+  fill: var(--ct-mesh-node);
+}
+
+/* Импульсы, бегущие по связям (длина пути нормирована: pathLength=100) */
 .ct-pulse-path {
   fill: none;
   stroke: var(--ct-mesh-pulse);
   stroke-width: 1.25;
   stroke-linecap: round;
-  stroke-dasharray: 56 640;
+  stroke-dasharray: 7 113;
   stroke-dashoffset: 0;
-  opacity: 0.28;
-  animation: ct-pulse-flow 12s linear infinite;
+  opacity: 0.55;
+  animation: ct-pulse-flow 13s linear infinite;
   transition: opacity 300ms ease;
 }
 
-.ct-pulse-path--delayed {
-  stroke-dasharray: 42 720;
-  animation-duration: 16s;
-  animation-delay: -6s;
-}
-
 .ct-bg-root--syncing .ct-pulse-path {
-  opacity: 0.85;
+  opacity: 0.95;
   animation-duration: 2.6s;
 }
 
@@ -282,8 +284,8 @@
 }
 
 @keyframes ct-pulse-flow {
-  from { stroke-dashoffset: 696; }
-  to { stroke-dashoffset: 0; }
+  from { stroke-dashoffset: 7; }
+  to { stroke-dashoffset: -113; }
 }
 
 @keyframes ct-spin {
