@@ -2,11 +2,11 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use connectome_core::ArchiveStore;
+use connectome_core::{ArchiveStore, AutoSyncStatus};
 use connectome_index::{ArchiveWatcher, IndexDb, IndexUpdateEvent};
 use connectome_widgets::WidgetServerHandle;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Notify, RwLock};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GeminiSyncProgress {
@@ -61,6 +61,8 @@ pub struct AppState {
     pub sync_in_progress: Arc<AtomicBool>,
     pub sync_cancel: Arc<AtomicBool>,
     pub last_sync_progress: Arc<RwLock<Option<GeminiSyncProgress>>>,
+    pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
+    pub auto_sync_notify: Arc<Notify>,
     pub auth_token: Option<String>,
     pub http_client: reqwest::Client,
 }

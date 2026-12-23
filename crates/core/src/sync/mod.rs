@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod auto_sync;
 pub mod chatgpt_client;
 pub mod gemini_client;
 pub mod myactivity_client;
@@ -18,6 +19,10 @@ pub use accounts::{
     load_myactivity_session_file, next_new_account_id_and_label, save_gemini_session_file,
     save_google_accounts, save_myactivity_session_file, set_account_myactivity_cookies,
     summarize_google_accounts, update_account_label_if_default, upsert_google_account_cookies,
+};
+pub use auto_sync::{
+    AutoSyncConfig, AutoSyncStatus, DEFAULT_EARLY_STOP_THRESHOLD, DeltaEarlyStop,
+    is_auto_pause_error, load_auto_sync_config, save_auto_sync_config,
 };
 pub use chatgpt_client::{
     ChatGptSessionFile, ChatGptSyncClient, load_chatgpt_session_file, remove_chatgpt_session_file,

@@ -35,6 +35,8 @@ const SHOW_FALLBACK: Duration = Duration::from_secs(8);
 /// How long a requested chat may take to show up in the address before it counts as missing.
 const CHAT_OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const EXIT_IMPORT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Quiet debounced auto-save interval while the user stays inside an open Gemini chat.
+const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(45);
 
 /// The single Gemini pane; managed separately from `AppState`.
 #[derive(Default)]
@@ -507,10 +509,12 @@ fn emit_state(app: &AppHandle, view: &Webview) {
     emit(app, PaneEvent::State(page_state(view)));
 }
 
-/// Reports page changes to the UI and saves a chat when the user moves on to another one.
+/// Reports page changes to the UI, saves a chat when the user moves on, and performs quiet debounced
+/// auto-save while staying on an open chat (writes only when `content_hash` changes).
 async fn watch_page(app: AppHandle, view: Webview, account_id: String) {
     let started = Instant::now();
     let mut last = PaneState::default();
+    let mut last_auto_save_check = Instant::now();
     loop {
         tokio::time::sleep(URL_POLL).await;
         let state = app.state::<GeminiPane>();
@@ -523,8 +527,22 @@ async fn watch_page(app: AppHandle, view: Webview, account_id: String) {
         let current = page_state(&view);
         let rejected = check_pending(&app, &view, &current);
         if current == last {
+            if let Some(ref open_id) = current.chat_id
+                && last_auto_save_check.elapsed() >= AUTO_SAVE_INTERVAL
+                && !app
+                    .state::<AppState>()
+                    .sync_in_progress
+                    .load(Ordering::Acquire)
+            {
+                last_auto_save_check = Instant::now();
+                // Quiet save: skip noisy error banners during background polling.
+                if let Err(err) = import_chat(&app, &view, &account_id, open_id).await {
+                    tracing::debug!("Gemini quiet auto-save skipped: {err}");
+                }
+            }
             continue;
         }
+        last_auto_save_check = Instant::now();
         emit(&app, PaneEvent::State(current.clone()));
         let left = std::mem::replace(&mut last, current);
         if let Some(left_id) = left.chat_id

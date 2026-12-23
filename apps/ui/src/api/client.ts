@@ -13,6 +13,8 @@ import type {
   ArchiveStats,
   AskRequest,
   AskResponse,
+  AutoSyncConfig,
+  AutoSyncStatus,
   BatchTagApplyRequest,
   BatchTagCandidate,
   BatchTagPreviewRequest,
@@ -145,6 +147,9 @@ export interface ApiClient {
     options?: boolean | StartSyncOptions,
   ): Promise<GeminiSyncProgress>;
   cancelProviderSync(provider: string): Promise<void>;
+  getAutoSyncStatus(): Promise<AutoSyncStatus>;
+  saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncStatus>;
+  triggerAutoSyncNow(): Promise<AutoSyncStatus>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
   onAuthUpdated(handler: () => void): Promise<() => void>;
@@ -531,6 +536,18 @@ export class TauriApiClient implements ApiClient {
 
   cancelProviderSync(_provider: string): Promise<void> {
     return invoke<void>("cancel_provider_sync");
+  }
+
+  getAutoSyncStatus(): Promise<AutoSyncStatus> {
+    return invoke<AutoSyncStatus>("get_auto_sync_status");
+  }
+
+  saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncStatus> {
+    return invoke<AutoSyncStatus>("save_auto_sync_config_cmd", { config });
+  }
+
+  triggerAutoSyncNow(): Promise<AutoSyncStatus> {
+    return invoke<AutoSyncStatus>("trigger_auto_sync_now");
   }
 
   startGeminiSync(
@@ -1197,6 +1214,23 @@ export class HttpApiClient implements ApiClient {
       `/api/v1/sync/provider/${encodeURIComponent(provider)}/cancel`,
       { method: "POST" },
     );
+  }
+
+  getAutoSyncStatus(): Promise<AutoSyncStatus> {
+    return this.request<AutoSyncStatus>("/api/v1/sync/auto");
+  }
+
+  saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncStatus> {
+    return this.request<AutoSyncStatus>("/api/v1/sync/auto", {
+      method: "POST",
+      body: JSON.stringify(config),
+    });
+  }
+
+  triggerAutoSyncNow(): Promise<AutoSyncStatus> {
+    return this.request<AutoSyncStatus>("/api/v1/sync/auto/run-now", {
+      method: "POST",
+    });
   }
 
   startGeminiSync(

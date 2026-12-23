@@ -7,13 +7,15 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use connectome_core::{
-    AccountHealthStatus, AttachmentRef, ChatGptSyncClient, GeminiIndexMap, GeminiSyncClient,
+    AccountHealthStatus, AttachmentRef, AutoSyncConfig, AutoSyncStatus, ChatGptSyncClient,
+    DEFAULT_EARLY_STOP_THRESHOLD, DeltaEarlyStop, GeminiIndexMap, GeminiSyncClient,
     GoogleAccountRecord, GoogleAccountSummary, MyActivityClient, ProvidersSnapshot,
     build_providers_snapshot, chat_matches_local_with_cached_media, check_all_accounts_health,
-    collect_sync_accounts, detect_google_account_email,
-    is_default_account_label, load_chatgpt_session_file, load_gemini_session_file,
-    load_google_accounts, myactivity_entry_to_chat_document, next_new_account_id_and_label,
-    parse_chatgpt_conversations_export, remove_chatgpt_session_file, save_chatgpt_session_file,
+    collect_sync_accounts, detect_google_account_email, is_auto_pause_error,
+    is_default_account_label, load_auto_sync_config, load_chatgpt_session_file,
+    load_gemini_session_file, load_google_accounts, myactivity_entry_to_chat_document,
+    next_new_account_id_and_label, parse_chatgpt_conversations_export,
+    remove_chatgpt_session_file, save_auto_sync_config, save_chatgpt_session_file,
     save_google_accounts, store_downloaded_attachment, summarize_google_accounts,
     update_account_label_if_default, upsert_google_account_cookies,
 };
@@ -622,8 +624,10 @@ async fn sync_single_gemini_account(
     let _ = state.events_tx.send(ServerEvent::SyncProgress(listing_evt));
 
     let account_label_for_cb = account.label.clone();
+    let mut early_stop = (mode == SyncMode::Smart)
+        .then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
     let summaries = client
-        .list_chats_from_cursor(
+        .list_chats_with_early_stop(
             &tokens,
             None,
             |_, _, _| {},
@@ -639,6 +643,33 @@ async fn sync_single_gemini_account(
                     accounts_total: Some(accounts_total),
                     ..Default::default()
                 }));
+            },
+            |page_items| {
+                let Some(es) = early_stop.as_mut() else {
+                    return false;
+                };
+                for summary in page_items {
+                    let chat_id = format!("gemini_{}", summary.external_id);
+                    if let Some(marker) = existing_markers.get(&chat_id) {
+                        let title_changed =
+                            !summary.title.is_empty() && summary.title != marker.title;
+                        let time_newer = match (
+                            summary.updated_at,
+                            chrono::DateTime::parse_from_rfc3339(&marker.updated_at).ok(),
+                        ) {
+                            (Some(remote_ts), Some(local_ts)) => {
+                                remote_ts > local_ts.with_timezone(&chrono::Utc)
+                            }
+                            _ => false,
+                        };
+                        if es.observe(true, title_changed || time_newer) {
+                            return true;
+                        }
+                    } else {
+                        es.observe(false, true);
+                    }
+                }
+                false
             },
         )
         .await
@@ -1405,8 +1436,42 @@ async fn run_chatgpt_sync_task(
         .resolve_access_token()
         .await
         .map_err(|e| e.to_string())?;
+    let mut active_early_stop = (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+    let mut archived_early_stop = (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+    let existing_markers = if full_resync {
+        HashMap::new()
+    } else {
+        db.get_chat_sync_markers().unwrap_or_default()
+    };
     let chats = client
-        .list_conversations(&token)
+        .list_conversations_with_early_stop(&token, |is_archived, page_items| {
+            let es = if is_archived {
+                archived_early_stop.as_mut()
+            } else {
+                active_early_stop.as_mut()
+            };
+            let Some(es) = es else {
+                return false;
+            };
+            for summary in page_items {
+                let chat_id = format!("chatgpt_{}", summary.external_id);
+                if let Some(marker) = existing_markers.get(&chat_id) {
+                    let title_changed =
+                        !summary.title.is_empty() && summary.title != marker.title;
+                    let time_newer = chrono::DateTime::parse_from_rfc3339(&marker.updated_at)
+                        .ok()
+                        .is_none_or(|local_ts| {
+                            summary.updated_at > local_ts.with_timezone(&chrono::Utc)
+                        });
+                    if es.observe(true, title_changed || time_newer) {
+                        return true;
+                    }
+                } else {
+                    es.observe(false, true);
+                }
+            }
+            false
+        })
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1626,4 +1691,218 @@ pub async fn cancel_provider_sync(
     let _ = provider;
     state.sync_cancel.store(true, Ordering::Release);
     Ok(Json(serde_json::json!({ "cancelled": true })))
+}
+
+pub async fn get_auto_sync_status(State(state): State<AppState>) -> ApiResult<AutoSyncStatus> {
+    Ok(Json(state.auto_sync_status.read().await.clone()))
+}
+
+pub async fn save_auto_sync_config_route(
+    State(state): State<AppState>,
+    Json(cfg): Json<AutoSyncConfig>,
+) -> ApiResult<AutoSyncStatus> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let saved = save_auto_sync_config(&cache_dir, &cfg)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut status = state.auto_sync_status.write().await;
+    status.enabled = saved.enabled;
+    status.interval_minutes = saved.interval_minutes;
+    status.sync_gemini = saved.sync_gemini;
+    status.sync_chatgpt = saved.sync_chatgpt;
+    status.sync_antigravity = saved.sync_antigravity;
+    // Re-enabling or updating config clears any previous auto-pause so the user can resume cleanly.
+    if saved.enabled {
+        status.paused_reason = None;
+        status.consecutive_errors = 0;
+        status.next_run_at = Some(
+            (chrono::Utc::now() + chrono::Duration::minutes(saved.interval_minutes as i64))
+                .to_rfc3339(),
+        );
+    } else {
+        status.next_run_at = None;
+    }
+    let snapshot = status.clone();
+    drop(status);
+    state.auto_sync_notify.notify_waiters();
+    Ok(Json(snapshot))
+}
+
+pub async fn trigger_auto_sync_now(State(state): State<AppState>) -> ApiResult<AutoSyncStatus> {
+    {
+        let mut status = state.auto_sync_status.write().await;
+        status.paused_reason = None;
+        status.consecutive_errors = 0;
+    }
+    let state_bg = state.clone();
+    tokio::spawn(async move {
+        let _ = run_auto_sync_cycle(&state_bg).await;
+    });
+    Ok(Json(state.auto_sync_status.read().await.clone()))
+}
+
+pub fn spawn_auto_sync_scheduler(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            let (enabled, interval_minutes, paused) = {
+                let s = state.auto_sync_status.read().await;
+                (s.enabled, s.interval_minutes.clamp(1, 1440), s.paused_reason.is_some())
+            };
+
+            if !enabled || paused {
+                if !enabled {
+                    state.auto_sync_status.write().await.next_run_at = None;
+                }
+                state.auto_sync_notify.notified().await;
+                continue;
+            }
+
+            let wait = std::time::Duration::from_secs(interval_minutes * 60);
+            state.auto_sync_status.write().await.next_run_at = Some(
+                (chrono::Utc::now() + chrono::Duration::minutes(interval_minutes as i64))
+                    .to_rfc3339(),
+            );
+
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {
+                    let _ = run_auto_sync_cycle(&state).await;
+                }
+                _ = state.auto_sync_notify.notified() => {
+                    // Config changed; re-evaluate loop immediately.
+                }
+            }
+        }
+    });
+}
+
+async fn run_auto_sync_cycle(state: &AppState) -> Result<(), String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let cfg = load_auto_sync_config(&cache_dir);
+    if !cfg.enabled {
+        return Ok(());
+    }
+    if state
+        .sync_in_progress
+        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        return Ok(());
+    }
+    state.sync_cancel.store(false, Ordering::Release);
+
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let Some(store) = rt.store.clone() else {
+            if let Some(w) = &rt.watcher {
+                w.set_paused(false);
+            }
+            state.sync_in_progress.store(false, Ordering::Release);
+            return Ok(());
+        };
+        (rt.db.clone(), store)
+    };
+    let _guard = SyncResetGuard {
+        state: state.clone(),
+    };
+
+    {
+        let mut s = state.auto_sync_status.write().await;
+        s.running = true;
+        s.last_run_at = Some(chrono::Utc::now().to_rfc3339());
+    }
+
+    let mut summary_parts = Vec::new();
+    let mut pause_err: Option<String> = None;
+    let mut any_err: Option<String> = None;
+
+    if cfg.sync_gemini {
+        let accounts = collect_sync_accounts(&cache_dir);
+        if !accounts.is_empty() {
+            match run_unified_sync_task(
+                state.clone(),
+                db.clone(),
+                store.clone(),
+                accounts,
+                SyncMode::Smart,
+                vec!["gemini".to_string()],
+            )
+            .await
+            {
+                Ok(()) => {
+                    if let Some(prog) = state.last_sync_progress.read().await.clone() {
+                        if let Some(err) = prog.last_error
+                            && is_auto_pause_error(&err)
+                        {
+                            pause_err = Some(err);
+                        }
+                        summary_parts.push(format!("Gemini: +{} / ↻{}", prog.imported, prog.updated));
+                    }
+                }
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
+            }
+        }
+    }
+
+    if cfg.sync_chatgpt
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(session) = load_chatgpt_session_file(&cache_dir)
+    {
+        match run_chatgpt_sync_task(
+            state.clone(),
+            db,
+            store,
+            session.cookie_header,
+            session.access_token,
+            session.user_agent,
+            false,
+        )
+        .await
+        {
+            Ok(()) => {
+                if let Some(prog) = state.last_sync_progress.read().await.clone() {
+                    if let Some(err) = prog.last_error
+                        && is_auto_pause_error(&err)
+                    {
+                        pause_err = Some(err);
+                    }
+                    summary_parts.push(format!("ChatGPT: +{}", prog.imported));
+                }
+            }
+            Err(e) => {
+                if is_auto_pause_error(&e) {
+                    pause_err = Some(e.clone());
+                }
+                any_err = Some(e);
+            }
+        }
+    }
+
+    let mut s = state.auto_sync_status.write().await;
+    s.running = false;
+    if let Some(err) = pause_err {
+        s.paused_reason = Some(err.clone());
+        s.last_result = Some(format!("Авто-пауза: {err}"));
+        s.consecutive_errors = s.consecutive_errors.saturating_add(1);
+        s.next_run_at = None;
+    } else if let Some(err) = any_err {
+        s.last_result = Some(format!("Ошибка: {err}"));
+        s.consecutive_errors = s.consecutive_errors.saturating_add(1);
+    } else {
+        s.consecutive_errors = 0;
+        s.last_result = if summary_parts.is_empty() {
+            Some("Нет подключённых источников для авто-синка".to_string())
+        } else {
+            Some(summary_parts.join(" · "))
+        };
+    }
+
+    Ok(())
 }

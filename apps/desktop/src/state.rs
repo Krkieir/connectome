@@ -3,14 +3,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use connectome_core::{ArchiveStore, write_atomic};
+use connectome_core::{ArchiveStore, AutoSyncStatus, load_auto_sync_config, write_atomic};
 use connectome_index::{
     ArchiveWatcher, GraphConfig, IndexDb, rebuild_graph_edges, sync_from_archive,
 };
 use connectome_widgets::{WidgetServer, WidgetServerHandle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
@@ -42,6 +42,8 @@ pub struct AppState {
     pub runtime: RwLock<AppRuntime>,
     pub sync_cancel: Arc<AtomicBool>,
     pub sync_in_progress: Arc<AtomicBool>,
+    pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
+    pub auto_sync_notify: Arc<Notify>,
     pub login_window_target: RwLock<Option<(String, String)>>,
     pub resolving_account_emails: Arc<AtomicBool>,
 }
@@ -53,6 +55,7 @@ impl AppState {
 
         let db = IndexDb::open(local_cache_dir.join("cache.sqlite")).map_err(|e| e.to_string())?;
         let state_file = load_state_file(&local_cache_dir);
+        let initial_auto_sync = load_auto_sync_config(&local_cache_dir);
         let initial_store = state_file
             .archive_dir
             .as_ref()
@@ -71,6 +74,10 @@ impl AppState {
             }),
             sync_cancel: Arc::new(AtomicBool::new(false)),
             sync_in_progress: Arc::new(AtomicBool::new(false)),
+            auto_sync_status: Arc::new(RwLock::new(AutoSyncStatus::from_config(
+                &initial_auto_sync,
+            ))),
+            auto_sync_notify: Arc::new(Notify::new()),
             login_window_target: RwLock::new(None),
             resolving_account_emails: Arc::new(AtomicBool::new(false)),
         })

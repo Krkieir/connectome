@@ -185,6 +185,11 @@ export function SyncProgressPanel({
             <Loader2 size={15} className="spin sync-icon-active" />
           )}
           <span className="sync-progress-title">{phaseTitle(progress)}</span>
+          {progress?.provider && (
+            <span className="sync-stat-badge" style={{ textTransform: "capitalize" }}>
+              {progress.provider}
+            </span>
+          )}
           {total > 0 && (
             <span className="sync-progress-fraction">
               {current} / {total} ({pct}%)

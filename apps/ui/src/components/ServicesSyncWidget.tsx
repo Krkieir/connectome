@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Globe, Layers } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Globe, Layers, Play, RefreshCw } from "lucide-react";
 import { ChatGptSyncWidget } from "./ChatGptSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
 import type { ApiClient } from "../api/client";
-import type { ProvidersSnapshot } from "../api/types";
+import type { AutoSyncConfig, AutoSyncStatus, ProvidersSnapshot } from "../api/types";
 import { DEFAULT_PROVIDER_DESCRIPTORS, getProviderColor } from "../utils/providers";
 
 export function ServicesSyncWidget({
@@ -20,6 +20,8 @@ export function ServicesSyncWidget({
     accounts: [],
   });
   const [activeTab, setActiveTab] = useState<string>("gemini");
+  const [autoSync, setAutoSync] = useState<AutoSyncStatus | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
 
   const refreshSummary = async () => {
     try {
@@ -28,11 +30,50 @@ export function ServicesSyncWidget({
     } catch {
       // Keep default descriptors if providers endpoint is unavailable
     }
+    try {
+      const status = await client.getAutoSyncStatus();
+      setAutoSync(status);
+    } catch {
+      // Optional endpoint during transitions
+    }
   };
 
   useEffect(() => {
     void refreshSummary();
   }, [client]);
+
+  const updateAutoSync = async (patch: Partial<AutoSyncConfig>) => {
+    if (!autoSync) return;
+    setAutoBusy(true);
+    try {
+      const next: AutoSyncConfig = {
+        enabled: patch.enabled ?? autoSync.enabled,
+        interval_minutes: patch.interval_minutes ?? autoSync.interval_minutes,
+        sync_gemini: patch.sync_gemini ?? autoSync.sync_gemini,
+        sync_chatgpt: patch.sync_chatgpt ?? autoSync.sync_chatgpt,
+        sync_antigravity: patch.sync_antigravity ?? autoSync.sync_antigravity,
+      };
+      const updated = await client.saveAutoSyncConfig(next);
+      setAutoSync(updated);
+    } catch {
+      // Keep previous state
+    } finally {
+      setAutoBusy(false);
+    }
+  };
+
+  const handleRunAutoNow = async () => {
+    setAutoBusy(true);
+    try {
+      const updated = await client.triggerAutoSyncNow();
+      setAutoSync(updated);
+      onSyncFinished?.();
+    } catch {
+      // Ignore error
+    } finally {
+      setAutoBusy(false);
+    }
+  };
 
   const handleFinished = () => {
     void refreshSummary();
@@ -139,6 +180,85 @@ export function ServicesSyncWidget({
           </div>
         )}
       </div>
+
+      {autoSync && (
+        <div
+          className="auto-sync-bar"
+          style={{
+            marginTop: 12,
+            padding: "10px 12px",
+            borderRadius: 10,
+            border: "1px solid var(--border, rgba(255,255,255,0.1))",
+            background: "var(--surface-elevated, rgba(255,255,255,0.03))",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                checked={autoSync.enabled}
+                disabled={autoBusy || !archiveReady}
+                onChange={(e) => void updateAutoSync({ enabled: e.target.checked })}
+              />
+              <Clock size={13} />
+              <span>Авто-синхронизация (дельта)</span>
+            </label>
+
+            <select
+              value={autoSync.interval_minutes}
+              disabled={autoBusy}
+              aria-label="Интервал авто-синхронизации"
+              onChange={(e) =>
+                void updateAutoSync({ interval_minutes: Number(e.target.value) })
+              }
+              style={{ fontSize: 12, padding: "2px 6px", borderRadius: 6 }}
+            >
+              <option value={5}>Каждые 5 мин</option>
+              <option value={15}>Каждые 15 мин</option>
+              <option value={30}>Каждые 30 мин</option>
+              <option value={60}>Каждый час</option>
+              <option value={180}>Каждые 3 часа</option>
+            </select>
+
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={autoBusy || !archiveReady || autoSync.running}
+              onClick={() => void handleRunAutoNow()}
+              style={{ marginLeft: "auto", padding: "3px 8px", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}
+            >
+              {autoSync.running ? <RefreshCw size={11} className="spin" /> : <Play size={11} />}
+              <span>{autoSync.running ? "Идёт..." : "Проверить сейчас"}</span>
+            </button>
+          </div>
+
+          {autoSync.paused_reason && (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#f59e0b" }}>
+              <AlertTriangle size={13} />
+              <span>Авто-пауза: {autoSync.paused_reason}</span>
+            </div>
+          )}
+
+          {(autoSync.last_result || autoSync.next_run_at) && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", opacity: 0.78 }}>
+              {autoSync.last_result && <span>Последний запуск: {autoSync.last_result}</span>}
+              {autoSync.next_run_at && autoSync.enabled && !autoSync.paused_reason && (
+                <span>
+                  Следующий:{" "}
+                  {new Date(autoSync.next_run_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

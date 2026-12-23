@@ -360,12 +360,29 @@ impl GeminiSyncClient {
         &self,
         tokens: &GeminiSessionTokens,
         start_cursor: Option<String>,
-        mut on_cursor: C,
-        mut on_progress: F,
+        on_cursor: C,
+        on_progress: F,
     ) -> Result<Vec<GeminiChatSummary>, CoreError>
     where
         C: FnMut(Option<&str>, usize, usize),
         F: FnMut(usize),
+    {
+        self.list_chats_with_early_stop(tokens, start_cursor, on_cursor, on_progress, |_| false)
+            .await
+    }
+
+    pub async fn list_chats_with_early_stop<F, C, S>(
+        &self,
+        tokens: &GeminiSessionTokens,
+        start_cursor: Option<String>,
+        mut on_cursor: C,
+        mut on_progress: F,
+        mut should_stop_page: S,
+    ) -> Result<Vec<GeminiChatSummary>, CoreError>
+    where
+        C: FnMut(Option<&str>, usize, usize),
+        F: FnMut(usize),
+        S: FnMut(&[GeminiChatSummary]) -> bool,
     {
         let mut all_chats = Vec::new();
         let mut seen_ids = HashSet::new();
@@ -473,12 +490,14 @@ impl GeminiSyncClient {
 
             let mut page_next_cursor: Option<String> = None;
             let mut found_in_page = 0usize;
+            let mut page_items = Vec::new();
 
             for frame in frames {
                 if frame.rpc_id == "MaZiqc" {
                     let (chats, _) = parse_gemini_chat_list(&frame.payload);
                     for c in chats {
                         if seen_ids.insert(c.external_id.clone()) {
+                            page_items.push(c.clone());
                             all_chats.push(c);
                             found_in_page += 1;
                         }
@@ -502,6 +521,15 @@ impl GeminiSyncClient {
 
             on_cursor(page_next_cursor.as_deref(), all_chats.len(), found_in_page);
             on_progress(all_chats.len());
+
+            if !page_items.is_empty() && should_stop_page(&page_items) {
+                tracing::info!(
+                    page,
+                    total_listed = all_chats.len(),
+                    "Gemini delta sync early-stop triggered"
+                );
+                break;
+            }
 
             match page_next_cursor {
                 Some(next) if found_in_page > 0 && seen_cursors.insert(next.clone()) => {

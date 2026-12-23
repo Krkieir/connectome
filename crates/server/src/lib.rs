@@ -11,12 +11,12 @@ use std::sync::Arc;
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
-use connectome_core::ArchiveStore;
+use connectome_core::{ArchiveStore, AutoSyncStatus, load_auto_sync_config};
 use connectome_index::{
     ArchiveWatcher, GraphConfig, IndexDb, IndexError, rebuild_graph_edges, sync_from_archive,
 };
 use connectome_widgets::WidgetServer;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Notify, RwLock};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
@@ -88,6 +88,7 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         None
     };
 
+    let initial_auto_sync_cfg = load_auto_sync_config(&opts.local_cache_dir);
     let runtime = ServerRuntime {
         local_cache_dir: opts.local_cache_dir,
         archive_dir: persisted.archive_dir,
@@ -97,15 +98,21 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         watcher: watcher_opt,
     };
 
-    Ok(AppState {
+    let state = AppState {
         runtime: Arc::new(RwLock::new(runtime)),
         events_tx,
         sync_in_progress: Arc::new(AtomicBool::new(false)),
         sync_cancel: Arc::new(AtomicBool::new(false)),
         last_sync_progress: Arc::new(RwLock::new(None)),
+        auto_sync_status: Arc::new(RwLock::new(AutoSyncStatus::from_config(
+            &initial_auto_sync_cfg,
+        ))),
+        auto_sync_notify: Arc::new(Notify::new()),
         auth_token,
         http_client: reqwest::Client::new(),
-    })
+    };
+    sync::spawn_auto_sync_scheduler(state.clone());
+    Ok(state)
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -155,6 +162,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/import/chatgpt", post(sync::import_chatgpt_json))
         .route("/sync/myactivity", post(sync::start_myactivity_sync))
         .route("/sync/status", get(sync::get_sync_status))
+        .route(
+            "/sync/auto",
+            get(sync::get_auto_sync_status).post(sync::save_auto_sync_config_route),
+        )
+        .route("/sync/auto/run-now", post(sync::trigger_auto_sync_now))
         .route("/ai/config", get(ai::get_ai_config).post(ai::save_ai_config))
         .route("/ai/models", post(ai::list_ai_models))
         .route("/ai/agent", post(ai::ai_agent_sse))

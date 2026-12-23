@@ -290,6 +290,28 @@ export interface StartSyncOptions {
   sources?: SyncSource[];
 }
 
+export interface AutoSyncConfig {
+  enabled: boolean;
+  interval_minutes: number;
+  sync_gemini: boolean;
+  sync_chatgpt: boolean;
+  sync_antigravity: boolean;
+}
+
+export interface AutoSyncStatus {
+  enabled: boolean;
+  interval_minutes: number;
+  sync_gemini: boolean;
+  sync_chatgpt: boolean;
+  sync_antigravity: boolean;
+  running: boolean;
+  paused_reason: string | null;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  last_result: string | null;
+  consecutive_errors: number;
+}
+
 export interface GeminiSyncProgress {
   phase: string;
   current: number;

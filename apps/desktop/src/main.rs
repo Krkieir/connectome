@@ -89,6 +89,7 @@ fn main() {
                 {
                     warn!("Failed to auto-activate saved archive_dir: {err}");
                 }
+                commands::spawn_auto_sync_scheduler(handle.clone());
             });
             Ok(())
         })
@@ -138,6 +139,9 @@ fn main() {
             commands::open_provider_login,
             commands::start_provider_sync,
             commands::cancel_provider_sync,
+            commands::get_auto_sync_status,
+            commands::save_auto_sync_config_cmd,
+            commands::trigger_auto_sync_now,
             commands::toggle_pin_chat,
             commands::get_ai_config,
             commands::save_ai_config,

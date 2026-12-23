@@ -216,6 +216,20 @@ impl ChatGptSyncClient {
         &self,
         token: &str,
     ) -> Result<Vec<ChatGptChatSummary>, CoreError> {
+        self.list_conversations_with_early_stop(token, |_, _| false)
+            .await
+    }
+
+    /// Lists active and archived conversations ordered by `updated`.
+    /// When `should_stop_page(is_archived, page_items)` returns true, stops paging that list early.
+    pub async fn list_conversations_with_early_stop<S>(
+        &self,
+        token: &str,
+        mut should_stop_page: S,
+    ) -> Result<Vec<ChatGptChatSummary>, CoreError>
+    where
+        S: FnMut(bool, &[ChatGptChatSummary]) -> bool,
+    {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
 
@@ -231,10 +245,21 @@ impl ChatGptSyncClient {
                 let raw = self.get_authed_json(&url, token).await?;
                 let page = parse_chatgpt_conversation_list(&raw);
                 let count = page.chats.len();
+                let mut page_items = Vec::with_capacity(count);
                 for chat in page.chats {
                     if seen.insert(chat.external_id.clone()) {
+                        page_items.push(chat.clone());
                         out.push(chat);
                     }
+                }
+                if !page_items.is_empty() && should_stop_page(is_archived, &page_items) {
+                    tracing::info!(
+                        is_archived,
+                        offset,
+                        total_listed = out.len(),
+                        "ChatGPT delta sync early-stop triggered"
+                    );
+                    break;
                 }
                 if !page.has_more || count == 0 {
                     break;
