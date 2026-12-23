@@ -276,6 +276,15 @@ export function ProjectSynthesisPreviewModal({
                               }))
                             }
                           />
+                          {(np as { kind?: string }).kind && (
+                            <span className="badge" style={{ flexShrink: 0 }}>
+                              {(np as { kind?: string }).kind === "sphere"
+                                ? "Сфера"
+                                : (np as { kind?: string }).kind === "state"
+                                  ? "Состояние"
+                                  : "Проект"}
+                            </span>
+                          )}
                         </label>
                         <textarea
                           className="proj-textarea"

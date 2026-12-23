@@ -37,11 +37,37 @@ import {
   resolveChatAccountLabel,
 } from "../utils/accounts";
 
-type ColorMode = "provider" | "tag" | "cluster";
+type ColorMode = "provider" | "project" | "kind" | "account" | "recency" | "tag" | "cluster";
 type GraphViewMode = "projects" | "chats";
+
+const GRAPH_SETTINGS_KEY = "connectome.graph.settings.v1";
+
+interface PersistedGraphSettings {
+  visibleEdgeTypes?: Partial<Record<EdgeType, boolean>>;
+  minWeight?: number;
+  nodeScale?: number;
+  edgeScale?: number;
+  labelThreshold?: number;
+  repulsion?: number;
+  colorMode?: ColorMode;
+  hideOneOff?: boolean;
+  egoDepth?: 0 | 1 | 2;
+  kindFilter?: string;
+}
+
+function loadGraphSettings(): PersistedGraphSettings {
+  try {
+    const raw = window.localStorage.getItem(GRAPH_SETTINGS_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as PersistedGraphSettings;
+  } catch {
+    return {};
+  }
+}
 
 const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
   { type: "same_project", label: "Проект" },
+  { type: "shared_facet", label: "Грани" },
   { type: "shared_entity", label: "Якоря" },
   { type: "continuation", label: "Продолжения" },
   { type: "shared_topic", label: "Домены" },
@@ -49,6 +75,17 @@ const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
   { type: "tag", label: "Теги" },
   { type: "manual", label: "Ручные" },
 ];
+
+const DEFAULT_EDGE_TYPES: Record<EdgeType, boolean> = {
+  same_project: true,
+  shared_facet: true,
+  shared_entity: true,
+  continuation: true,
+  shared_topic: true,
+  semantic: true,
+  tag: true,
+  manual: true,
+};
 
 function hashColor(key: string, tones: readonly string[]): string {
   let h = 0;
@@ -114,37 +151,67 @@ export function GraphView({
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const savedSettings = useMemo(() => loadGraphSettings(), []);
+
   // Semantic zoom & project view state
   const [viewMode, setViewMode] = useState<GraphViewMode>("chats");
   const userToggledModeRef = useRef(false);
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
   const [inboxOnly, setInboxOnly] = useState(false);
-  const [hideOneOff, setHideOneOff] = useState(false);
+  const [hideOneOff, setHideOneOff] = useState(savedSettings.hideOneOff ?? false);
+  const [kindFilter, setKindFilter] = useState<string>(savedSettings.kindFilter ?? "");
+  const [egoDepth, setEgoDepth] = useState<0 | 1 | 2>(savedSettings.egoDepth ?? 0);
   const [synthModalOpen, setSynthModalOpen] = useState(false);
   const loadSeqRef = useRef(0);
 
   // Obsidian-style Graph Settings + typed edge filters
   const [visibleEdgeTypes, setVisibleEdgeTypes] = useState<Record<EdgeType, boolean>>({
-    same_project: true,
-    shared_entity: true,
-    continuation: true,
-    shared_topic: true,
-    semantic: true,
-    tag: true,
-    manual: true,
+    ...DEFAULT_EDGE_TYPES,
+    ...(savedSettings.visibleEdgeTypes ?? {}),
   });
-  const [minWeight, setMinWeight] = useState(0);
-  const [nodeScale, setNodeScale] = useState(1.0);
-  const [edgeScale, setEdgeScale] = useState(1.0);
-  const [labelThreshold, setLabelThreshold] = useState(6);
-  const [repulsion, setRepulsion] = useState(12);
+  const [minWeight, setMinWeight] = useState(savedSettings.minWeight ?? 0);
+  const [nodeScale, setNodeScale] = useState(savedSettings.nodeScale ?? 1.0);
+  const [edgeScale, setEdgeScale] = useState(savedSettings.edgeScale ?? 1.0);
+  const [labelThreshold, setLabelThreshold] = useState(savedSettings.labelThreshold ?? 6);
+  const [repulsion, setRepulsion] = useState(savedSettings.repulsion ?? 12);
   const [providerFilter, setProviderFilter] = useState("");
   const [accountFilter, setAccountFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
-  const [colorMode, setColorMode] = useState<ColorMode>("provider");
+  const [colorMode, setColorMode] = useState<ColorMode>(savedSettings.colorMode ?? "provider");
   const [nodeSearch, setNodeSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewChatId, setPreviewChatId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const payload: PersistedGraphSettings = {
+        visibleEdgeTypes,
+        minWeight,
+        nodeScale,
+        edgeScale,
+        labelThreshold,
+        repulsion,
+        colorMode,
+        hideOneOff,
+        egoDepth,
+        kindFilter,
+      };
+      window.localStorage.setItem(GRAPH_SETTINGS_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    visibleEdgeTypes,
+    minWeight,
+    nodeScale,
+    edgeScale,
+    labelThreshold,
+    repulsion,
+    colorMode,
+    hideOneOff,
+    egoDepth,
+    kindFilter,
+  ]);
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [hoveredProject, setHoveredProject] = useState<ProjectNode | null>(null);
@@ -232,17 +299,25 @@ export function GraphView({
     const graph = new Graph({ multi: false, type: "undirected" });
 
     if (isProjectsOverview) {
-      for (const p of projectsList) {
+      const visibleProjects = kindFilter
+        ? projectsList.filter((p) => (p.kind ?? "project") === kindFilter)
+        : projectsList;
+      for (const p of visibleProjects) {
         const baseSize = Math.max(
           8,
           Math.min(22, 7 + Math.sqrt(Math.max(1, p.chat_count)) * 2.4),
         );
+        const pKind = p.kind ?? "project";
         const color =
-          p.status === "done"
-            ? tones[4]
-            : p.status === "paused"
-              ? tones[2]
-              : tones[0];
+          pKind === "sphere"
+            ? tones[3]
+            : pKind === "state"
+              ? tones[5]
+              : p.status === "done"
+                ? tones[4]
+                : p.status === "paused"
+                  ? tones[2]
+                  : tones[0];
         graph.addNode(p.id, {
           label: `${p.name} (${p.chat_count})`,
           size: baseSize,
@@ -283,7 +358,7 @@ export function GraphView({
         });
       }
     } else {
-      const filteredNodes = rawData.nodes.filter((n) => {
+      let filteredNodes = rawData.nodes.filter((n) => {
         if (expandedProjectId) {
           if (!(n.project_ids ?? []).includes(expandedProjectId)) return false;
         } else if (inboxOnly) {
@@ -302,6 +377,35 @@ export function GraphView({
         if (tagFilter && !n.tags.includes(tagFilter)) return false;
         return true;
       });
+
+      // Ego-graph mode: restrict to 1-2 hops around selectedChatId
+      if (egoDepth > 0 && selectedChatId && rawData.nodes.some((n) => n.chat_id === selectedChatId)) {
+        const adj = new Map<string, string[]>();
+        for (const e of rawData.edges) {
+          if (!visibleEdgeTypes[e.edge_type]) continue;
+          if (e.edge_type !== "manual" && e.weight < minWeight) continue;
+          if (!adj.has(e.source_chat_id)) adj.set(e.source_chat_id, []);
+          if (!adj.has(e.target_chat_id)) adj.set(e.target_chat_id, []);
+          adj.get(e.source_chat_id)?.push(e.target_chat_id);
+          adj.get(e.target_chat_id)?.push(e.source_chat_id);
+        }
+        const keep = new Set<string>([selectedChatId]);
+        let frontier = [selectedChatId];
+        for (let hop = 0; hop < egoDepth; hop++) {
+          const nextFrontier: string[] = [];
+          for (const cur of frontier) {
+            for (const nxt of adj.get(cur) ?? []) {
+              if (!keep.has(nxt)) {
+                keep.add(nxt);
+                nextFrontier.push(nxt);
+              }
+            }
+          }
+          frontier = nextFrontier;
+        }
+        filteredNodes = rawData.nodes.filter((n) => keep.has(n.chat_id));
+      }
+
       const nodeSet = new Set(filteredNodes.map((n) => n.chat_id));
 
       const filteredEdges = rawData.edges.filter((e) => {
@@ -321,6 +425,12 @@ export function GraphView({
         })),
       );
 
+      const projectKindById = new Map<string, string>();
+      for (const p of projectsList) {
+        projectKindById.set(p.id, p.kind ?? "project");
+      }
+
+      const nowMs = Date.now();
       const degreeMap = new Map<string, number>();
       for (const e of filteredEdges) {
         degreeMap.set(e.source_chat_id, (degreeMap.get(e.source_chat_id) ?? 0) + 1);
@@ -331,13 +441,30 @@ export function GraphView({
         const deg = degreeMap.get(n.chat_id) ?? 0;
         const baseSize = Math.max(
           4.5,
-          Math.min(16, 4 + Math.sqrt(Math.max(1, n.message_count)) * 1.15 + deg * 0.4),
+          Math.min(
+            17,
+            4 + Math.sqrt(Math.max(1, n.message_count)) * 1.15 + deg * 0.4 + (n.is_bridge ? 1.5 : 0),
+          ),
         );
         let color = getProviderTone(n.provider, theme);
         if (colorMode === "tag") {
           color = n.tags[0] ? hashColor(n.tags[0], tones) : tones[6];
+        } else if (colorMode === "project") {
+          const pid = n.project_ids?.[0];
+          color = pid ? hashColor(pid, tones) : tones[6];
+        } else if (colorMode === "kind") {
+          const pid = n.project_ids?.[0];
+          const k = pid ? projectKindById.get(pid) : undefined;
+          color = k === "sphere" ? tones[3] : k === "state" ? tones[5] : k === "project" ? tones[0] : tones[6];
+        } else if (colorMode === "account") {
+          const accKey = n.account_id || n.account_label || n.provider;
+          color = hashColor(accKey, tones);
+        } else if (colorMode === "recency") {
+          const ageDays = Math.max(0, (nowMs - Date.parse(n.updated_at)) / 86_400_000);
+          color = ageDays <= 7 ? tones[0] : ageDays <= 30 ? tones[2] : ageDays <= 90 ? tones[4] : tones[6];
         } else if (colorMode === "cluster") {
-          color = tones[(clusterMap.get(n.chat_id) ?? 0) % tones.length];
+          const cid = n.cluster_id ?? clusterMap.get(n.chat_id) ?? 0;
+          color = tones[cid % tones.length];
         }
 
         graph.addNode(n.chat_id, {
@@ -362,6 +489,10 @@ export function GraphView({
               ? isLight
                 ? "rgba(34, 35, 37, 0.50)"
                 : "rgba(241, 242, 243, 0.50)"
+              : e.edge_type === "shared_facet"
+                ? isLight
+                  ? "rgba(96, 125, 139, 0.36)"
+                  : "rgba(176, 190, 197, 0.32)"
               : e.edge_type === "continuation"
                 ? isLight
                   ? "rgba(34, 35, 37, 0.65)"
@@ -691,6 +822,8 @@ export function GraphView({
     expandedProjectId,
     inboxOnly,
     hideOneOff,
+    kindFilter,
+    egoDepth,
     projectsList,
     inboxItems,
     inboxIdSet,
@@ -1026,9 +1159,37 @@ export function GraphView({
                 onChange={(e) => setColorMode(e.target.value as ColorMode)}
               >
                 <option value="provider">Цвет: Провайдер</option>
+                <option value="project">Цвет: Проект</option>
+                <option value="kind">Цвет: Контур (project/sphere/state)</option>
+                <option value="account">Цвет: Аккаунт</option>
+                <option value="recency">Цвет: Свежесть</option>
                 <option value="tag">Цвет: Тег</option>
-                <option value="cluster">Цвет: Кластер</option>
+                <option value="cluster">Цвет: Сообщество (кластер)</option>
               </select>
+
+              <select
+                className="gem-chip-select"
+                value={egoDepth}
+                onChange={(e) => setEgoDepth(Number(e.target.value) as 0 | 1 | 2)}
+                title="Ограничить граф соседями выбранного чата"
+              >
+                <option value={0}>Эго-граф: выкл</option>
+                <option value={1}>Эго-граф: 1 хоп</option>
+                <option value={2}>Эго-граф: 2 хопа</option>
+              </select>
+
+              {viewMode === "projects" && !expandedProjectId && (
+                <select
+                  className="gem-chip-select"
+                  value={kindFilter}
+                  onChange={(e) => setKindFilter(e.target.value)}
+                >
+                  <option value="">Контур: Все</option>
+                  <option value="project">Проекты</option>
+                  <option value="sphere">Сферы</option>
+                  <option value="state">Состояния</option>
+                </select>
+              )}
 
               <ProviderSelect
                 className="gem-chip-select"
@@ -1114,6 +1275,13 @@ export function GraphView({
                 return accLabel ? <span className="badge">{accLabel}</span> : null;
               })()}
               <span>{hoveredNode.message_count} сообщ.</span>
+              {hoveredNode.cluster_label && (
+                <span className="badge">{hoveredNode.cluster_label}</span>
+              )}
+              {hoveredNode.is_bridge && <span className="badge">мост</span>}
+              {hoveredNode.emotional_tone && (
+                <span className="badge">{hoveredNode.emotional_tone}</span>
+              )}
             </div>
             {hoveredNode.tags.length > 0 && (
               <div className="gem-tooltip-tags">

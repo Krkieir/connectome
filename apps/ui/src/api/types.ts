@@ -155,12 +155,31 @@ export type EdgeType =
   | "manual"
   | "tag"
   | "same_project"
+  | "shared_facet"
   | "shared_entity"
   | "shared_topic"
   | "continuation";
 
-export type ProjectStatus = "active" | "paused" | "done";
+export type ProjectKind = "project" | "sphere" | "state";
+export type ProjectStatus = "active" | "paused" | "done" | "ongoing";
+export type ProjectLinkRole = "primary" | "facet";
+export type FacetKind = "project" | "sphere" | "state" | "one_off";
 export type ProjectLinkSource = "reduce" | "incremental" | "manual";
+
+export interface ChatPassportFacet {
+  kind: FacetKind;
+  topic: string;
+  summary: string;
+  signals: string[];
+  emotional_tone?: string | null;
+}
+
+export interface GraphClusterSummary {
+  id: number;
+  label: string;
+  size: number;
+  bridge_count: number;
+}
 
 export interface GraphNode {
   chat_id: string;
@@ -173,6 +192,11 @@ export interface GraphNode {
   message_count: number;
   tags: string[];
   project_ids?: string[];
+  cluster_id?: number | null;
+  cluster_label?: string | null;
+  is_bridge?: boolean;
+  facets_count?: number;
+  emotional_tone?: string | null;
 }
 
 export interface GraphEdge {
@@ -186,6 +210,7 @@ export interface GraphEdge {
 export interface ProjectNode {
   id: string;
   name: string;
+  kind?: ProjectKind;
   summary: string;
   status: ProjectStatus;
   anchors: string[];
@@ -209,6 +234,7 @@ export interface GraphData {
   edges: GraphEdge[];
   projects?: ProjectNode[];
   project_edges?: ProjectEdge[];
+  clusters?: GraphClusterSummary[];
 }
 
 export type ProjectGraphData = GraphData;
@@ -728,6 +754,7 @@ export interface AccountHealthStatus {
 export interface Project {
   id: string;
   name: string;
+  kind?: ProjectKind;
   summary: string;
   status: ProjectStatus;
   anchors: string[];
@@ -747,6 +774,7 @@ export interface ProjectSummary extends Project {
 export interface CreateProjectInput {
   id?: string | null;
   name: string;
+  kind?: ProjectKind;
   summary?: string;
   status?: ProjectStatus;
   anchors?: string[];
@@ -756,6 +784,7 @@ export interface CreateProjectInput {
 
 export interface UpdateProjectInput {
   name?: string | null;
+  kind?: ProjectKind | null;
   summary?: string | null;
   status?: ProjectStatus | null;
   anchors?: string[] | null;
@@ -766,11 +795,13 @@ export interface UpdateProjectInput {
 export interface ChatPassport {
   chat_id: string;
   content_hash: string;
+  passport_version?: number;
   intent: string;
   project_hint: string | null;
   artifacts: string[];
   domains: string[];
   continuations: string[];
+  facets?: ChatPassportFacet[];
   is_one_off: boolean;
   updated_at: number;
 }
@@ -778,6 +809,8 @@ export interface ChatPassport {
 export interface ChatProjectLink {
   chat_id: string;
   project_id: string;
+  role?: ProjectLinkRole;
+  context_note?: string | null;
   confidence: number;
   is_manual: boolean;
   source: ProjectLinkSource;
@@ -792,11 +825,31 @@ export interface ProjectChatItem {
   created_at: string;
   updated_at: string;
   message_count: number;
+  role?: ProjectLinkRole;
+  context_note?: string | null;
   confidence: number;
   is_manual: boolean;
   source: ProjectLinkSource;
   intent: string | null;
   artifacts: string[];
+}
+
+export interface ChatProjectContextLink {
+  project_id: string;
+  project_name: string;
+  project_kind: ProjectKind;
+  project_status: ProjectStatus;
+  role: ProjectLinkRole;
+  context_note?: string | null;
+  confidence: number;
+  is_manual: boolean;
+  source: ProjectLinkSource;
+}
+
+export interface ChatProjectContext {
+  chat_id: string;
+  passport: ChatPassport | null;
+  links: ChatProjectContextLink[];
 }
 
 export interface InboxChatItem {
@@ -810,6 +863,7 @@ export interface InboxChatItem {
   project_hint: string | null;
   artifacts: string[];
   domains: string[];
+  facets?: ChatPassportFacet[];
 }
 
 export interface ProjectDetailResponse {

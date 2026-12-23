@@ -44,8 +44,9 @@ pub use embeddings::{
 };
 pub use error::IndexError;
 pub use graph::{
-    EdgeType, GraphConfig, GraphData, GraphEdge, GraphNode, ProjectEdge, ProjectNode, RelatedChat,
-    compute_entity_idf, get_graph, get_related_chats, rebuild_graph_edges, temporal_burst,
+    EdgeType, GraphClusterSummary, GraphConfig, GraphData, GraphEdge, GraphNode, ProjectEdge,
+    ProjectNode, RelatedChat, compute_entity_idf, detect_communities_and_bridges, get_graph,
+    get_related_chats, rebuild_graph_edges, temporal_burst,
 };
 pub use media::{MediaItem, list_media_items};
 pub use projects::{

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, FolderKanban, Loader2, Pin, Plus } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { ProjectSummary } from "../api/types";
+import type { ProjectKind, ProjectSummary } from "../api/types";
+import { PROJECT_KIND_LABELS } from "./ProjectCard";
 
 interface ProjectPickerProps {
   client: ApiClient;
@@ -161,7 +162,14 @@ export function ProjectPicker({
                     onClick={() => void handleAssign(p)}
                   >
                     <span className={`proj-status-dot status-${p.status}`} />
-                    <span className="proj-picker-item-name">{p.name}</span>
+                    <span className="proj-picker-item-name">
+                      {p.name}
+                      {p.kind && p.kind !== "project" && (
+                        <span style={{ opacity: 0.6, fontSize: 10, marginLeft: 4 }}>
+                          ({PROJECT_KIND_LABELS[p.kind as ProjectKind]})
+                        </span>
+                      )}
+                    </span>
                     <span className="proj-picker-item-count">{p.chat_count}</span>
                     {busyId === p.id ? (
                       <Loader2 size={13} className="spin" />

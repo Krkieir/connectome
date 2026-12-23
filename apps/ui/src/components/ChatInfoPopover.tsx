@@ -4,10 +4,13 @@ import type { ApiClient } from "../api/client";
 import type {
   ChatAnnotation,
   ChatDocument,
+  ChatPassportFacet,
+  ChatProjectContextLink,
   GoogleAccountSummary,
   ProjectSummary,
 } from "../api/types";
 import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
+import { PROJECT_KIND_LABELS } from "./ProjectCard";
 import { ProjectPicker } from "./ProjectPicker";
 
 interface ChatInfoPopoverProps {
@@ -34,6 +37,8 @@ export function ChatInfoPopover({
   const [currentProject, setCurrentProject] = useState<ProjectSummary | null>(null);
   const [passportIntent, setPassportIntent] = useState<string | null>(null);
   const [passportArtifacts, setPassportArtifacts] = useState<string[]>([]);
+  const [passportFacets, setPassportFacets] = useState<ChatPassportFacet[]>([]);
+  const [contextLinks, setContextLinks] = useState<ChatProjectContextLink[]>([]);
   const [isInbox, setIsInbox] = useState(false);
 
   const loadProjectContext = async () => {
@@ -46,7 +51,8 @@ export function ChatInfoPopover({
       ]);
       setProjects(projList);
       const node = graph.nodes.find((n) => n.chat_id === chat.id);
-      const pid = node?.project_ids?.[0] ?? null;
+      const linkedIds = node?.project_ids ?? [];
+      const pid = linkedIds[0] ?? null;
       if (pid) {
         const matched = projList.find((p) => p.id === pid) ?? null;
         setCurrentProject(matched);
@@ -55,12 +61,34 @@ export function ChatInfoPopover({
         const item = pChats.find((c) => c.chat_id === chat.id);
         setPassportIntent(item?.intent ?? null);
         setPassportArtifacts(item?.artifacts ?? []);
+        setContextLinks(
+          linkedIds
+            .map((lid) => {
+              const p = projList.find((x) => x.id === lid);
+              if (!p) return null;
+              return {
+                project_id: p.id,
+                project_name: p.name,
+                project_kind: p.kind ?? "project",
+                project_status: p.status,
+                role: lid === pid ? (item?.role ?? "primary") : "facet",
+                context_note: lid === pid ? item?.context_note : null,
+                confidence: item?.confidence ?? 1,
+                is_manual: Boolean(item?.is_manual),
+                source: item?.source ?? "reduce",
+              } as ChatProjectContextLink;
+            })
+            .filter((x): x is ChatProjectContextLink => x !== null),
+        );
+        setPassportFacets([]);
       } else {
         setCurrentProject(null);
+        setContextLinks([]);
         const inboxItem = inbox.find((i) => i.chat_id === chat.id);
         setIsInbox(Boolean(inboxItem));
         setPassportIntent(inboxItem?.intent ?? null);
         setPassportArtifacts(inboxItem?.artifacts ?? []);
+        setPassportFacets(inboxItem?.facets ?? []);
       }
     } catch {
       // Ignore if backend unavailable
@@ -136,6 +164,34 @@ export function ChatInfoPopover({
               {passportIntent && (
                 <div className="proj-chat-intent" style={{ marginTop: 4 }}>
                   {passportIntent}
+                </div>
+              )}
+              {contextLinks.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  {contextLinks.map((lk) => (
+                    <span
+                      key={lk.project_id}
+                      className="proj-anchor-chip"
+                      title={lk.context_note ?? lk.role}
+                    >
+                      {PROJECT_KIND_LABELS[lk.project_kind]}: {lk.project_name}
+                      {lk.role === "facet" ? " (грань)" : ""}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {passportFacets.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                  {passportFacets.map((f, idx) => (
+                    <span
+                      key={`${f.topic}-${idx}`}
+                      className="proj-anchor-chip"
+                      title={f.summary}
+                    >
+                      {f.topic}
+                      {f.emotional_tone ? ` · ${f.emotional_tone}` : ""}
+                    </span>
+                  ))}
                 </div>
               )}
               {passportArtifacts.length > 0 && (

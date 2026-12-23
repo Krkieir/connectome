@@ -71,6 +71,24 @@ pub struct GraphNode {
     pub tags: Vec<String>,
     #[serde(default)]
     pub project_ids: Vec<String>,
+    #[serde(default)]
+    pub cluster_id: Option<usize>,
+    #[serde(default)]
+    pub cluster_label: Option<String>,
+    #[serde(default)]
+    pub is_bridge: bool,
+    #[serde(default)]
+    pub facets_count: usize,
+    #[serde(default)]
+    pub emotional_tone: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GraphClusterSummary {
+    pub id: usize,
+    pub label: String,
+    pub size: usize,
+    pub bridge_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -117,6 +135,8 @@ pub struct GraphData {
     pub projects: Vec<ProjectNode>,
     #[serde(default)]
     pub project_edges: Vec<ProjectEdge>,
+    #[serde(default)]
+    pub clusters: Vec<GraphClusterSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -406,6 +426,27 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         }
     }
 
+    let mut passport_meta_by_chat: HashMap<String, (usize, Option<String>)> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT chat_id, facets_json FROM chat_passports") {
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        });
+        if let Ok(iter) = rows {
+            for item in iter.flatten() {
+                let (cid, fj) = item;
+                if let Ok(facets) =
+                    serde_json::from_str::<Vec<crate::projects::ChatPassportFacet>>(&fj)
+                {
+                    let tone = facets
+                        .iter()
+                        .find_map(|f| f.emotional_tone.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+                        .map(ToString::to_string);
+                    passport_meta_by_chat.insert(cid, (facets.len(), tone));
+                }
+            }
+        }
+    }
+
     let mut nodes = Vec::new();
     {
         let mut stmt = conn.prepare(
@@ -414,6 +455,8 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         )?;
         let rows = stmt.query_map([], |r| {
             let chat_id: String = r.get(0)?;
+            let (facets_count, emotional_tone) =
+                passport_meta_by_chat.remove(&chat_id).unwrap_or((0, None));
             Ok(GraphNode {
                 tags: tags_by_chat.remove(&chat_id).unwrap_or_default(),
                 project_ids: projects_by_chat.remove(&chat_id).unwrap_or_default(),
@@ -425,6 +468,11 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
                 account_label: r.get(5)?,
                 updated_at: r.get(6)?,
                 message_count: r.get(7)?,
+                cluster_id: None,
+                cluster_label: None,
+                is_bridge: false,
+                facets_count,
+                emotional_tone,
             })
         })?;
         for row in rows {
@@ -456,12 +504,201 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         }
     }
 
+    let clusters = detect_communities_and_bridges(&mut nodes, &edges, &projects);
+
     Ok(GraphData {
         nodes,
         edges,
         projects,
         project_edges,
+        clusters,
     })
+}
+
+fn edge_community_multiplier(et: EdgeType) -> f64 {
+    match et {
+        EdgeType::Manual => 2.0,
+        EdgeType::Continuation => 1.8,
+        EdgeType::SameProject => 1.5,
+        EdgeType::SharedEntity => 1.2,
+        EdgeType::Semantic => 1.0,
+        EdgeType::Tag => 0.7,
+        EdgeType::SharedFacet => 0.5,
+        EdgeType::SharedTopic => 0.4,
+    }
+}
+
+/// Deterministic weighted Label Propagation community detection + bridge node flagging.
+/// Pure Rust, no extra crates required. Assigns `cluster_id`, `cluster_label`, and `is_bridge`
+/// on every node and returns cluster summaries sorted by size descending.
+pub fn detect_communities_and_bridges(
+    nodes: &mut [GraphNode],
+    edges: &[GraphEdge],
+    projects: &[ProjectNode],
+) -> Vec<GraphClusterSummary> {
+    if nodes.is_empty() {
+        return Vec::new();
+    }
+
+    let mut id_to_idx: HashMap<String, usize> = HashMap::with_capacity(nodes.len());
+    for (idx, n) in nodes.iter().enumerate() {
+        id_to_idx.insert(n.chat_id.clone(), idx);
+    }
+
+    let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); nodes.len()];
+    for e in edges {
+        let (Some(&a), Some(&b)) = (id_to_idx.get(&e.source_chat_id), id_to_idx.get(&e.target_chat_id)) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        let w = (e.weight.max(0.05)) * edge_community_multiplier(e.edge_type);
+        adj[a].push((b, w));
+        adj[b].push((a, w));
+    }
+
+    // Deterministic node traversal order sorted by chat_id
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by(|&a, &b| nodes[a].chat_id.cmp(&nodes[b].chat_id));
+
+    let mut labels: Vec<usize> = (0..nodes.len()).collect();
+    for _iter in 0..16 {
+        let mut changed = false;
+        for &u in &order {
+            if adj[u].is_empty() {
+                continue;
+            }
+            let mut votes: HashMap<usize, f64> = HashMap::new();
+            for &(v, w) in &adj[u] {
+                *votes.entry(labels[v]).or_insert(0.0) += w;
+            }
+            let mut best_label = labels[u];
+            let mut best_score = votes.get(&best_label).copied().unwrap_or(0.0);
+            for (lbl, score) in votes {
+                if score > best_score + 1e-9 || ((score - best_score).abs() <= 1e-9 && lbl < best_label) {
+                    best_score = score;
+                    best_label = lbl;
+                }
+            }
+            if best_label != labels[u] {
+                labels[u] = best_label;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Remap surviving raw labels into dense IDs 0..K sorted by cluster size descending
+    let mut members_by_raw: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (idx, &raw_lbl) in labels.iter().enumerate() {
+        members_by_raw.entry(raw_lbl).or_default().push(idx);
+    }
+    let mut sorted_groups: Vec<(usize, Vec<usize>)> = members_by_raw.into_iter().collect();
+    sorted_groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+
+    let project_name_map: HashMap<&str, &str> = projects
+        .iter()
+        .map(|p| (p.id.as_str(), p.name.as_str()))
+        .collect();
+
+    let mut dense_of_node = vec![0usize; nodes.len()];
+    let mut summaries = Vec::with_capacity(sorted_groups.len());
+
+    for (dense_id, (_raw, idxs)) in sorted_groups.iter().enumerate() {
+        let mut proj_counts: HashMap<&str, usize> = HashMap::new();
+        let mut tag_counts: HashMap<&str, usize> = HashMap::new();
+        let mut edge_lbl_counts: HashMap<String, usize> = HashMap::new();
+
+        for &idx in idxs {
+            dense_of_node[idx] = dense_id;
+            for pid in &nodes[idx].project_ids {
+                if let Some(&pname) = project_name_map.get(pid.as_str()) {
+                    *proj_counts.entry(pname).or_insert(0) += 1;
+                }
+            }
+            for tag in &nodes[idx].tags {
+                *tag_counts.entry(tag.as_str()).or_insert(0) += 1;
+            }
+        }
+
+        // Collect anchor/domain edge labels inside this cluster as a fallback label source
+        let member_set: HashSet<usize> = idxs.iter().copied().collect();
+        for e in edges {
+            if let (Some(&a), Some(&b)) = (id_to_idx.get(&e.source_chat_id), id_to_idx.get(&e.target_chat_id))
+                && member_set.contains(&a)
+                && member_set.contains(&b)
+                && let Some(ref lbl) = e.label
+            {
+                for part in lbl.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    *edge_lbl_counts.entry(part.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let label = proj_counts
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+            .map(|(k, _)| k.to_string())
+            .or_else(|| {
+                edge_lbl_counts
+                    .into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                    .map(|(k, _)| k)
+            })
+            .or_else(|| {
+                tag_counts
+                    .into_iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+                    .map(|(k, _)| format!("#{k}"))
+            })
+            .unwrap_or_else(|| format!("Кластер #{}", dense_id + 1));
+
+        for &idx in idxs {
+            nodes[idx].cluster_id = Some(dense_id);
+            nodes[idx].cluster_label = Some(label.clone());
+        }
+
+        summaries.push(GraphClusterSummary {
+            id: dense_id,
+            label,
+            size: idxs.len(),
+            bridge_count: 0,
+        });
+    }
+
+    // Mark bridge nodes: belong to >=2 distinct projects/spheres OR connect across clusters with weight >= 0.25
+    let mut is_bridge = vec![false; nodes.len()];
+    for (idx, n) in nodes.iter().enumerate() {
+        let distinct_projs: HashSet<&str> = n.project_ids.iter().map(String::as_str).collect();
+        if distinct_projs.len() >= 2 {
+            is_bridge[idx] = true;
+        }
+    }
+    for e in edges {
+        if e.weight < 0.25 {
+            continue;
+        }
+        if let (Some(&a), Some(&b)) = (id_to_idx.get(&e.source_chat_id), id_to_idx.get(&e.target_chat_id))
+            && dense_of_node[a] != dense_of_node[b]
+        {
+            is_bridge[a] = true;
+            is_bridge[b] = true;
+        }
+    }
+    for (idx, n) in nodes.iter_mut().enumerate() {
+        n.is_bridge = is_bridge[idx];
+        if n.is_bridge
+            && let Some(cid) = n.cluster_id
+            && let Some(summary) = summaries.get_mut(cid)
+        {
+            summary.bridge_count += 1;
+        }
+    }
+
+    summaries
 }
 
 pub fn get_related_chats(

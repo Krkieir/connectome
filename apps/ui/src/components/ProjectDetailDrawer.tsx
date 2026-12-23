@@ -12,10 +12,11 @@ import {
 import type { ApiClient } from "../api/client";
 import type {
   ProjectChatItem,
+  ProjectKind,
   ProjectStatus,
   ProjectSummary,
 } from "../api/types";
-import { PROJECT_STATUS_LABELS } from "./ProjectCard";
+import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { ProjectPicker } from "./ProjectPicker";
 
 interface ProjectDetailDrawerProps {
@@ -44,6 +45,7 @@ export function ProjectDetailDrawer({
 
   // Editable passport fields
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<ProjectKind>("project");
   const [status, setStatus] = useState<ProjectStatus>("active");
   const [summary, setSummary] = useState("");
   const [anchors, setAnchors] = useState<string[]>([]);
@@ -63,6 +65,7 @@ export function ProjectDetailDrawer({
       setProject(detail.project);
       setChats(detail.chats);
       setName(detail.project.name);
+      setKind(detail.project.kind ?? "project");
       setStatus(detail.project.status);
       setSummary(detail.project.summary);
       setAnchors(detail.project.anchors);
@@ -96,6 +99,7 @@ export function ProjectDetailDrawer({
     try {
       await client.updateProject(projectId, {
         name: name.trim(),
+        kind,
         status,
         summary: summary.trim(),
         anchors,
@@ -209,20 +213,37 @@ export function ProjectDetailDrawer({
             />
           </label>
 
-          <label className="proj-field">
-            <span className="proj-field-label">Статус</span>
-            <select
-              className="gem-chip-select"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-            >
-              {(["active", "paused", "done"] as ProjectStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {PROJECT_STATUS_LABELS[s]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <label className="proj-field">
+              <span className="proj-field-label">Тип контура</span>
+              <select
+                className="gem-chip-select"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as ProjectKind)}
+              >
+                {(["project", "sphere", "state"] as ProjectKind[]).map((k) => (
+                  <option key={k} value={k}>
+                    {PROJECT_KIND_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="proj-field">
+              <span className="proj-field-label">Статус</span>
+              <select
+                className="gem-chip-select"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+              >
+                {(["active", "ongoing", "paused", "done"] as ProjectStatus[]).map((s) => (
+                  <option key={s} value={s}>
+                    {PROJECT_STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
 
           <label className="proj-field">
             <span className="proj-field-label">Описание-паспорт (3–5 строк)</span>
@@ -376,7 +397,17 @@ export function ProjectDetailDrawer({
                       <span>{new Date(c.created_at).toLocaleDateString("ru-RU")}</span>
                       <span>· {c.provider}</span>
                       <span>· {c.source}</span>
+                      {c.role && (
+                        <span className="badge" style={{ marginLeft: 4 }}>
+                          {c.role === "facet" ? "грань" : "основной"}
+                        </span>
+                      )}
                     </div>
+                    {c.context_note && (
+                      <div className="proj-chat-intent" style={{ fontStyle: "italic", opacity: 0.85 }}>
+                        {c.context_note}
+                      </div>
+                    )}
                     {c.intent && <div className="proj-chat-intent">{c.intent}</div>}
                     <div style={{ marginTop: 4 }}>
                       <ProjectPicker
