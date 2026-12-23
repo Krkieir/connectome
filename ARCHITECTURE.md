@@ -1,14 +1,16 @@
 # Connectome (`aichatparse`) — Архитектура системы
 
-Локальная offline-first и cross-platform система для полной выгрузки, структурированного хранения, поиска и визуализации истории чатов из веб-интерфейсов нейросетей.
+Локальная offline-first и cross-platform система для полной выгрузки, структурированного хранения, AI-анализа, поиска и визуализации истории чатов из веб-интерфейсов нейросетей.
 
 Ключевые возможности:
-- автономное десктопное приложение (Tauri v2) и единый React/TypeScript UI;
-- сохранение точного хода диалогов (ветвления, блоки рассуждений `Thinking`, вложения, интерактивные HTML/SVG/Canvas-виджеты);
-- быстрый WebGL-граф связей (`sigma.js` + `graphology`);
+- автономное десктопное приложение (Tauri v2) и единый React/TypeScript UI в монохромной графитовой теме с интерактивным 3D-полем чатов (`BrainField`);
+- сохранение точного хода диалогов (ветвления, блоки рассуждений `Thinking`, вложения, документы, immersive-карточки, интерактивные HTML/SVG/Canvas-виджеты);
+- мультипровайдерность и мультиаккаунтность (**Google Gemini**, **MyActivity**, **ChatGPT**);
+- быстрый WebGL-граф связей (`sigma.js` + `graphology`), гибридный поиск (FTS5 + векторы) и 4-слойные проекты с паспортами чатов и многослойными контурами (`project` / `sphere` / `state`);
+- встроенный AI-слой (`crates/ai`) для RAG, автономного агента, пакетной разметки, синтеза проектов и продолжения диалогов;
 - безопасная синхронизация через внешнее E2EE-облако (Filen / Syncthing);
 - headless HTTP/SSE/PWA веб-сервер (`crates/server`) для мобильных устройств и локальной сети;
-- встроенный MCP-сервер (`crates/mcp`) для доступа к архиву из IDE и CLI-агентов.
+- встроенный MCP-сервер (`crates/mcp`) для доступа к архиву, проектам и паспортам из IDE и CLI-агентов.
 
 ---
 
@@ -51,8 +53,9 @@
 ### 2. Строго локальная папка устройства (`<LOCAL_CACHE_DIR>`, вне облака)
 ```text
 <LOCAL_CACHE_DIR>/
-├── cache.sqlite                          # FTS5-индекс, метаданные, таблица рёбер графа, задел embedding_meta
+├── cache.sqlite                          # Индекс v7: FTS5, метаданные, граф, проекты, паспорта, эмбеддинги
 ├── config.json                           # Настройки (archive_dir, bearer_token, auth_enabled)
+├── ai_config.json                        # Настройки LLM-провайдеров и эмбеддингов
 ├── google_accounts.json                  # Профили и куки мультиаккаунтной синхронизации Gemini/MyActivity
 ├── gemini_list_cursor.json               # Курсор инкрементальной синхронизации списка чатов Gemini
 ├── connectome-server.log                 # Файловый лог headless-сервера
@@ -67,11 +70,12 @@
 connectome/
 ├── Cargo.toml                            # Rust Workspace (edition = "2024", rust-version = "1.85")
 ├── AGENTS.md                             # Единый справочник команд, границ и инвариантов для агентов
-├── HANDOFF.md                            # Текущий статус фаз и ближайшие задачи
+├── ARCHITECTURE.md                       # Архитектура, схема данных и статус модулей
 ├── crates/
 │   ├── core/                             # connectome-core: модели, File-First I/O, парсеры, клиенты синхронизации, экспорт
 │   ├── widgets/                          # connectome-widgets: Vendor Harvester, HTML-рерайтер, изолированный Axum
-│   ├── index/                            # connectome-index: SQLite (FTS5), File Watcher, граф, EmbeddingEngine
+│   ├── index/                            # connectome-index: SQLite v7 (FTS5), File Watcher, граф, проекты, эмбеддинги
+│   ├── ai/                               # connectome-ai: LLM-клиент, RAG, агент, пакетная разметка, синтез проектов
 │   ├── mcp/                              # connectome-mcp: встроенный MCP-сервер (JSON-RPC 2.0 over stdio)
 │   └── server/                           # connectome-server: headless Axum REST/SSE сервер + rust-embed UI/PWA
 ├── apps/
@@ -94,12 +98,18 @@ connectome/
   - `unknown_blocks: Vec<UnknownBlock>`: буфер для неожиданных фрагментов ответов провайдеров.
 - **Аннотации (`ChatAnnotation`, `CURRENT_ANNOTATION_SCHEMA = 1`):**
   - `schema_version`, `chat_id`, `custom_title`, `tags: Vec<String>`, `pinned_node_ids: Vec<NodeId>`, `notes_md`, `manual_links: Vec<ManualEdge>`, `updated_at`.
-- **Парсеры и клиенты синхронизации (`parsers/`, `sync/`):**
-  - `parsers/gemini.rs`: разбор сырых позиционных массивов `batchexecute` (`MaZiqc`, `hNvQHb`) и JSON-фикстур через конфигурируемый `GeminiIndexMap` (без жёстко зашитых смещений). При изменении схемы Google неожиданные фрагменты логируются и сохраняются в `unknown_blocks`.
-  - `sync/gemini_client.rs`: прямой HTTP-клиент синхронизации Gemini (извлечение `WizGlobalData`/`SNlM0e`, курсор `gemini_list_cursor.json`, fallback размера страницы `100 -> 20 -> 10 -> 5` для обхода таймаута Google `BardErrorInfo(1096)` на глубине >900 чатов, скачивание вложений в `assets/media/`).
-  - `parsers/myactivity.rs` и `sync/myactivity_client.rs`: импорт и гибридная синхронизация через `myactivity.google.com/product/gemini` и `MyActivity.json`.
-- **Экспортёр в Markdown (`export/markdown.rs`):**
-  - Экспорт выбранного чата (или ветки) в `.md` с YAML frontmatter для точечного переноса диалогов в Obsidian без зависимости от него.
+- **Парсеры (`parsers/`):**
+  - `gemini.rs`: разбор сырых позиционных массивов `batchexecute` (`MaZiqc`, `hNvQHb`) и JSON-фикстур через конфигурируемый `GeminiIndexMap` (без жёстко зашитых смещений); поддержка пользовательских документов, immersive-карточек и HTML-виджетов. Неожиданные фрагменты логируются и сохраняются в `unknown_blocks`.
+  - `chatgpt.rs`: разбор экспортов и сетевых payload'ов ChatGPT в единое дерево `ChatDocument`.
+  - `myactivity.rs`: импорт и разбор `myactivity.google.com/product/gemini` и `MyActivity.json`.
+- **Клиенты синхронизации (`sync/`):**
+  - `gemini_client.rs`: прямой HTTP-клиент синхронизации Gemini (`WizGlobalData`/`SNlM0e`, курсор `gemini_list_cursor.json`, fallback размера страницы `100 -> 20 -> 10 -> 5` для обхода таймаута Google `BardErrorInfo(1096)` на глубине >900 чатов, скачивание вложений в `assets/media/`).
+  - `chatgpt_client.rs`: прямой клиент синхронизации ChatGPT.
+  - `myactivity_client.rs`: гибридная синхронизация через `myactivity.google.com/product/gemini`.
+  - `accounts.rs`, `providers.rs`: профили мультиаккаунтов (включая автоименование по email), статус здоровья провайдеров и обработка CAPTCHA.
+- **Экспортёры (`export/`):**
+  - `markdown.rs`: экспорт чата (или ветки) в `.md` с YAML frontmatter.
+  - `html.rs`: автономный HTML-экспорт чата с оформлением, унифицированным с основным UI.
 
 ## 2. `crates/widgets` — Vendor Harvester и изолированный рендер
 - **Vendor Harvester (`harvester.rs`, `rewriter.rs`):**
@@ -110,51 +120,63 @@ connectome/
   - Отдаёт `/{token}/w/{file}` и `/{token}/vendor/{file}` со строгими заголовками:
     - `Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* tauri://localhost https://tauri.localhost;`
     - `X-Content-Type-Options: nosniff`
-  - Исключает конфликты `tauri://` с ES-модулями и не позволяет коду виджета обращаться к интернету или API приложения.
 
-## 3. `crates/index` — Локальный индекс, File Watcher и граф
-- **SQLite (`db.rs`, `schema.sql`, `rusqlite` bundled):**
-  - Таблицы: `meta`, `chats`, `messages`, `chat_tags`, `graph_edges`, `embedding_meta`.
+## 3. `crates/index` — Локальный индекс v7, File Watcher, граф и проекты
+- **SQLite (`db.rs`, `schema.sql`, `INDEX_SCHEMA_VERSION = "7"`, `rusqlite` bundled):**
+  - Таблицы: `meta`, `chats`, `messages`, `chat_tags`, `graph_edges`, `embedding_meta`, `ai_chat_summaries`, `projects`, `chat_passports`, `chat_projects`, `project_embeddings`, `chat_passport_embeddings`.
   - External-content **FTS5** таблицы `messages_fts` (`content_md_norm`, `thinking_norm`) и `chats_fts` (`title_norm`, `custom_title_norm`, `notes_md_norm`) с триггерами синхронизации, токенизатором `unicode61 remove_diacritics 0` и Rust-нормализацией `ё/Ё -> е/Е` (`normalize_yo()`).
   - Инкрементальная синхронизация (`sync.rs`): при старте сканирует `chats/` и `annotations/`, сравнивает `(mtime, size, content_hash)` и переиндексирует только дельты.
 - **Живое отслеживание (`watcher.rs` — `ArchiveWatcher`):**
   - Фоновый File Watcher (`notify`) следит за `<ARCHIVE_DIR>` (debounce `500 ms`), подхватывает файлы из Filen/Syncthing, обновляет `cache.sqlite` и рассылает `IndexUpdateEvent` в UI. На время массовой синхронизации ставится на паузу.
-- **Построение графа и задел под векторы (`graph.rs`, `embeddings.rs`):**
-  - Расчёт семантических рёбер графа в `rayon`: TF-IDF с косинусным сходством (фильтрация стоп-слов RU/EN, настраиваемый порог и топ-K соседей) + объединение с `manual_links` из `annotations/` и общими тегами.
+- **Построение графа и векторы (`graph.rs`, `embeddings.rs`, `search.rs`):**
+  - Расчёт многофакторных рёбер графа в `rayon`: улучшенный TF-IDF с косинусным сходством (фильтрация стоп-слов RU/EN, порог и топ-K соседей), общие теги, `manual_links` из `annotations/`, а также первичные и фасетные связи между чатами/контурами.
   - Канонический порядок неориентированных рёбер в `graph_edges`: `CHECK (edge_type NOT IN ('semantic', 'tag') OR source_chat_id < target_chat_id)`.
-  - Заложен трейт `EmbeddingEngine`, `NoopEmbeddingEngine`, таблица `embedding_meta` и `reciprocal_rank_fusion()` для подключения локальных векторов (`fastembed-rs` + `sqlite-vec`) в Фазе 5 без переписывания архитектуры.
+  - Гибридный поиск (FTS5 + векторные эмбеддинги с `reciprocal_rank_fusion()`).
+- **Проекты, статистика и медиа (`projects.rs`, `stats.rs`, `media.rs`):**
+  - Хранение и запросы для 4-слойных проектов, паспортов чатов, Inbox, слияния проектов, многослойных контуров (`project` / `sphere` / `state`) и фасетов.
+  - Агрегированная статистика архива (`stats.rs`) и индекс медиафайлов (`media.rs`).
 
-## 4. `apps/desktop` (Tauri v2) + `apps/ui` (Единый фронтенд)
+## 4. `crates/ai` — LLM-слой и пайплайн проектов
+- `client.rs`: универсальный `LlmClient` (OpenAI-compatible / Anthropic / Gemini с поддержкой SSE-стриминга).
+- `config.rs`: конфигурация провайдеров и моделей (`ai_config.json`).
+- `pipelines.rs`: RAG-поиск и ответы (`/ai/ask`), автономный агент (`/ai/agent`), пакетная разметка тегами (preview/apply), синтез по выборке (Scoped Map-Reduce), действия над чатом, форки и продолжение диалога (`continue_connectome_chat`).
+- `projects_pipeline.rs`: пайплайн извлечения паспортов чатов, маршрутизации и синтеза многослойных проектов/контуров v7 (`project` / `sphere` / `state`).
+
+## 5. `apps/desktop` (Tauri v2) + `apps/ui` (Единый фронтенд)
 - **Автономный десктоп на Tauri v2 (`apps/desktop`):**
   - Работает напрямую с `<ARCHIVE_DIR>` без внешнего сервера.
-  - Поднимает `WidgetServer` внутри процесса и пробрасывает его порт/токен в UI через Tauri IPC (`commands.rs`).
+  - Поднимает `WidgetServer` внутри процесса и пробрасывает его порт/токен в UI через Tauri IPC (`commands.rs`, `projects_commands.rs`).
   - Регистрирует кастомный протокол `archive-media://` для безопасной отдачи вложений из `assets/media/` с проверкой `ArchiveStore::resolve_safe`.
-  - Встроенное окно авторизации Google/Gemini (`open_gemini_login`) с извлечением `OSID`/кук и поддержкой мультиаккаунтов.
+  - Встроенное окно авторизации Google/Gemini с извлечением `OSID`/кук и поддержкой мультиаккаунтов.
 - **Единый фронтенд (`apps/ui`, React 19 + TypeScript + Vite):**
   - **Двойной транспорт (`api/client.ts`):** `TauriApiClient` (IPC `invoke()` + Tauri events) в десктопе и `HttpApiClient` (REST + SSE `/api/v1/events`) в браузере/PWA.
-  - **Просмотр чата (`ChatView.tsx`, `MarkdownView.tsx`):** лента сообщений, переключение веток, сворачиваемые блоки рассуждений (`Thinking`), Markdown (`react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, `mermaid`), медиа-лайтбокс.
+  - **Дизайн-система и навигация (`theme/shell.css`, `utils/palette.ts`):** монохромная графитовая палитра (`--tone-*`), светлая/тёмная темы с View Transitions, верхняя навигация, группировка чатов по датам, мобильная адаптация со свайпами и PWA-манифест.
+  - **Главная (`HomePage.tsx`, `BrainField.tsx`):** интерактивное 3D-поле чатов на canvas, где каждый чат — кликабельный узел, а чаты с общими тегами группируются вместе.
+  - **Просмотр чата (`ChatView.tsx`, `MarkdownView.tsx`, `ChatPreviewSheet.tsx`):** лента сообщений, переключение веток, сворачиваемые блоки рассуждений (`Thinking`), Markdown (`react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, `mermaid`), медиа-лайтбокс, HTML/Markdown-экспорт.
   - **Блоки визуализации (`WidgetFrame.tsx`):** `<iframe sandbox="allow-scripts allow-same-origin">` (чтобы `'self'` в CSP соответствовал origin `WidgetServer`), переключение высоты, перезагрузка, полноэкранный режим, просмотр исходного HTML.
-  - **WebGL-граф связей (`GraphView.tsx`):** `sigma` (v4) + `graphology` (`graphology-layout-forceatlas2`), раскраска по провайдерам/тегам, фильтрация по дате и порогу связи, мгновенный переход в чат по клику.
-  - **Боковая панель аннотаций (`AnnotationPanel.tsx`):** теги, заметки, пины, ручные связи графа и экспорт в Markdown.
-  - **Синхронизация и PWA (`GeminiSyncWidget.tsx`, `public/manifest.json`):** управление мультиаккаунтами, прогресс синхронизации, запуск `Gemini` и `MyActivity` синхронизаций, мобильная адаптация со свайпами.
+  - **WebGL-граф связей (`GraphView.tsx`):** `sigma` + `graphology` (`graphology-layout-forceatlas2`), семантический зум, адаптивный размер узлов, раскраска с учётом текущей темы, фильтрация по дате/аккаунтам/провайдерам/порогу связи.
+  - **Проекты, статистика, медиа, поиск:** карточки и детали проектов (`ProjectCard.tsx`, `ProjectDetailDrawer.tsx`, `ProjectPicker.tsx`, `ProjectSynthesisPreviewModal.tsx`), дашборд статистики (`StatsView.tsx`), медиа-галерея (`MediaView.tsx`), модальная палитра поиска (`SearchModal.tsx`).
+  - **AI и синхронизация:** AI-сессии и настройки (`AiHomeSessionView.tsx`, `AiSettingsSection.tsx`, `BatchTagPreviewCard.tsx`), виджеты синхронизации (`ServicesSyncWidget.tsx`, `GeminiSyncWidget.tsx`, `ChatGptSyncWidget.tsx`, `SyncProgressPanel.tsx`, `AccountsHealthModal.tsx`).
 
-## 5. `crates/server` и `crates/mcp` — Кроссплатформенность и ИИ-интеграция
+## 6. `crates/server` и `crates/mcp` — Кроссплатформенность и ИИ-интеграция
 - **Headless Web Server (`crates/server`):**
-  - Один нативный бинарник (`axum` + `rust-embed` со встроенным `apps/ui/dist`), поднимаемый поверх `<ARCHIVE_DIR>` (на ПК, Raspberry Pi или сервере за WireGuard/Tailscale).
+  - Один нативный бинарник (`axum` + `rust-embed` со встроенным `apps/ui/dist`), поднимаемый поверх `<ARCHIVE_DIR>`.
   - Авторизация по Bearer-токену (`CONNECTOME_TOKEN`, автогенерация в `<LOCAL_CACHE_DIR>/config.json`, флаг `--no-auth`, поддержка `?token=` для `EventSource`, `<img>`, `<iframe>`).
-  - REST/SSE API `/api/v1/*`: `/status`, `/config`, `/config/archive-dir`, `/index/rebuild`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/annotations/{id}`, `/tags`, `/graph`, `/graph/rebuild`, `/media/{*path}`, `/widgets/{sha256}`, `/widgets/{sha256}/source`, `/sync/gemini*`, `/sync/myactivity`, `/sync/status`, `/events`.
-  - Эндпоинт `POST /api/v1/ingest` для пассивного расширения браузера запланирован в Фазе 5.
+  - REST/SSE API `/api/v1/*`:
+    - Архив и индекс: `/status`, `/config`, `/config/archive-dir`, `/index/rebuild`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/export`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/annotations/{id}`, `/tags`, `/graph`, `/graph/rebuild`, `/stats`, `/media`, `/media/{*path}`, `/widgets/{sha256}`, `/widgets/{sha256}/source`, `/events`.
+    - Синхронизация и провайдеры: `/sync`, `/sync/gemini*` (включая `/accounts*`), `/sync/chatgpt*`, `/sync/myactivity`, `/sync/provider/{provider}*`, `/import/chatgpt`, `/providers`, `/providers/health`, `/sync/status`.
+    - AI: `/ai/config`, `/ai/models`, `/ai/agent`, `/ai/ask`, `/ai/synthesize`, `/ai/batch-tag/{preview,apply}`, `/ai/chat/{id}/{action,fork,continue}`, `/ai/embeddings/{status,rebuild}`.
+    - Проекты: `/projects`, `/projects/inbox`, `/projects/merge`, `/projects/{id}/chats` и сопутствующие маршруты синтеза и назначения чатов.
 - **Встроенный MCP-сервер (`crates/mcp`):**
-  - JSON-RPC 2.0 по `stdio` (`initialize`, `ping`, `tools/list`, `tools/call`) с логированием строго в `stderr` и таймаутом 30с.
-  - Предоставляет инструменты:
-    - `search_chats(query, limit?)` — полнотекстовый поиск (FTS5) по архиву;
-    - `read_chat(chat_id)` — экспорт чата в Markdown;
-    - `list_tags()` — список всех тегов с количеством использований;
-    - `get_related_chats(chat_id)` — поиск связанных чатов по графу.
+  - JSON-RPC 2.0 по `stdio` (`initialize`, `ping`, `tools/list`, `tools/call`) с логированием строго в `stderr` и таймаутом 30с. Режим записи управляется флагом `--allow-write`.
+  - Инструменты:
+    - Чтение и поиск: `search_chats`, `read_chat`, `list_tags`, `get_related_chats`.
+    - Проекты и паспорта: `list_projects`, `get_project`, `list_inbox_chats`, `list_all_passports`, `list_chats_needing_passport`, `get_chat_project_context`.
+    - Запись и пересборка (с `--allow-write`): `upsert_chat_passports`, `apply_project_plan`, `assign_chat_to_project`, `rebuild_graph`, `add_tags`, `append_note`.
 
-## 6. `extractors/bulk-cdp` — Сборщик истории (TypeScript + Playwright)
+## 7. `extractors/bulk-cdp` — Сборщик истории (TypeScript + Playwright)
 - Подключение к уже открытому Chrome по CDP (`--remote-debugging-port=9222`) для работы в живой сессии пользователя без капч и хранения паролей.
-- Абстракция `ProviderAdapter` (первая реализация — **Google Gemini**; задел под ChatGPT, Claude, DeepSeek).
+- Абстракция `ProviderAdapter` (`src/adapters/adapter.ts`) с реализациями для **Google Gemini** (`gemini.ts`) и **ChatGPT** (`chatgpt.ts`).
 - **Гибридный сбор для Gemini:**
   - Перехват сетевых RPC `batchexecute` (`MaZiqc` для списка чатов, `hNvQHb` для веток и сырого Markdown).
   - DOM-fallback для извлечения интерактивных блоков Canvas, динамических SVG/HTML-виджетов и их исходного кода.
@@ -167,7 +189,7 @@ connectome/
 - Строгая типизация в Rust (`serde`, `thiserror`, `tracing`), без `.unwrap()` в рабочем коде (`crates/*` и `apps/desktop/src/`).
 - Полное разделение бизнес-логики (`crates/*`) от оболочек (`apps/desktop` и `crates/server`).
 - Проверка всех относительных путей архива через `ArchiveStore::resolve_safe`.
-- Никакой телеметрии и скрытых внешних сетевых запросов (внешний трафик — только явная синхронизация, скачивание вложений и Vendor Harvester).
+- Никакой телеметрии и скрытых внешних сетевых запросов (внешний трафик — только явная синхронизация, скачивание вложений, Vendor Harvester и настроенные пользователем LLM API).
 - Все изменения схемы и парсеров покрываются тестами; актуальный список команд проверки — в [AGENTS.md](./AGENTS.md).
 
 ---
@@ -175,8 +197,9 @@ connectome/
 # Статус реализации по фазам
 
 - **Фаза 0 (Проектирование и скелет):** ✅ Выполнена.
-- **Фаза 1 (`extractors/bulk-cdp`):** ✅ Выполнена.
-- **Фаза 2 (`crates/core`, `crates/widgets`, `crates/index`):** ✅ Выполнена.
-- **Фаза 3 (`apps/ui`, `apps/desktop`):** ✅ Выполнена (включая Gemini M3 UI, WebGL-граф, мультиаккаунты и WebView OSID-авторизацию).
-- **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена.
-- **Фаза 5 (Расширения — в планах):** ⏭️ Уточнение парсера `MyActivity` по живому CDP-дампу (подробности в [HANDOFF.md](./HANDOFF.md)), локальный векторный/гибридный поиск (`fastembed-rs` + `sqlite-vec` + RRF), `POST /api/v1/ingest` + пассивное расширение браузера (Manifest V3), адаптеры для ChatGPT / Claude / DeepSeek.
+- **Фаза 1 (`extractors/bulk-cdp`):** ✅ Выполнена (адаптеры Gemini и ChatGPT).
+- **Фаза 2 (`crates/core`, `crates/widgets`, `crates/index`):** ✅ Выполнена (включая парсеры Gemini/ChatGPT/MyActivity, схему индекса v7, проекты, паспорта, контуры и фасеты).
+- **Фаза 3 (`apps/ui`, `apps/desktop`):** ✅ Выполнена (монохромный графитовый UI с 3D `BrainField`, WebGL-граф с семантическим зумом, проекты, статистика, медиа-галерея, мультиаккаунты и мультипровайдеры).
+- **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена (включая AI- и project-маршруты и 16 MCP-инструментов).
+- **Фаза 5 (AI-слой, гибридный поиск и ChatGPT):** ✅ Основная часть выполнена (`crates/ai`, гибридный поиск, 4-слойные проекты v7, адаптер/парсер/клиент ChatGPT).
+- **В планах (опционально):** ⏭️ Дальнейшее уточнение парсера `MyActivity` по живому CDP-дампу, пассивное расширение браузера (Manifest V3) с `POST /api/v1/ingest`, адаптеры для Claude и DeepSeek.

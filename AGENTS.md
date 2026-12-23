@@ -48,8 +48,7 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 
 ## Documentation Index (Progressive Disclosure)
 Read only what matches your task:
-- Architecture, storage layout, phase roadmap -> `ARCHITECTURE.md`
-- Current phase status, Gemini `MaZiqc` ~900-chat limit, next tasks -> `HANDOFF.md`
+- Architecture, storage layout, module specs, phase status -> `ARCHITECTURE.md`
 - SQLite tables, FTS5 triggers, graph/vector schema -> `crates/index/schema.sql`
 - CDP extractor CLI flags and fixture capture -> `extractors/bulk-cdp/README.md`
 

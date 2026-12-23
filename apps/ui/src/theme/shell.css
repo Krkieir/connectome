@@ -404,6 +404,12 @@ select:not([multiple]) {
   pointer-events: auto;
 }
 
+.gem-topbar-overlay + .gem-error-toast,
+.gem-topbar-overlay + .gem-inline-notice,
+.gem-topbar-overlay + .gem-sync-toast {
+  margin-top: 56px;
+}
+
 .gem-topbar-left,
 .gem-topbar-right {
   display: flex;
