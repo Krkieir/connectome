@@ -176,7 +176,7 @@ connectome/
 
 ## 7. `extractors/bulk-cdp` — Сборщик истории (TypeScript + Playwright)
 - Подключение к уже открытому Chrome по CDP (`--remote-debugging-port=9222`) для работы в живой сессии пользователя без капч и хранения паролей.
-- Абстракция `ProviderAdapter` (`src/adapters/adapter.ts`) с реализациями для **Google Gemini** (`gemini.ts`) и **ChatGPT** (`chatgpt.ts`).
+- Абстракция `ProviderAdapter` (`src/adapters/adapter.ts`) с реализациями для **Google Gemini** (`gemini.ts`), **ChatGPT** (`chatgpt.ts`), **DeepSeek** (`deepseek.ts`) и **Perplexity** (`perplexity.ts`).
 - **Гибридный сбор для Gemini:**
   - Перехват сетевых RPC `batchexecute` (`MaZiqc` для списка чатов, `hNvQHb` для веток и сырого Markdown).
   - DOM-fallback для извлечения интерактивных блоков Canvas, динамических SVG/HTML-виджетов и их исходного кода.
@@ -201,5 +201,6 @@ connectome/
 - **Фаза 2 (`crates/core`, `crates/widgets`, `crates/index`):** ✅ Выполнена (включая парсеры Gemini/ChatGPT/MyActivity, схему индекса v7, проекты, паспорта, контуры и фасеты).
 - **Фаза 3 (`apps/ui`, `apps/desktop`):** ✅ Выполнена (монохромный графитовый UI с 3D `BrainField`, WebGL-граф с семантическим зумом, проекты, статистика, медиа-галерея, мультиаккаунты и мультипровайдеры).
 - **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена (включая AI- и project-маршруты и 16 MCP-инструментов).
-- **Фаза 5 (AI-слой, гибридный поиск и ChatGPT):** ✅ Основная часть выполнена (`crates/ai`, гибридный поиск, 4-слойные проекты v7, адаптер/парсер/клиент ChatGPT).
-- **В планах (опционально):** ⏭️ Дальнейшее уточнение парсера `MyActivity` по живому CDP-дампу, пассивное расширение браузера (Manifest V3) с `POST /api/v1/ingest`, адаптеры для Claude и DeepSeek.
+- **Фаза 5 (AI-слой, гибридный поиск и ChatGPT):** ✅ Выполнена (`crates/ai`, общий реестр инструментов для `agent_turn` и MCP, LLM Wiki `wiki/{INDEX,LOG}.md`, валидация качества планов контуров, авто-обнаружение Ollama/LM Studio и профиль OpenCode zero-retention).
+- **Фаза 6 (Авто-синхронизация, Antigravity, File-First контуры, Умный граф, Remote MCP, DeepSeek/Perplexity):** ✅ Выполнена (Fast Delta Sync с early-stop + `AutoSyncScheduler` + тихий авто-подхват в `gemini_pane.rs`; read-only импорт Antigravity из `transcript_full.jsonl` и `conversation_summaries.db` для старых `.pb`; File-First синхронизация `projects/<id>.json` и `passports/<chat_id>.json` с приоритетом `is_manual=1`; взвешенное обнаружение сообществ/мостов и `shared_facet` в графе; `POST /mcp` Streamable HTTP с Bearer-авторизацией и read-only по умолчанию; JSON-импорт и CDP-адаптеры DeepSeek и Perplexity).
+- **В планах (опционально):** ⏭️ Проверка парсеров DeepSeek/Perplexity на полных пользовательских экспортах, уточнение `MyActivity`, адаптер Claude.

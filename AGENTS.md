@@ -36,15 +36,15 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 - **Android / missing `/usr/bin/env` fallback:** if `npm --prefix apps/ui run typecheck|build` fails with `tsc: not found` or `vite: not found`, run inside `apps/ui`: `node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build`.
 
 ## Code Map
-- `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/MyActivity parsers), `sync/` (`GeminiSyncClient`, `MyActivityClient`), `export/markdown.rs`.
+- `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/ChatGPT/MyActivity/Antigravity/DeepSeek/Perplexity parsers), `sync/` (`GeminiSyncClient`, `ChatGptSyncClient`, `MyActivityClient`, `antigravity_client`, `auto_sync`), `export/markdown.rs`.
 - `crates/widgets/src/` — `VendorHarvester`, HTML URL rewriter (`lol_html`), isolated Axum `WidgetServer` (`127.0.0.1:0` + per-session token).
-- `crates/index/src/` — `IndexDb` (`cache.sqlite`), FTS5 `search.rs`, incremental `sync.rs`, `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs`, vector/hybrid search (`embeddings.rs`).
-- `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`.
-- `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` (`run_stdio_loop` in `lib.rs`, CLI in `main.rs`, `--allow-write`).
-- `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,sync}.rs`), Bearer/`?token=` auth (`auth.rs`), `rust-embed` UI (`assets.rs`).
+- `crates/index/src/` — `IndexDb` (`cache.sqlite` v7), FTS5 `search.rs`, incremental `sync.rs`, File-First contour sync (`archive_sync.rs`), read-only Antigravity summaries (`antigravity_reader.rs`), `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs` (weighted communities & bridges), vector/hybrid search (`embeddings.rs`).
+- `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), shared tool registry (`tools.rs`), LLM Wiki (`wiki.rs`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`, contour quality validation (`projects_pipeline.rs`).
+- `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` and shared handler for HTTP `POST /mcp` (uses `connectome_ai::tools`, resources, prompts, `--allow-write`).
+- `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,mcp,projects,sync}.rs`), `AutoSyncScheduler`, Bearer/`?token=` auth (`auth.rs`), `POST /mcp` (read-only by default unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1`), `rust-embed` UI (`assets.rs`).
 - `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`.
-- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`, embedded Gemini page in `gemini_pane.{rs,js,css}`).
-- `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/gemini.ts`, `utils/batchexecute.ts`, CLI `index.ts`).
+- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `projects_commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`, embedded Gemini page with quiet auto-save in `gemini_pane.{rs,js,css}`).
+- `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/{gemini,chatgpt,deepseek,perplexity}.ts`, `utils/batchexecute.ts`, CLI `index.ts`).
 
 ## Documentation Index (Progressive Disclosure)
 Read only what matches your task:
@@ -53,7 +53,8 @@ Read only what matches your task:
 - CDP extractor CLI flags and fixture capture -> `extractors/bulk-cdp/README.md`
 
 ## Invariants & Non-Obvious Design Decisions
-- **File-First cloud-sync separation:** `<ARCHIVE_DIR>` stores ONLY independent JSONs (`manifest.json`, `chats/<id>.json`, `annotations/<id>.json`) and immutable SHA-256 blobs (`assets/media/`, `assets/vendor/`, `widgets/`). NEVER place `cache.sqlite` or WAL files inside `<ARCHIVE_DIR>` (breaks Filen/Syncthing).
+- **File-First cloud-sync separation:** `<ARCHIVE_DIR>` stores ONLY independent JSONs (`manifest.json`, `chats/<id>.json`, `annotations/<id>.json`, `projects/<id>.json`, `passports/<chat_id>.json`), LLM Wiki Markdown (`wiki/{INDEX,LOG}.md`), and immutable SHA-256 blobs (`assets/media/`, `assets/vendor/`, `widgets/`). NEVER place `cache.sqlite` or WAL files inside `<ARCHIVE_DIR>` (breaks Filen/Syncthing). `sync_from_archive` enforces `is_manual=1` priority for projects and chat-project links on conflicts.
+- **Shared AI/MCP tool layer & Remote `/mcp`:** `agent_turn` and `connectome-mcp` share `connectome_ai::{ToolContext, execute_shared_tool, shared_tool_definitions}`. `POST /mcp` in `connectome-server` sits behind Bearer `require_auth` and defaults to read-only unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1` is set.
 - **`chats/` vs `annotations/`:** importers own `chats/<id>.json`; UI/user edits (tags, notes, pins, manual graph edges) go strictly to `annotations/<id>.json` so re-sync never overwrites user data.
 - **Deterministic `content_hash`:** `ChatDocument.nodes` uses `BTreeMap` (never `HashMap`), and `compute_content_hash()` hashes `CanonicalChatView` excluding `content_hash` and `updated_at`. Keep TS (`extractors/bulk-cdp`) and Rust hashing identical.
 - **FTS5 `ё -> е` normalization:** `schema.sql` sets `unicode61 remove_diacritics 0` (to avoid conflating `й`/`и`) and indexes `*_norm` columns normalized via `normalize_yo()`. Keep triggers, `*_norm` columns, and search query normalization in sync.
