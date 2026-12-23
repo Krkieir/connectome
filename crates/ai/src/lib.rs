@@ -3,10 +3,13 @@ pub mod config;
 pub mod error;
 pub mod pipelines;
 pub mod projects_pipeline;
+pub mod tools;
+pub mod wiki;
 
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
     AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, EmbeddingConfig,
+    is_zero_retention_opencode_model,
 };
 pub use error::AiError;
 pub use pipelines::{
@@ -25,5 +28,9 @@ pub use projects_pipeline::{
     SynthesizeProjectsRequest, apply_project_synthesis, build_compact_transcript,
     extract_chat_passports, parse_passport_json, parse_synthesis_preview_json,
     preview_project_synthesis, refresh_passport_and_project_embeddings, route_chat_to_project,
-    score_chat_against_projects,
+    score_chat_against_projects, validate_project_plan_quality,
+};
+pub use tools::{ToolContext, execute_shared_tool, shared_tool_definitions};
+pub use wiki::{
+    append_wiki_log, generate_wiki_index, read_wiki_log, write_wiki_index_to_archive,
 };

@@ -27,6 +27,10 @@ pub enum AskScope {
         #[serde(default)]
         provider: Option<String>,
         #[serde(default)]
+        account_id: Option<String>,
+        #[serde(default)]
+        project_id: Option<String>,
+        #[serde(default)]
         tags: Vec<String>,
         #[serde(default)]
         date_from: Option<String>,
@@ -1036,11 +1040,13 @@ async fn retrieve_hits_for_scope(
         }
         AskScope::Filtered {
             provider,
+            account_id,
+            project_id,
             tags,
             date_from,
             date_to,
         } => {
-            smart_search(
+            let mut hits = smart_search(
                 config,
                 db,
                 query,
@@ -1049,9 +1055,26 @@ async fn retrieve_hits_for_scope(
                 date_from.as_deref(),
                 date_to.as_deref(),
                 role_filter,
-                limit,
+                if project_id.is_some() || account_id.is_some() {
+                    limit * 4
+                } else {
+                    limit
+                },
             )
-            .await
+            .await?;
+            if let Some(acc) = account_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                hits.retain(|h| h.account_id.as_deref() == Some(acc));
+            }
+            if let Some(pid) = project_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                let allowed: HashSet<String> = connectome_index::list_project_chats(db, pid)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| c.chat_id)
+                    .collect();
+                hits.retain(|h| allowed.contains(&h.chat_id));
+            }
+            hits.truncate(limit);
+            Ok(hits)
         }
         AskScope::All => {
             smart_search(config, db, query, None, &[], None, None, role_filter, limit).await
@@ -1301,9 +1324,15 @@ where
 
     let scope_desc = match &req.scope {
         AskScope::All => "entire archive".to_string(),
-        AskScope::Filtered { provider, tags, .. } => format!(
-            "filtered (provider={:?}, tags={:?})",
-            provider, tags
+        AskScope::Filtered {
+            provider,
+            account_id,
+            project_id,
+            tags,
+            ..
+        } => format!(
+            "filtered (provider={:?}, account_id={:?}, project_id={:?}, tags={:?})",
+            provider, account_id, project_id, tags
         ),
         AskScope::AroundChat { chat_id } => format!("around chat {chat_id}"),
     };
@@ -1320,14 +1349,22 @@ where
         3. {{\"action\": \"tool\", \"tool\": \"read_chat\", \"args\": {{\"chat_id\": \"...\", \"max_chars\": 7000}}}}\n\
         4. {{\"action\": \"tool\", \"tool\": \"get_related_chats\", \"args\": {{\"chat_id\": \"...\"}}}}\n\
         5. {{\"action\": \"tool\", \"tool\": \"list_tags\", \"args\": {{}}}}\n\
-        6. {{\"action\": \"tool\", \"tool\": \"apply_annotation\", \"args\": {{\"chat_id\": \"...\", \"add_tags\": [\"...\"], \"append_note\": \"...\", \"custom_title\": null}}}}\n\
-           - Use ONLY when the user explicitly asks to tag/annotate a specific chat you already identified.\n\
-        7. {{\"action\": \"batch_tag\", \"topic\": \"topic description\", \"target_tag\": \"tag_name_without_hash\"}}\n\
-           - Use when the user asks to tag/categorize multiple chats by topic (e.g. 'протегай все чаты про...', 'поставь тег ... на чаты о ...').\n\
-        8. {{\"action\": \"synthesize\", \"prompt\": \"user task\", \"query_hint\": \"keywords\", \"tags\": []}}\n\
-           - Use when the user asks for a deep cross-chat analysis, portrait, timeline, or review across many chats.\n\
-        9. {{\"action\": \"answer\", \"notes\": \"brief plan for the final response\"}}\n\
-           - Use when you have enough information to give the final answer.\n\n\
+        6. {{\"action\": \"tool\", \"tool\": \"list_projects\", \"args\": {{}}}}\n\
+        7. {{\"action\": \"tool\", \"tool\": \"get_project\", \"args\": {{\"project_id\": \"...\"}}}}\n\
+        8. {{\"action\": \"tool\", \"tool\": \"list_inbox_chats\", \"args\": {{\"limit\": 50}}}}\n\
+        9. {{\"action\": \"tool\", \"tool\": \"get_chat_project_context\", \"args\": {{\"chat_id\": \"...\"}}}}\n\
+        10. {{\"action\": \"tool\", \"tool\": \"get_wiki_index\", \"args\": {{\"include_log\": false}}}}\n\
+        11. {{\"action\": \"tool\", \"tool\": \"assign_chat_to_project\", \"args\": {{\"project_id\": \"...\", \"chat_id\": \"...\", \"role\": \"primary\", \"is_manual\": true}}}}\n\
+        12. {{\"action\": \"tool\", \"tool\": \"mark_chat_one_off\", \"args\": {{\"chat_id\": \"...\", \"is_one_off\": true}}}}\n\
+        13. {{\"action\": \"tool\", \"tool\": \"rebuild_graph\", \"args\": {{}}}}\n\
+        14. {{\"action\": \"tool\", \"tool\": \"apply_annotation\", \"args\": {{\"chat_id\": \"...\", \"add_tags\": [\"...\"], \"append_note\": \"...\", \"custom_title\": null}}}}\n\
+            - Use ONLY when the user explicitly asks to tag/annotate a specific chat you already identified.\n\
+        15. {{\"action\": \"batch_tag\", \"topic\": \"topic description\", \"target_tag\": \"tag_name_without_hash\"}}\n\
+            - Use when the user asks to tag/categorize multiple chats by topic.\n\
+        16. {{\"action\": \"synthesize\", \"prompt\": \"user task\", \"query_hint\": \"keywords\", \"tags\": []}}\n\
+            - Use when the user asks for a deep cross-chat analysis, portrait, timeline, or review across many chats.\n\
+        17. {{\"action\": \"answer\", \"notes\": \"brief plan for the final response\"}}\n\
+            - Use when you have enough information to give the final answer.\n\n\
         Always pick the most direct action. Never guess counts or chat contents without calling a tool first.",
         stats.total_chats,
         stats.total_messages,
@@ -1472,6 +1509,8 @@ where
                 let scope = if !syn_tags.is_empty() {
                     AskScope::Filtered {
                         provider: None,
+                        account_id: None,
+                        project_id: None,
                         tags: syn_tags,
                         date_from: None,
                         date_to: None,
@@ -1888,6 +1927,8 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
             let (base_provider, base_tags, date_from, date_to) = match default_scope {
                 AskScope::Filtered {
                     provider,
+                    account_id: _,
+                    project_id: _,
                     tags,
                     date_from,
                     date_to,
@@ -2063,7 +2104,23 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
             }
             Ok(serde_json::to_string_pretty(&ann)?)
         }
-        other => Ok(format!("Unknown tool: {other}")),
+        other => {
+            // Delegate contour, passport, Inbox, graph, and LLM Wiki tools to the shared tool registry.
+            let ctx = crate::tools::ToolContext {
+                store: store.clone(),
+                db: std::sync::Arc::new(db.clone()),
+                allow_write: true,
+            };
+            match crate::tools::execute_shared_tool(&ctx, other, args) {
+                Ok(val) => {
+                    if matches!(other, "assign_chat_to_project" | "mark_chat_one_off" | "rebuild_graph") {
+                        *annotation_updated = true;
+                    }
+                    Ok(serde_json::to_string_pretty(&val)?)
+                }
+                Err(msg) => Ok(format!("Tool error ({other}): {msg}")),
+            }
+        }
     }
 }
 

@@ -543,6 +543,7 @@ export interface AiRoleAssignments {
 export interface AiConfig {
   profiles: AiProviderProfile[];
   roles: AiRoleAssignments;
+  auto_process_after_sync?: boolean;
 }
 
 export interface AiChatMessage {
@@ -555,6 +556,8 @@ export type AskScope =
   | {
       type: "filtered";
       provider?: string | null;
+      account_id?: string | null;
+      project_id?: string | null;
       tags?: string[];
       date_from?: string | null;
       date_to?: string | null;
@@ -939,6 +942,7 @@ export interface ApplySynthesisReport {
   skipped_manual_projects: number;
   marked_one_off: number;
   merged_projects: number;
+  warnings?: string[];
 }
 
 export type RouteDecision =

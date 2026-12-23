@@ -60,6 +60,25 @@ pub struct AiConfig {
     pub profiles: Vec<AiProviderProfile>,
     #[serde(default)]
     pub roles: AiRoleAssignments,
+    /// Optional background post-sync processing (embeddings + passport + routing). Disabled by default.
+    #[serde(default)]
+    pub auto_process_after_sync: bool,
+}
+
+/// Returns true for OpenCode/free-gateway model IDs explicitly considered zero-retention / safe
+/// when the user enables the OpenCode privacy filter.
+pub fn is_zero_retention_opencode_model(model: &str) -> bool {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower.contains("zero")
+        || lower.contains("zdr")
+        || lower.contains("no-train")
+        || lower.contains("notrain")
+        || lower.contains("local")
+        || lower.starts_with("ollama/")
+        || lower.starts_with("lmstudio/")
 }
 
 impl AiConfig {

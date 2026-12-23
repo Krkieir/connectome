@@ -130,6 +130,8 @@ pub struct ApplySynthesisReport {
     pub skipped_manual_projects: usize,
     pub marked_one_off: usize,
     pub merged_projects: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -451,7 +453,59 @@ pub fn apply_project_synthesis(
         }
     }
 
+    report.warnings = validate_project_plan_quality(db, &req.plan);
     Ok(report)
+}
+
+/// Inspects a synthesis plan for quality regressions before or after applying:
+/// - Warns if concrete `project` contours lose chats to broad `sphere` contours.
+/// - Warns if facet-link coverage drops sharply relative to `chat_passports.facets`.
+pub fn validate_project_plan_quality(
+    db: &IndexDb,
+    plan: &ProjectSynthesisPreview,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut kind_by_ref: HashMap<String, ProjectKind> = HashMap::new();
+    for np in &plan.new_projects {
+        kind_by_ref.insert(np.temp_id.clone(), np.kind);
+    }
+    if let Ok(existing) = list_projects(db) {
+        for p in existing {
+            kind_by_ref.insert(p.id, p.kind);
+        }
+    }
+
+    let mut primary_to_project = 0usize;
+    let mut primary_to_sphere = 0usize;
+    let mut facet_assignments = 0usize;
+    for a in &plan.chat_assignments {
+        if a.role == ProjectLinkRole::Facet {
+            facet_assignments += 1;
+        } else {
+            match kind_by_ref.get(&a.project_ref).copied() {
+                Some(ProjectKind::Sphere) => primary_to_sphere += 1,
+                Some(ProjectKind::Project) => primary_to_project += 1,
+                _ => {}
+            }
+        }
+    }
+
+    if primary_to_sphere > primary_to_project && primary_to_sphere >= 3 {
+        warnings.push(format!(
+            "Широкие сферы (sphere) перехватывают primary-связи: sphere={primary_to_sphere} > project={primary_to_project}. Проверьте, не теряют ли конкретные проекты свои чаты."
+        ));
+    }
+
+    if let Ok(passports) = list_all_chat_passports(db) {
+        let total_passport_facets: usize = passports.iter().map(|p| p.facets.len()).sum();
+        if total_passport_facets >= 5 && facet_assignments * 4 < total_passport_facets {
+            warnings.push(format!(
+                "Низкое покрытие facet-связей: в плане {facet_assignments}, тогда как в паспортах найдено {total_passport_facets} фасетов — возможна тихая потеря вторых слоёв."
+            ));
+        }
+    }
+
+    warnings
 }
 
 /// Incrementally routes a single chat to a `primary` contour plus any matching `facet`

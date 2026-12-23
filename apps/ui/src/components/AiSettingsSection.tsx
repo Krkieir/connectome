@@ -29,6 +29,12 @@ const PROVIDER_PRESETS: Array<{
     default_model: "local-model",
   },
   {
+    label: "OpenCode (zero-retention)",
+    kind: "open_ai_compatible",
+    base_url: "http://127.0.0.1:4096/v1",
+    default_model: "opencode-zero-retention",
+  },
+  {
     label: "OpenAI",
     kind: "open_ai_compatible",
     base_url: "https://api.openai.com/v1",
@@ -124,6 +130,63 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleDetectLocalServers = async () => {
+    setBusy(true);
+    setError(null);
+    setStatus("Поиск локальных серверов Ollama / LM Studio...");
+    const candidates = [
+      { label: "Ollama", base_url: "http://127.0.0.1:11434/v1", embedding_model: "bge-m3" },
+      { label: "LM Studio", base_url: "http://127.0.0.1:1234/v1", embedding_model: null },
+    ];
+    const found: string[] = [];
+    for (const c of candidates) {
+      try {
+        const probeProfile: AiProviderProfile = {
+          id: `probe_${c.label.toLowerCase()}`,
+          name: c.label,
+          kind: "open_ai_compatible",
+          base_url: c.base_url,
+          api_key: null,
+          default_model: "local-model",
+          embedding_model: c.embedding_model,
+        };
+        const models = await client.listAiModels(probeProfile);
+        if (models.length > 0) {
+          found.push(`${c.label} (${models.length} мод.)`);
+          setAiConfig((prev) => {
+            if (prev.profiles.some((p) => p.base_url === c.base_url)) return prev;
+            const id = `prof_${Date.now().toString(36)}_${c.label.replace(/\s+/g, "").toLowerCase()}`;
+            return {
+              ...prev,
+              profiles: [
+                ...prev.profiles,
+                {
+                  ...probeProfile,
+                  id,
+                  default_model: models[0],
+                },
+              ],
+              roles: {
+                ...prev.roles,
+                chat_profile_id: prev.roles.chat_profile_id ?? id,
+              },
+            };
+          });
+        }
+      } catch {
+        // Server not running locally
+      }
+    }
+    setBusy(false);
+    if (found.length > 0) {
+      setStatus(`Обнаружены локальные серверы: ${found.join(", ")}`);
+    } else {
+      setStatus(
+        "Локальные Ollama (11434) и LM Studio (1234) не найдены. Запустите сервер или подключите облачный профиль (для OpenCode CLI: opencode serve).",
+      );
     }
   };
 
@@ -458,6 +521,27 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
         </div>
       )}
 
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={Boolean(aiConfig.auto_process_after_sync)}
+            onChange={(e) =>
+              setAiConfig((prev) => ({
+                ...prev,
+                auto_process_after_sync: e.target.checked,
+              }))
+            }
+          />
+          <span>Авто-обработка новых чатов после синка (эмбеддинги, паспорт, маршрутизация без перезаписи ручных пинов)</span>
+        </label>
+        {aiConfig.profiles.some((p) => p.name.toLowerCase().includes("opencode")) && (
+          <div style={{ fontSize: 11, color: "#f59e0b", padding: "6px 8px", borderRadius: 6, border: "1px solid rgba(245,158,11,0.3)" }}>
+            Приватность OpenCode: используйте только zero-retention модели. Перед отправкой личных или state-чатов убедитесь, что провайдер не сохраняет историю. Если локальный OpenCode CLI недоступен, запустите <code>opencode serve</code>.
+          </div>
+        )}
+      </div>
+
       <div className="settings-actions">
         <button
           type="button"
@@ -466,6 +550,15 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           onClick={() => void handleSave()}
         >
           <span>Сохранить AI API</span>
+        </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={busy}
+          onClick={() => void handleDetectLocalServers()}
+        >
+          <Sparkles size={14} />
+          <span>Найти Ollama / LM Studio</span>
         </button>
         <button
           type="button"

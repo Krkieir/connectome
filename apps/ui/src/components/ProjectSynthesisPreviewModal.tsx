@@ -228,6 +228,13 @@ export function ProjectSynthesisPreviewModal({
               Применено: создано проектов {applyReport.created_projects.length}, привязано
               чатов {applyReport.assigned_chats}, разовых {applyReport.marked_one_off},
               защищено ручных пинов {applyReport.skipped_manual_chats}.
+              {applyReport.warnings && applyReport.warnings.length > 0 && (
+                <ul style={{ margin: "6px 0 0 16px", color: "#f59e0b", fontSize: 12 }}>
+                  {applyReport.warnings.map((w, i) => (
+                    <li key={i}>{w}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
