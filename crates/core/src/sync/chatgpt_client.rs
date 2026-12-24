@@ -124,8 +124,10 @@ pub fn remove_chatgpt_session_file(local_cache_dir: &Path) -> Result<(), String>
     Ok(())
 }
 
+#[derive(Clone)]
 pub struct ChatGptSyncClient {
     http: reqwest::Client,
+    http_media: reqwest::Client,
     access_token: Option<String>,
 }
 
@@ -162,8 +164,13 @@ impl ChatGptSyncClient {
             .timeout(Duration::from_secs(30))
             .build()?;
 
+        let http_media = reqwest::Client::builder()
+            .timeout(Duration::from_secs(45))
+            .build()?;
+
         Ok(Self {
             http,
+            http_media,
             access_token: access_token
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -351,7 +358,7 @@ impl ChatGptSyncClient {
                     break;
                 }
                 offset += PAGE_SIZE;
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
 
@@ -385,7 +392,13 @@ impl ChatGptSyncClient {
             .and_then(Value::as_str)
             .map(str::to_string);
 
-        let resp = self.http.get(download_url).send().await?;
+        let resp = match reqwest::Url::parse(download_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h == "chatgpt.com" || h.ends_with(".chatgpt.com")))
+        {
+            Some(true) => self.http.get(download_url).send().await?,
+            _ => self.http_media.get(download_url).send().await?,
+        };
         if !resp.status().is_success() {
             return Err(CoreError::Sync(format!(
                 "Ошибка скачивания файла {file_id}: HTTP {}",

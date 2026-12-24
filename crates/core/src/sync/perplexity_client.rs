@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::session_identity::{apply_identity, is_same_login};
+use super::validate_media_response;
 use crate::{
     CHROME_USER_AGENT, ChatDocument, CoreError, parse_perplexity_thread, write_atomic,
 };
@@ -128,8 +129,10 @@ fn is_cf_challenge(body: &str) -> bool {
         || lower.contains("turnstile")
 }
 
+#[derive(Clone)]
 pub struct PerplexitySyncClient {
     http: reqwest::Client,
+    http_media: reqwest::Client,
 }
 
 impl PerplexitySyncClient {
@@ -139,11 +142,9 @@ impl PerplexitySyncClient {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(CHROME_USER_AGENT);
-        headers.insert(
-            USER_AGENT,
-            HeaderValue::from_str(ua)
-                .map_err(|e| CoreError::Auth(format!("Некорректный User-Agent: {e}")))?,
-        );
+        let ua_header = HeaderValue::from_str(ua)
+            .map_err(|e| CoreError::Auth(format!("Некорректный User-Agent: {e}")))?;
+        headers.insert(USER_AGENT, ua_header.clone());
         headers.insert(ORIGIN, HeaderValue::from_static(PERPLEXITY_BASE_URL));
         headers.insert(REFERER, HeaderValue::from_static("https://www.perplexity.ai/"));
 
@@ -161,7 +162,20 @@ impl PerplexitySyncClient {
             .timeout(Duration::from_secs(30))
             .build()?;
 
-        Ok(Self { http })
+        // External hosts (S3, image CDNs) must NOT receive Perplexity cookies,
+        // but still need a realistic User-Agent/Accept so CDNs don't reject bare reqwest requests.
+        let mut media_headers = HeaderMap::new();
+        media_headers.insert(USER_AGENT, ua_header);
+        media_headers.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static("image/avif,image/webp,image/apng,image/*,video/*,*/*;q=0.8"),
+        );
+        let http_media = reqwest::Client::builder()
+            .default_headers(media_headers)
+            .timeout(Duration::from_secs(30))
+            .build()?;
+
+        Ok(Self { http, http_media })
     }
 
     async fn parse_response(&self, resp: reqwest::Response, url: &str) -> Result<Value, CoreError> {
@@ -302,7 +316,7 @@ impl PerplexitySyncClient {
                 break;
             }
             offset += PAGE_SIZE;
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
         Ok(out)
@@ -315,5 +329,40 @@ impl PerplexitySyncClient {
         let resp = self.http.get(&url).send().await?;
         let raw = self.parse_response(resp, &url).await?;
         parse_perplexity_thread(&raw, Some(slug))
+    }
+
+    /// Downloads a Perplexity attachment URL (e.g. signed S3 URL) without forwarding
+    /// Perplexity session cookies, validating that the body is not an HTML/XML error page.
+    pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|e| CoreError::Sync(format!("Некорректный URL вложения Perplexity: {e}")))?;
+        let is_perplexity_host = parsed
+            .host_str()
+            .is_some_and(|h| h == "www.perplexity.ai" || h.ends_with(".perplexity.ai"));
+        let resp = if is_perplexity_host {
+            self.http.get(url).send().await?
+        } else {
+            self.http_media.get(url).send().await?
+        };
+        if !resp.status().is_success() {
+            return Err(CoreError::Sync(format!(
+                "Вложение Perplexity недоступно ({}): HTTP {}",
+                parsed.host_str().unwrap_or("unknown"),
+                resp.status()
+            )));
+        }
+        let mime = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .split(';')
+            .next()
+            .unwrap_or("application/octet-stream")
+            .trim()
+            .to_string();
+        let bytes = resp.bytes().await?.to_vec();
+        validate_media_response(url, &mime, &bytes)?;
+        Ok((bytes, mime))
     }
 }

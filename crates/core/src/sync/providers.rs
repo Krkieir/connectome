@@ -229,10 +229,11 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
     }
 
     if super::default_antigravity_dir().is_some() {
+        let device_name = super::current_device_name();
         out.push(ServiceAccountSummary {
-            id: "antigravity_local".to_string(),
+            id: super::antigravity_device_account_id(),
             provider: "antigravity".to_string(),
-            label: "Antigravity (локально)".to_string(),
+            label: format!("Antigravity ({device_name})"),
             source: "local".to_string(),
             authenticated: true,
             has_myactivity: false,

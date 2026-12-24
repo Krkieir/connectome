@@ -307,6 +307,7 @@ export function ChatGptSyncWidget({
 
       {progress && (
         <SyncProgressPanel
+          scope="chatgpt"
           progress={progress}
           syncing={syncing}
           onCancel={() => void client.cancelChatGptSync()}

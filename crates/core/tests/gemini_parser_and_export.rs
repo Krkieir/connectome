@@ -573,3 +573,36 @@ fn parses_nested_user_pdf_and_cand30_html_canvas_widget() {
     assert!(assistant_node.widgets[0].relative_path.starts_with("widgets/"));
     assert!(assistant_node.attachments.is_empty());
 }
+
+#[test]
+fn strips_https_and_agent_tag_googleusercontent_markers() {
+    let payload = json!([
+        [
+            [
+                ["c_clean", "r_1"],
+                ["c_clean", null, null],
+                [["Show me"]],
+                [
+                    [
+                        [
+                            "rc_1",
+                            ["Intro line.\n\nhttps://googleusercontent.com/image_agent_tag_1\nhttp://googleusercontent.com/lmdx_image/2\n\nClosing line."]
+                        ]
+                    ],
+                    null,
+                    null,
+                    "rc_1"
+                ],
+                [1797020469, 0]
+            ]
+        ]
+    ]);
+    let now = Utc.timestamp_opt(1797020469, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("clean", Some("Clean"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse clean");
+    let md = &doc.nodes["rc_1"].content_md;
+    assert!(md.contains("Intro line."));
+    assert!(md.contains("Closing line."));
+    assert!(!md.contains("image_agent_tag_1"));
+    assert!(!md.contains("lmdx_image/2"));
+}

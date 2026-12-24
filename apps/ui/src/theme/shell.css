@@ -242,6 +242,14 @@ textarea:focus-visible {
   transform: scale(1.45);
 }
 
+.gem-chat-spinner {
+  width: 12px;
+  height: 12px;
+  margin: 0 -2.5px;
+  flex-shrink: 0;
+  color: var(--gem-sys-color--primary);
+}
+
 .gem-chat-pill-main {
   display: flex;
   flex-direction: column;

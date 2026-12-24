@@ -45,3 +45,25 @@ fn parses_takeout_myactivity_json() {
     assert_eq!(entries[0].prompt, "Write a haiku");
     assert_eq!(entries[0].response_md, "Silent code runs fast");
 }
+
+#[test]
+fn converts_rich_myactivity_html_to_markdown() {
+    let json = br#"[
+      {
+        "title": "Prompted Explain Rust",
+        "time": "2025-11-10T12:00:00Z",
+        "safeHtmlItem": [{
+          "html": "<h3>Summary</h3><p>Use <strong>borrowing</strong> and <code>&amp;str</code>. See <a href=\"https://doc.rust-lang.org/\">Rust Docs</a>.</p><pre><code>let x = 1;</code></pre><ul><li>Fast</li><li>Safe</li></ul>"
+        }]
+      }
+    ]"#;
+    let entries = parse_myactivity_json(json).expect("parse rich html");
+    let md = &entries[0].response_md;
+    assert!(md.contains("### Summary"), "{md}");
+    assert!(md.contains("**borrowing**"), "{md}");
+    assert!(md.contains("`&str`"), "{md}");
+    assert!(md.contains("[Rust Docs](https://doc.rust-lang.org/)"), "{md}");
+    assert!(md.contains("```\nlet x = 1;\n```"), "{md}");
+    assert!(md.contains("- Fast"), "{md}");
+    assert!(md.contains("- Safe"), "{md}");
+}

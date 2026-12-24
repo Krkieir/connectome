@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -241,6 +241,22 @@ export interface ApiClient {
   ): Promise<ProjectSynthesisPreview>;
   aiSynthesizeProjectsApply(req: ApplySynthesisRequest): Promise<ApplySynthesisReport>;
   aiRouteChatToProject(chatId: string): Promise<RouteChatResult>;
+}
+
+type AiStreamEvent =
+  | { type: "delta"; text: string }
+  | { type: "status"; text: string };
+
+function aiStreamChannel(
+  onDelta?: (delta: string) => void,
+  onStatus?: (status: string) => void,
+): Channel<AiStreamEvent> {
+  const ch = new Channel<AiStreamEvent>();
+  ch.onmessage = (evt) => {
+    if (evt.type === "delta") onDelta?.(evt.text);
+    else if (evt.type === "status") onStatus?.(evt.text);
+  };
+  return ch;
 }
 
 export class TauriApiClient implements ApiClient {
@@ -773,65 +789,45 @@ export class TauriApiClient implements ApiClient {
     return invoke<void>("login_cli_agent", { agent });
   }
 
-  async cliAgentChat(
+  cliAgentChat(
     req: CliChatRequest,
     onDelta?: (delta: string) => void,
   ): Promise<ContinueChatResponse> {
-    const unlisten = onDelta
-      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
-      : null;
-    try {
-      return await invoke<ContinueChatResponse>("cli_agent_chat", { req });
-    } finally {
-      unlisten?.();
-    }
+    return invoke<ContinueChatResponse>("cli_agent_chat", {
+      req,
+      onEvent: aiStreamChannel(onDelta),
+    });
   }
 
-  async aiAgent(
+  aiAgent(
     req: AgentRequest,
     onDelta?: (delta: string) => void,
     onStatus?: (status: string) => void,
   ): Promise<AgentResponse> {
-    const unlistenDelta = onDelta
-      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
-      : null;
-    const unlistenStatus = onStatus
-      ? await listen<string>("ai-agent-status", (e) => onStatus(e.payload))
-      : null;
-    try {
-      return await invoke<AgentResponse>("ai_agent", { req });
-    } finally {
-      unlistenDelta?.();
-      unlistenStatus?.();
-    }
+    return invoke<AgentResponse>("ai_agent", {
+      req,
+      onEvent: aiStreamChannel(onDelta, onStatus),
+    });
   }
 
-  async aiAsk(
+  aiAsk(
     req: AskRequest,
     onDelta?: (delta: string) => void,
   ): Promise<AskResponse> {
-    const unlisten = onDelta
-      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
-      : null;
-    try {
-      return await invoke<AskResponse>("ai_ask", { req });
-    } finally {
-      unlisten?.();
-    }
+    return invoke<AskResponse>("ai_ask", {
+      req,
+      onEvent: aiStreamChannel(onDelta),
+    });
   }
 
-  async aiSynthesize(
+  aiSynthesize(
     req: SynthesizeRequest,
     onDelta?: (delta: string) => void,
   ): Promise<AskResponse> {
-    const unlisten = onDelta
-      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
-      : null;
-    try {
-      return await invoke<AskResponse>("ai_synthesize", { req });
-    } finally {
-      unlisten?.();
-    }
+    return invoke<AskResponse>("ai_synthesize", {
+      req,
+      onEvent: aiStreamChannel(onDelta),
+    });
   }
 
   aiBatchTagPreview(req: BatchTagPreviewRequest): Promise<BatchTagCandidate[]> {
@@ -858,18 +854,14 @@ export class TauriApiClient implements ApiClient {
     });
   }
 
-  async aiContinueChat(
+  aiContinueChat(
     req: ContinueChatRequest,
     onDelta?: (delta: string) => void,
   ): Promise<ContinueChatResponse> {
-    const unlisten = onDelta
-      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
-      : null;
-    try {
-      return await invoke<ContinueChatResponse>("ai_continue_chat", { req });
-    } finally {
-      unlisten?.();
-    }
+    return invoke<ContinueChatResponse>("ai_continue_chat", {
+      req,
+      onEvent: aiStreamChannel(onDelta),
+    });
   }
 
   aiEmbeddingStatus(): Promise<EmbeddingStatus> {

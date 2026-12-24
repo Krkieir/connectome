@@ -25,7 +25,8 @@ pub use accounts::{
     summarize_google_accounts, update_account_label_if_default, upsert_google_account_cookies,
 };
 pub use antigravity_client::{
-    AntigravitySyncReport, default_antigravity_dir, sync_antigravity_archive,
+    AntigravitySyncReport, antigravity_device_account_id, current_device_name,
+    default_antigravity_dir, sanitize_device_id, sync_antigravity_archive,
 };
 pub use auto_sync::{
     AutoSyncConfig, AutoSyncStatus, DEFAULT_EARLY_STOP_THRESHOLD, DeltaEarlyStop,
@@ -76,13 +77,18 @@ pub fn validate_media_response(url: &str, mime: &str, bytes: &[u8]) -> Result<()
             "Некорректный тип медиа ({mime}) для {url}"
         )));
     }
-    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(64)])
+    let prefix = std::str::from_utf8(&bytes[..bytes.len().min(256)])
         .unwrap_or("")
         .trim_start()
         .to_ascii_lowercase();
     if prefix.starts_with("<!doctype html") || prefix.starts_with("<html") {
         return Err(CoreError::Sync(format!(
             "Получена HTML-страница вместо файла для {url}"
+        )));
+    }
+    if (lower.contains("xml") || prefix.starts_with("<?xml")) && prefix.contains("<error>") {
+        return Err(CoreError::Sync(format!(
+            "Получен XML-ответ с ошибкой вместо файла для {url}"
         )));
     }
     Ok(())
@@ -162,15 +168,28 @@ fn extract_query_filename(url: &str) -> Option<String> {
     None
 }
 
+fn is_extensionless_placeholder(filename: &str) -> bool {
+    if filename.contains('.') {
+        return false;
+    }
+    ["attachment_", "media_", "featured_", "bmedia_", "bimg_", "bfeat_", "bitem_"]
+        .iter()
+        .any(|prefix| {
+            filename
+                .strip_prefix(prefix)
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
 fn reconcile_downloaded_filename(
     att: &mut AttachmentRef,
     original_url: &str,
     rel_path: &str,
     mime: &str,
 ) {
-    let is_placeholder = is_synthetic_image_filename(&att.filename)
-        || (att.filename.starts_with("attachment_") && !att.filename.contains('.'));
-    if !is_placeholder {
+    let is_synthetic = is_synthetic_image_filename(&att.filename);
+    let is_ext_placeholder = is_extensionless_placeholder(&att.filename);
+    if !is_synthetic && !is_ext_placeholder {
         return;
     }
     if let Some(qname) = extract_query_filename(original_url) {
@@ -182,6 +201,12 @@ fn reconcile_downloaded_filename(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
+    if is_ext_placeholder {
+        if !ext.is_empty() && ext != "bin" {
+            att.filename = format!("{}.{ext}", att.filename);
+        }
+        return;
+    }
     if !ext.is_empty() && !matches!(ext.as_str(), "jpg" | "jpeg" | "bin") {
         let prefix = if mime.starts_with("image/") {
             "image"
@@ -252,7 +277,10 @@ pub fn persist_attachment_bytes(
 ) -> Result<(String, String, u64, String), CoreError> {
     validate_media_response(url_or_path, &mime, bytes)?;
     let lower = mime.split(';').next().unwrap_or(&mime).trim().to_ascii_lowercase();
-    let effective_mime = if lower.is_empty() || lower == "application/octet-stream" {
+    let effective_mime = if lower.is_empty()
+        || lower == "application/octet-stream"
+        || lower == "binary/octet-stream"
+    {
         infer_mime_from_bytes_and_name(bytes, url_or_path)
             .map(str::to_string)
             .unwrap_or(mime)
@@ -409,7 +437,310 @@ pub fn is_synthetic_image_filename(filename: &str) -> bool {
     !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Drop failed synthetic `image_*.jpg` placeholders and deduplicate attachments by `sha256`.
+/// Looks up a previously persisted local attachment by `att_id` inside `existing` and returns
+/// it only if its file still exists on disk inside `store`.
+pub fn find_cached_local_attachment(
+    store: &ArchiveStore,
+    existing: Option<&ChatDocument>,
+    node_id: &str,
+    att_id: &str,
+) -> Option<AttachmentRef> {
+    let ex = existing?;
+    let node = ex.nodes.get(node_id)?;
+    node.attachments.iter().find(|a| {
+        a.id == att_id
+            && !a.sha256.is_empty()
+            && !a.relative_path.starts_with("http://")
+            && !a.relative_path.starts_with("https://")
+            && !a.relative_path.is_empty()
+            && store.resolve_safe(&a.relative_path).is_ok_and(|p| p.exists())
+    }).cloned()
+}
+
+fn record_unavailable_attachment(node: &mut crate::MessageNode, att: &AttachmentRef, reason: &str) {
+    if node.metadata.is_null() {
+        node.metadata = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(obj) = node.metadata.as_object_mut() {
+        let arr = obj
+            .entry("unavailable_attachments".to_string())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        if let Some(list) = arr.as_array_mut()
+            && !list
+                .iter()
+                .any(|x| x.get("id").and_then(|v| v.as_str()) == Some(att.id.as_str()))
+        {
+            list.push(serde_json::json!({
+                "id": att.id,
+                "filename": att.filename,
+                "mime_type": att.mime_type,
+                "reason": reason,
+            }));
+        }
+    }
+}
+
+fn is_synthetic_deepseek_file_id(att_id: &str, node_id: &str) -> bool {
+    att_id
+        .strip_prefix(node_id)
+        .and_then(|rest| rest.strip_prefix("_file_"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Downloads DeepSeek `FILE` attachments in `doc`, reusing already-saved local files from
+/// `existing` and moving expired/deleted/failed files into `node.metadata["unavailable_attachments"]`.
+pub async fn download_deepseek_doc_attachments(
+    store: &ArchiveStore,
+    client: &DeepSeekSyncClient,
+    doc: &mut ChatDocument,
+    existing: Option<&ChatDocument>,
+) -> usize {
+    let mut downloaded = 0usize;
+    let node_ids: Vec<String> = doc.nodes.keys().cloned().collect();
+    let chat_id = doc.id.clone();
+    let chat_session_id = doc.external_id.clone();
+
+    for nid in node_ids {
+        let Some(pending) = doc.nodes.get(&nid).map(|n| n.attachments.clone()) else {
+            continue;
+        };
+        if pending.is_empty() {
+            continue;
+        }
+        let mut resolved = Vec::new();
+        let mut unavailable = Vec::new();
+
+        for mut att in pending {
+            if !att.sha256.is_empty()
+                && !att.relative_path.is_empty()
+                && !att.relative_path.starts_with("http://")
+                && !att.relative_path.starts_with("https://")
+                && store.resolve_safe(&att.relative_path).is_ok_and(|p| p.exists())
+            {
+                resolved.push(att);
+                continue;
+            }
+            if let Some(cached) = find_cached_local_attachment(store, existing, &nid, &att.id) {
+                resolved.push(cached);
+                continue;
+            }
+
+            let direct_url = (att.relative_path.starts_with("http://")
+                || att.relative_path.starts_with("https://"))
+            .then(|| att.relative_path.clone());
+            let is_synthetic_id = is_synthetic_deepseek_file_id(&att.id, &nid);
+
+            let fetch_res = if let Some(ref url) = direct_url {
+                match client.download_direct_url(url).await {
+                    Ok(Some(pair)) => Ok(Some(pair)),
+                    Ok(None) if !is_synthetic_id => {
+                        client.download_file(&att.id, &chat_session_id).await
+                    }
+                    Err(e) if !is_synthetic_id => {
+                        tracing::debug!(
+                            chat_id = %chat_id,
+                            node_id = %nid,
+                            att_id = %att.id,
+                            error = %e,
+                            "DeepSeek direct file URL failed, retrying via file API"
+                        );
+                        client.download_file(&att.id, &chat_session_id).await
+                    }
+                    other => other,
+                }
+            } else if is_synthetic_id {
+                Err(CoreError::Sync(
+                    "У вложения DeepSeek отсутствует идентификатор файла (id)".to_string(),
+                ))
+            } else {
+                client.download_file(&att.id, &chat_session_id).await
+            };
+
+            match fetch_res {
+                Ok(Some((bytes, mime))) => {
+                    let name_hint = att.filename.clone();
+                    match persist_attachment_bytes(store, &name_hint, &bytes, mime) {
+                        Ok((sha, resolved_mime, size_bytes, rel_path)) => {
+                            reconcile_downloaded_filename(
+                                &mut att,
+                                direct_url.as_deref().unwrap_or(&name_hint),
+                                &rel_path,
+                                &resolved_mime,
+                            );
+                            att.sha256 = sha;
+                            att.mime_type = resolved_mime;
+                            att.size_bytes = size_bytes;
+                            att.relative_path = rel_path;
+                            resolved.push(att);
+                            downloaded += 1;
+                        }
+                        Err(e) => {
+                            let reason = e.to_string();
+                            tracing::warn!(
+                                chat_id = %chat_id,
+                                node_id = %nid,
+                                att_id = %att.id,
+                                filename = %att.filename,
+                                error = %reason,
+                                "Failed to persist DeepSeek attachment"
+                            );
+                            unavailable.push((att, reason));
+                        }
+                    }
+                }
+                Ok(None) => {
+                    let reason = "Файл удалён или срок хранения на сервере DeepSeek истёк".to_string();
+                    tracing::warn!(
+                        chat_id = %chat_id,
+                        node_id = %nid,
+                        att_id = %att.id,
+                        filename = %att.filename,
+                        "DeepSeek attachment unavailable: {reason}"
+                    );
+                    unavailable.push((att, reason));
+                }
+                Err(e) => {
+                    let reason = e.to_string();
+                    tracing::warn!(
+                        chat_id = %chat_id,
+                        node_id = %nid,
+                        att_id = %att.id,
+                        filename = %att.filename,
+                        error = %reason,
+                        "Failed to download DeepSeek attachment"
+                    );
+                    unavailable.push((att, reason));
+                }
+            }
+        }
+
+        if let Some(node) = doc.nodes.get_mut(&nid) {
+            node.attachments = resolved;
+            for (att, reason) in unavailable {
+                record_unavailable_attachment(node, &att, &reason);
+            }
+        }
+    }
+    downloaded
+}
+
+/// Downloads Perplexity attachments (user S3 uploads + answer `media_items`/`featured_images`)
+/// in `doc`, reusing already-saved local files from `existing`, deduplicating identical URLs, and
+/// moving expired/failed attachments into `node.metadata["unavailable_attachments"]`.
+pub async fn download_perplexity_doc_attachments(
+    store: &ArchiveStore,
+    client: &PerplexitySyncClient,
+    doc: &mut ChatDocument,
+    existing: Option<&ChatDocument>,
+) -> usize {
+    let mut downloaded = 0usize;
+    let node_ids: Vec<String> = doc.nodes.keys().cloned().collect();
+    let chat_id = doc.id.clone();
+    let mut url_cache: HashMap<String, (String, String, u64, String)> = HashMap::new();
+
+    for nid in node_ids {
+        let Some(pending) = doc.nodes.get(&nid).map(|n| n.attachments.clone()) else {
+            continue;
+        };
+        if pending.is_empty() {
+            continue;
+        }
+        let mut resolved = Vec::new();
+        let mut unavailable = Vec::new();
+
+        for mut att in pending {
+            if !att.sha256.is_empty()
+                && !att.relative_path.starts_with("http://")
+                && !att.relative_path.starts_with("https://")
+                && store.resolve_safe(&att.relative_path).is_ok_and(|p| p.exists())
+            {
+                resolved.push(att);
+                continue;
+            }
+            if let Some(cached) = find_cached_local_attachment(store, existing, &nid, &att.id) {
+                resolved.push(cached);
+                continue;
+            }
+            if att.relative_path.starts_with("http://")
+                || att.relative_path.starts_with("https://")
+            {
+                let url = att.relative_path.clone();
+                if let Some((sha, resolved_mime, size_bytes, rel_path)) = url_cache.get(&url) {
+                    reconcile_downloaded_filename(&mut att, &url, rel_path, resolved_mime);
+                    att.sha256 = sha.clone();
+                    att.mime_type = resolved_mime.clone();
+                    att.size_bytes = *size_bytes;
+                    att.relative_path = rel_path.clone();
+                    resolved.push(att);
+                    continue;
+                }
+                match client.download_attachment(&url).await {
+                    Ok((bytes, mime)) => {
+                        match persist_attachment_bytes(store, &url, &bytes, mime) {
+                            Ok((sha, resolved_mime, size_bytes, rel_path)) => {
+                                url_cache.insert(
+                                    url.clone(),
+                                    (sha.clone(), resolved_mime.clone(), size_bytes, rel_path.clone()),
+                                );
+                                reconcile_downloaded_filename(&mut att, &url, &rel_path, &resolved_mime);
+                                att.sha256 = sha;
+                                att.mime_type = resolved_mime;
+                                att.size_bytes = size_bytes;
+                                att.relative_path = rel_path;
+                                resolved.push(att);
+                                downloaded += 1;
+                            }
+                            Err(e) => {
+                                let reason = e.to_string();
+                                tracing::warn!(
+                                    chat_id = %chat_id,
+                                    node_id = %nid,
+                                    att_id = %att.id,
+                                    filename = %att.filename,
+                                    error = %reason,
+                                    "Failed to persist Perplexity attachment"
+                                );
+                                unavailable.push((att, reason));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let reason = e.to_string();
+                        tracing::warn!(
+                            chat_id = %chat_id,
+                            node_id = %nid,
+                            att_id = %att.id,
+                            filename = %att.filename,
+                            error = %reason,
+                            "Failed to download Perplexity attachment"
+                        );
+                        unavailable.push((att, reason));
+                    }
+                }
+            } else {
+                let reason = "Недоступный URL вложения".to_string();
+                tracing::warn!(
+                    chat_id = %chat_id,
+                    node_id = %nid,
+                    att_id = %att.id,
+                    filename = %att.filename,
+                    "Perplexity attachment skipped: {reason}"
+                );
+                unavailable.push((att, reason));
+            }
+        }
+
+        if let Some(node) = doc.nodes.get_mut(&nid) {
+            node.attachments = resolved;
+            for (att, reason) in unavailable {
+                record_unavailable_attachment(node, &att, &reason);
+            }
+        }
+    }
+    downloaded
+}
+
+/// Drops failed synthetic `image_*.jpg` placeholders and deduplicates attachments by `sha256`.
 pub fn cleanup_node_attachments(attachments: &mut Vec<AttachmentRef>) {
     let mut seen_sha = HashSet::new();
     attachments.retain(|att| {
@@ -522,6 +853,14 @@ mod tests {
         assert!(validate_media_response("https://example.com/a", "text/html", b"<html>").is_err());
         assert!(
             validate_media_response("https://example.com/a", "application/protobuf", b"pb").is_err()
+        );
+        assert!(
+            validate_media_response(
+                "https://s3.amazonaws.com/bucket/missing.docx",
+                "application/xml",
+                b"<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>"
+            )
+            .is_err()
         );
 
         assert!(is_synthetic_image_filename("image_4.jpg"));
@@ -755,5 +1094,49 @@ mod tests {
         assert!(atts[1].relative_path.ends_with(".docx"));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reconciles_media_placeholders_and_detects_synthetic_deepseek_ids() {
+        use super::{
+            AttachmentRef, is_synthetic_deepseek_file_id, reconcile_downloaded_filename,
+        };
+
+        let mut att = AttachmentRef {
+            id: "px_media_0".into(),
+            sha256: String::new(),
+            filename: "media_0".into(),
+            mime_type: "image/jpeg".into(),
+            size_bytes: 0,
+            relative_path: "https://images.example.com/photo".into(),
+        };
+        reconcile_downloaded_filename(
+            &mut att,
+            "https://images.example.com/photo",
+            "assets/media/abc.webp",
+            "image/webp",
+        );
+        assert_eq!(att.filename, "media_0.webp");
+
+        let mut feat = AttachmentRef {
+            id: "px_featured_1".into(),
+            sha256: String::new(),
+            filename: "featured_1".into(),
+            mime_type: "image/jpeg".into(),
+            size_bytes: 0,
+            relative_path: "https://images.example.com/hero".into(),
+        };
+        reconcile_downloaded_filename(
+            &mut feat,
+            "https://images.example.com/hero",
+            "assets/media/def.png",
+            "image/png",
+        );
+        assert_eq!(feat.filename, "featured_1.png");
+
+        assert!(is_synthetic_deepseek_file_id("ds_1_file_0", "ds_1"));
+        assert!(is_synthetic_deepseek_file_id("m2_file_12", "m2"));
+        assert!(!is_synthetic_deepseek_file_id("file-abc-123", "ds_1"));
+        assert!(!is_synthetic_deepseek_file_id("98765", "ds_1"));
     }
 }

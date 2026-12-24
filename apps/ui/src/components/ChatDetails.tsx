@@ -141,6 +141,12 @@ export function ChatDetails({
   const widgets = nodes.reduce((sum, n) => sum + n.widgets.length, 0);
   const branches = nodes.filter((n) => n.children_ids.length > 1).length + 1;
   const meta = extractChatMetadataAccount(chat.metadata);
+  const deviceName =
+    chat.metadata &&
+    typeof chat.metadata === "object" &&
+    typeof (chat.metadata as Record<string, unknown>).device_name === "string"
+      ? String((chat.metadata as Record<string, unknown>).device_name).trim()
+      : "";
   const account = resolveChatAccountLabel(
     accounts,
     chat.provider,
@@ -153,6 +159,7 @@ export function ChatDetails({
   const facts: [string, string][] = [
     ["Сервис", getProviderLabel(chat.provider)],
     ...(account ? [["Аккаунт", account] as [string, string]] : []),
+    ...(deviceName ? [["Устройство", deviceName] as [string, string]] : []),
     ...(chat.model ? [["Модель", chat.model] as [string, string]] : []),
     ["Создан", date(chat.created_at)],
     ["Обновлён", date(chat.updated_at)],

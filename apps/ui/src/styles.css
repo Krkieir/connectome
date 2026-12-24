@@ -3793,3 +3793,338 @@ html, body, #root {
 .cli-agent-bar-error {
   color: var(--gem-sys-color--error, #f2b8b5);
 }
+
+/* Provider avatars, citations, tool steps, audio/video attachments */
+.provider-avatar-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--gem-sys-color--surface-container-high);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  color: var(--gem-sys-color--on-surface);
+  user-select: none;
+}
+
+.md-cite-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: super;
+  background: var(--gem-sys-color--surface-container-high);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  color: var(--gem-sys-color--on-surface-variant) !important;
+  text-decoration: none !important;
+  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
+}
+
+.md-cite-badge:hover {
+  background: var(--gem-sys-color--primary-container);
+  color: var(--gem-sys-color--on-primary-container) !important;
+}
+
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 2px;
+  margin: 14px 0;
+}
+
+.web-sources-wrap {
+  margin-top: 12px;
+}
+
+.web-sources-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.web-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  text-decoration: none;
+  font-size: 12px;
+  transition: background var(--gem-transition-pill);
+}
+
+.web-source-card:hover {
+  background: var(--gem-sys-color--surface-container-high);
+}
+
+.web-source-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--gem-sys-color--on-surface-low);
+}
+
+.web-source-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--gem-sys-color--surface-container-highest);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.web-source-host {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.web-source-title {
+  color: var(--gem-sys-color--on-surface);
+  font-weight: 500;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gem-turn-tool {
+  padding-left: 44px;
+}
+
+.gem-tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container-low);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.gem-tool-pill:hover {
+  background: var(--gem-sys-color--surface-container);
+}
+
+.gem-tool-pill-label {
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.gem-tool-pill-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gem-sys-color--on-surface-low);
+  font-family: "Google Sans Code", "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.gem-tool-content {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container-low);
+  max-height: 360px;
+  overflow: auto;
+  font-size: 13px;
+}
+
+.gem-tool-calls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.gem-tool-call-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 11.5px;
+  font-family: "Google Sans Code", "JetBrains Mono", ui-monospace, monospace;
+}
+
+.gem-turn-system {
+  padding-left: 44px;
+}
+
+.gem-system-note {
+  padding: 6px 12px;
+  border-left: 2px solid var(--gem-sys-color--outline-variant);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12.5px;
+}
+
+.attachment-chip-unavailable {
+  opacity: 0.72;
+  border-style: dashed;
+}
+
+.attachment-audio-card,
+.attachment-video-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  max-width: 100%;
+}
+
+.attachment-audio-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.attachment-audio-head span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-audio-card audio {
+  width: min(320px, 100%);
+  height: 36px;
+}
+
+.attachment-video-card video {
+  max-width: min(440px, 100%);
+  max-height: 280px;
+  border-radius: 8px;
+  background: #000;
+}
+
+/* GitHub-style Alerts, Carousel, file:// links (Antigravity) */
+.md-alert {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-left-width: 3px;
+  background: var(--gem-sys-color--surface-container-low);
+}
+
+.md-alert-note { border-left-color: var(--tone-2); }
+.md-alert-tip { border-left-color: var(--tone-1); }
+.md-alert-important { border-left-color: var(--gem-sys-color--primary); }
+.md-alert-warning { border-left-color: var(--tone-1); }
+.md-alert-caution { border-left-color: var(--gem-sys-color--error, #e0a39c); }
+
+.md-alert-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.md-alert-caution .md-alert-title {
+  color: var(--gem-sys-color--error, #e0a39c);
+}
+
+.md-alert-body > *:first-child { margin-top: 0; }
+.md-alert-body > *:last-child { margin-bottom: 0; }
+
+.md-carousel {
+  margin: 14px 0;
+  border-radius: 14px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container-low);
+  overflow: hidden;
+}
+
+.md-carousel-stage {
+  padding: 12px 14px;
+}
+
+.md-carousel-stage img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.md-carousel-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  font-size: 12px;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.md-file-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--gem-sys-color--surface-container);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  color: var(--gem-sys-color--on-surface) !important;
+  font-size: 0.9em;
+  text-decoration: none !important;
+  cursor: pointer;
+}
+
+.md-file-link:hover {
+  background: var(--gem-sys-color--surface-container-high);
+}
+
+.gem-tool-pill-error {
+  border-color: var(--gem-sys-color--error, #e0a39c);
+  color: var(--gem-sys-color--error, #e0a39c);
+}
+
+.gem-tool-call-arg {
+  color: var(--gem-sys-color--on-surface-low);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

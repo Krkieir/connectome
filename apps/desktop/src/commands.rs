@@ -1500,12 +1500,15 @@ async fn sync_single_desktop_gemini_account(
     let mut to_fetch = Vec::new();
     for summary in &summaries {
         let chat_id = format!("gemini_{}", summary.external_id);
-        if sync_remote_pin(store, db, &chat_id, summary.is_pinned) {
+        let marker_opt = existing_markers.get(&chat_id);
+        // Fast path: if neither remote nor index says pinned, skip reading annotation JSON from disk.
+        let needs_pin_check = summary.is_pinned || marker_opt.is_some_and(|m| m.is_pinned);
+        if needs_pin_check && sync_remote_pin(store, db, &chat_id, summary.is_pinned) {
             counters.updated_ann_ids.push(chat_id.clone());
         }
 
         if mode == SyncMode::Smart
-            && let Some(marker) = existing_markers.get(&chat_id)
+            && let Some(marker) = marker_opt
         {
             let title_changed = !summary.title.is_empty() && summary.title != marker.title;
             let time_newer = match (
@@ -2132,11 +2135,18 @@ pub async fn login_cli_agent(agent: connectome_ai::CliAgent) -> Result<(), Strin
     connectome_ai::open_cli_agent_login(agent).map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "text", rename_all = "snake_case")]
+pub enum AiStreamEvent {
+    Delta(String),
+    Status(String),
+}
+
 #[tauri::command]
 pub async fn cli_agent_chat(
     state: State<'_, AppState>,
-    app: AppHandle,
     req: connectome_ai::CliChatRequest,
+    on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::ContinueChatResponse, String> {
     let (workspace, store, db) = {
         let rt = state.runtime.read().await;
@@ -2147,7 +2157,7 @@ pub async fn cli_agent_chat(
         (rt.local_cache_dir.join("cli_workspace"), store, rt.db.clone())
     };
     connectome_ai::cli_agent_chat(&store, &db, &workspace, &req, |delta| {
-        let _ = app.emit("ai-stream-delta", delta);
+        let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
     })
     .await
     .map_err(|e| e.to_string())
@@ -2156,8 +2166,8 @@ pub async fn cli_agent_chat(
 #[tauri::command]
 pub async fn ai_agent(
     state: State<'_, AppState>,
-    app: AppHandle,
     req: connectome_ai::AgentRequest,
+    on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::AgentResponse, String> {
     let (cfg_path, store, db) = {
         let rt = state.runtime.read().await;
@@ -2181,10 +2191,10 @@ pub async fn ai_agent(
         Some(&state.mcp_gateway),
         &req,
         |delta| {
-            let _ = app.emit("ai-stream-delta", delta);
+            let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
         },
         |status| {
-            let _ = app.emit("ai-agent-status", status);
+            let _ = on_event.send(AiStreamEvent::Status(status.to_string()));
         },
     )
     .await
@@ -2194,8 +2204,8 @@ pub async fn ai_agent(
 #[tauri::command]
 pub async fn ai_ask(
     state: State<'_, AppState>,
-    app: AppHandle,
     req: connectome_ai::AskRequest,
+    on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::AskResponse, String> {
     let (cfg_path, store_opt, db) = {
         let rt = state.runtime.read().await;
@@ -2209,7 +2219,7 @@ pub async fn ai_ask(
         .map_err(|e| e.to_string())?
         .with_model(req.model.as_ref());
     let mut resp = connectome_ai::ask_archive(&cfg, &db, &req, |delta| {
-        let _ = app.emit("ai-stream-delta", delta);
+        let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2240,8 +2250,8 @@ pub async fn ai_ask(
 #[tauri::command]
 pub async fn ai_synthesize(
     state: State<'_, AppState>,
-    app: AppHandle,
     req: connectome_ai::SynthesizeRequest,
+    on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::AskResponse, String> {
     let (cfg_path, store_opt, db) = {
         let rt = state.runtime.read().await;
@@ -2255,7 +2265,7 @@ pub async fn ai_synthesize(
         .map_err(|e| e.to_string())?
         .with_model(req.model.as_ref());
     let mut resp = connectome_ai::synthesize_scope(&cfg, &db, &req, |delta| {
-        let _ = app.emit("ai-stream-delta", delta);
+        let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -2410,8 +2420,8 @@ pub async fn fork_chat_cmd(
 #[tauri::command]
 pub async fn ai_continue_chat(
     state: State<'_, AppState>,
-    app: AppHandle,
     req: connectome_ai::ContinueChatRequest,
+    on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::ContinueChatResponse, String> {
     let (cfg_path, store, db) = {
         let rt = state.runtime.read().await;
@@ -2429,7 +2439,7 @@ pub async fn ai_continue_chat(
         .map_err(|e| e.to_string())?
         .with_model(req.model.as_ref());
     connectome_ai::continue_connectome_chat(&cfg, &store, &db, &req, |delta| {
-        let _ = app.emit("ai-stream-delta", delta);
+        let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
     })
     .await
     .map_err(|e| e.to_string())
@@ -2799,91 +2809,187 @@ async fn run_desktop_chatgpt_sync(
     let mut errors = 0usize;
     let mut last_error: Option<String> = None;
 
-    for (idx, summary) in chats.iter().enumerate() {
-        if state.sync_cancel.load(Ordering::Acquire) {
-            break;
-        }
-
+    // Fast O(1) filter against SQLite sync markers (avoids reading unchanged chat JSONs from disk).
+    let mut to_fetch = Vec::new();
+    for summary in &chats {
         let chat_id = format!("chatgpt_{}", summary.external_id);
-        let _ = app.emit(
-            "gemini-sync-progress",
-            GeminiSyncProgress {
-                phase: "syncing".to_string(),
-                current: idx + 1,
-                total,
-                imported: synced,
-                skipped,
-                errors,
-                chat_title: Some(summary.title.clone()),
-                last_error: last_error.clone(),
-                provider: Some("chatgpt".to_string()),
-                ..Default::default()
-            },
-        );
-
-        let existing = store.read_chat(&chat_id).ok().flatten();
         if !full_resync
-            && let Some(ref ex) = existing
-            && ex.updated_at == summary.updated_at
+            && let Some(marker) = existing_markers.get(&chat_id)
+            && chrono::DateTime::parse_from_rfc3339(&marker.updated_at)
+                .ok()
+                .is_some_and(|local_ts| local_ts.with_timezone(&Utc) >= summary.updated_at)
         {
             skipped += 1;
             continue;
         }
+        to_fetch.push(summary.clone());
+    }
 
-        match client
-            .fetch_conversation(&token, &summary.external_id, Some(&summary.title))
-            .await
-        {
-            Ok(mut parsed) => {
-                for asset_ref in &parsed.asset_refs {
-                    if let Ok((bytes, mime, fname)) =
-                        client.download_asset(&token, &asset_ref.file_id).await
-                    {
-                        let fallback_name = asset_ref
+    const CHATGPT_CONCURRENCY: usize = 4;
+    const CHATGPT_MEDIA_CONCURRENCY: usize = 4;
+    let mut auth_aborted = false;
+    let mut fetch_iter = to_fetch.into_iter();
+    let mut join_set = tokio::task::JoinSet::new();
+    let mut processed = skipped;
+
+    let spawn_chatgpt = |join_set: &mut tokio::task::JoinSet<_>,
+                         summary: connectome_core::ChatGptChatSummary| {
+        let client_c = client.clone();
+        let token_c = token.clone();
+        let store_c = store.clone();
+        join_set.spawn(async move {
+            let chat_id = format!("chatgpt_{}", summary.external_id);
+            let existing = store_c.read_chat(&chat_id).ok().flatten();
+            if !full_resync
+                && let Some(ref ex) = existing
+                && ex.updated_at == summary.updated_at
+            {
+                return Ok::<(String, String, bool), (String, connectome_core::CoreError)>((
+                    chat_id,
+                    summary.title,
+                    false,
+                ));
+            }
+            let mut parsed = client_c
+                .fetch_conversation(&token_c, &summary.external_id, Some(&summary.title))
+                .await
+                .map_err(|e| (summary.title.clone(), e))?;
+
+            let mut to_download = Vec::new();
+            for asset_ref in &parsed.asset_refs {
+                if let Some(cached) = connectome_core::find_cached_local_attachment(
+                    &store_c,
+                    existing.as_ref(),
+                    &asset_ref.node_id,
+                    &asset_ref.file_id,
+                ) && let Some(node) = parsed.document.nodes.get_mut(&asset_ref.node_id)
+                {
+                    node.attachments.push(cached);
+                    continue;
+                }
+                to_download.push(asset_ref.clone());
+            }
+
+            if !to_download.is_empty() {
+                let mut dl_iter = to_download.into_iter();
+                let mut dl_set = tokio::task::JoinSet::new();
+                let spawn_dl = |set: &mut tokio::task::JoinSet<_>,
+                                aref: connectome_core::ChatGptAssetRef| {
+                    let c = client_c.clone();
+                    let tok = token_c.clone();
+                    let st = store_c.clone();
+                    set.spawn(async move {
+                        let (bytes, mime, fname) = c.download_asset(&tok, &aref.file_id).await.ok()?;
+                        let fallback_name = aref
                             .filename
                             .as_deref()
                             .or(fname.as_deref())
-                            .unwrap_or(&asset_ref.file_id);
+                            .unwrap_or(&aref.file_id);
                         let mut att = AttachmentRef {
-                            id: asset_ref.file_id.clone(),
+                            id: aref.file_id.clone(),
                             sha256: String::new(),
                             filename: fallback_name.to_string(),
                             mime_type: mime.clone(),
                             size_bytes: 0,
                             relative_path: fallback_name.to_string(),
                         };
-                        if store_downloaded_attachment(store, &mut att, &bytes, mime).is_ok()
-                            && let Some(node) = parsed.document.nodes.get_mut(&asset_ref.node_id)
-                        {
-                            node.attachments.push(att);
-                        }
+                        store_downloaded_attachment(&st, &mut att, &bytes, mime).ok()?;
+                        Some((aref.node_id, att))
+                    });
+                };
+                for _ in 0..CHATGPT_MEDIA_CONCURRENCY {
+                    let Some(aref) = dl_iter.next() else { break };
+                    spawn_dl(&mut dl_set, aref);
+                }
+                while let Some(res) = dl_set.join_next().await {
+                    if let Ok(Some((node_id, att))) = res
+                        && let Some(node) = parsed.document.nodes.get_mut(&node_id)
+                    {
+                        node.attachments.push(att);
+                    }
+                    if let Some(aref) = dl_iter.next() {
+                        spawn_dl(&mut dl_set, aref);
                     }
                 }
-                if !parsed.asset_refs.is_empty() {
-                    let _ = parsed.document.refresh_content_hash();
-                }
+            }
 
-                if let Some(ref ex) = existing
-                    && chat_matches_local_with_cached_media(ex, &parsed.document, store)
-                {
-                    skipped += 1;
-                    continue;
-                }
+            if !parsed.asset_refs.is_empty() {
+                let _ = parsed.document.refresh_content_hash();
+            }
 
-                if let Err(e) = store.write_chat(&parsed.document) {
-                    errors += 1;
-                    last_error = Some(e.to_string());
-                } else {
+            if let Some(ref ex) = existing
+                && chat_matches_local_with_cached_media(ex, &parsed.document, &store_c)
+            {
+                return Ok((chat_id, summary.title, false));
+            }
+
+            store_c
+                .write_chat(&parsed.document)
+                .map_err(|e| (summary.title.clone(), e))?;
+            Ok((chat_id, summary.title, true))
+        });
+    };
+
+    for _ in 0..CHATGPT_CONCURRENCY {
+        if state.sync_cancel.load(Ordering::Acquire) {
+            break;
+        }
+        let Some(summary) = fetch_iter.next() else {
+            break;
+        };
+        spawn_chatgpt(&mut join_set, summary);
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        processed += 1;
+        let mut last_title = None;
+        match res {
+            Ok(Ok((chat_id, title, wrote))) => {
+                last_title = Some(title);
+                if wrote {
                     synced += 1;
                     changed_ids.push(chat_id);
+                } else {
+                    skipped += 1;
                 }
             }
-            Err(e) => {
+            Ok(Err((title, err))) => {
                 errors += 1;
-                last_error = Some(e.to_string());
+                last_title = Some(title);
+                if matches!(err, connectome_core::CoreError::Auth(_)) {
+                    auth_aborted = true;
+                }
+                last_error = Some(err.to_string());
+            }
+            Err(join_err) => {
+                errors += 1;
+                last_error = Some(join_err.to_string());
             }
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let _ = app.emit(
+            "gemini-sync-progress",
+            GeminiSyncProgress {
+                phase: "syncing".to_string(),
+                current: processed.min(total),
+                total,
+                imported: synced,
+                skipped,
+                errors,
+                chat_title: last_title,
+                last_error: last_error.clone(),
+                provider: Some("chatgpt".to_string()),
+                ..Default::default()
+            },
+        );
+
+        if auth_aborted || state.sync_cancel.load(Ordering::Acquire) {
+            join_set.abort_all();
+            break;
+        }
+        if let Some(summary) = fetch_iter.next() {
+            spawn_chatgpt(&mut join_set, summary);
+        }
     }
 
     if errors == 0 && !state.sync_cancel.load(Ordering::Acquire) {

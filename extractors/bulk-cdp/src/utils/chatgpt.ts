@@ -175,6 +175,35 @@ function mapRole(
   }
 }
 
+function wrapCodeFence(lang: string, text: string): string {
+  let maxRun = 0;
+  let cur = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "`") {
+      cur++;
+      if (cur > maxRun) maxRun = cur;
+    } else {
+      cur = 0;
+    }
+  }
+  const fence = "`".repeat(Math.max(3, maxRun + 1));
+  return `${fence}${lang}\n${text}\n${fence}`;
+}
+
+function pushAssetPointer(
+  nodeId: string,
+  pointer: string,
+  mimeType: string | undefined,
+  assetRefs: ChatGptAssetPointerRef[],
+  width?: number,
+  height?: number,
+): void {
+  const fileId = extractFileIdFromPointer(pointer);
+  if (fileId) {
+    assetRefs.push({ nodeId, pointer, fileId, mimeType, width, height });
+  }
+}
+
 function extractMessageContent(
   nodeId: string,
   msg: RawChatGptMessage,
@@ -204,26 +233,54 @@ function extractMessageContent(
         const pointer = typeof obj.asset_pointer === "string" ? obj.asset_pointer : null;
 
         if (pointer) {
-          const fileId = extractFileIdFromPointer(pointer);
-          if (fileId) {
-            assetRefs.push({
-              nodeId,
-              pointer,
-              fileId,
-              mimeType: typeof obj.mime_type === "string" ? obj.mime_type : undefined,
-              width: typeof obj.width === "number" ? obj.width : undefined,
-              height: typeof obj.height === "number" ? obj.height : undefined,
-            });
+          pushAssetPointer(
+            nodeId,
+            pointer,
+            typeof obj.mime_type === "string" ? obj.mime_type : undefined,
+            assetRefs,
+            typeof obj.width === "number" ? obj.width : undefined,
+            typeof obj.height === "number" ? obj.height : undefined,
+          );
+          continue;
+        }
+
+        if (partType === "real_time_user_audio_video_asset_pointer") {
+          const audio = obj.audio_asset_pointer as Record<string, unknown> | undefined;
+          if (audio && typeof audio.asset_pointer === "string") {
+            const fmt = typeof audio.format === "string" ? audio.format : "wav";
+            pushAssetPointer(nodeId, audio.asset_pointer, `audio/${fmt}`, assetRefs);
+          }
+          const video = obj.video_container_asset_pointer as Record<string, unknown> | undefined;
+          if (video && typeof video.asset_pointer === "string") {
+            const fmt = typeof video.format === "string" ? video.format : "mp4";
+            pushAssetPointer(nodeId, video.asset_pointer, `video/${fmt}`, assetRefs);
+          }
+          if (Array.isArray(obj.frames_asset_pointers)) {
+            for (const frame of obj.frames_asset_pointers) {
+              if (frame && typeof frame === "object") {
+                const f = frame as Record<string, unknown>;
+                if (typeof f.asset_pointer === "string") {
+                  pushAssetPointer(
+                    nodeId,
+                    f.asset_pointer,
+                    typeof f.mime_type === "string" ? f.mime_type : undefined,
+                    assetRefs,
+                  );
+                }
+              }
+            }
+          }
+          continue;
+        }
+
+        if (partType === "audio_transcription") {
+          if (typeof obj.text === "string" && obj.text.trim().length > 0) {
+            chunks.push(obj.text);
           }
           continue;
         }
 
         if (typeof obj.text === "string" && obj.text.length > 0) {
-          chunks.push(obj.text);
-          continue;
-        }
-
-        if (partType === "audio_transcription" && typeof obj.text === "string") {
           chunks.push(obj.text);
           continue;
         }
@@ -264,13 +321,13 @@ function extractMessageContent(
   if (contentType === "code") {
     const lang = typeof content.language === "string" ? content.language : "";
     const text = typeof content.text === "string" ? content.text : "";
-    const fenced = text.trim().length > 0 ? `\`\`\`${lang}\n${text}\n\`\`\`` : "";
+    const fenced = text.trim().length > 0 ? wrapCodeFence(lang, text) : "";
     return { contentMd: fenced, thinking: null };
   }
 
   if (contentType === "execution_output") {
     const text = typeof content.text === "string" ? content.text : "";
-    const fenced = text.trim().length > 0 ? `\`\`\`text\n${text}\n\`\`\`` : "";
+    const fenced = text.trim().length > 0 ? wrapCodeFence("text", text) : "";
     return { contentMd: fenced, thinking: null };
   }
 
@@ -302,6 +359,50 @@ function extractMessageContent(
     return { contentMd: content.text.trim(), thinking: null };
   }
   return { contentMd: "", thinking: null };
+}
+
+function collectChatGptCitations(msg: RawChatGptMessage): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  const meta = msg.metadata;
+  if (!meta) return out;
+  const push = (url: unknown, title?: unknown, snippet?: unknown) => {
+    if (typeof url !== "string") return;
+    const u = url.trim();
+    if (!u || (!u.startsWith("http://") && !u.startsWith("https://")) || seen.has(u)) return;
+    seen.add(u);
+    const obj: Record<string, unknown> = { url: u };
+    if (typeof title === "string" && title.trim()) obj.title = title.trim();
+    if (typeof snippet === "string" && snippet.trim()) obj.snippet = snippet.trim();
+    out.push(obj);
+  };
+  if (Array.isArray(meta.content_references)) {
+    for (const r of meta.content_references as Array<Record<string, unknown>>) {
+      if (Array.isArray(r?.items)) {
+        for (const it of r.items as Array<Record<string, unknown>>) {
+          push(it?.url, it?.title, it?.snippet);
+        }
+      }
+      if (Array.isArray(r?.safe_urls)) {
+        for (const u of r.safe_urls) push(u, r?.alt);
+      }
+    }
+  }
+  if (Array.isArray(meta.search_result_groups)) {
+    for (const g of meta.search_result_groups as Array<Record<string, unknown>>) {
+      if (Array.isArray(g?.entries)) {
+        for (const e of g.entries as Array<Record<string, unknown>>) {
+          push(e?.url, e?.title, e?.snippet);
+        }
+      }
+    }
+  }
+  if (Array.isArray(meta.citations)) {
+    for (const a of meta.citations as Array<{ metadata?: Record<string, unknown> }>) {
+      push(a?.metadata?.url, a?.metadata?.title, a?.metadata?.text);
+    }
+  }
+  return out;
 }
 
 function collectMetadataAttachments(
@@ -420,6 +521,8 @@ export function parseChatGptConversation(
     const metadata: Record<string, unknown> = {};
     if (modelSlug) metadata.model_slug = modelSlug;
     if (authorName) metadata.author_name = authorName;
+    const citations = collectChatGptCitations(msg);
+    if (citations.length > 0) metadata.citations = citations;
 
     const intermediateTypes = new Set([
       "thoughts",

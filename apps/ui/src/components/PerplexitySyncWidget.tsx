@@ -255,6 +255,7 @@ export function PerplexitySyncWidget({
 
       {progress && (
         <SyncProgressPanel
+          scope="perplexity"
           progress={progress}
           syncing={syncing}
           onCancel={() => void client.cancelPerplexitySync()}

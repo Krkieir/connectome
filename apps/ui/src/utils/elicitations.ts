@@ -78,8 +78,110 @@ function parseTimelineBlock(inner: string): TimelineEventItem[] {
 }
 
 /**
+ * Splits Markdown into plain vs fenced-code segments so Gemini custom tag extraction
+ * never mutates code examples inside ``` or ~~~ blocks.
+ */
+function protectFencedCode(source: string): { masked: string; blocks: string[] } {
+  const blocks: string[] = [];
+  const lines = source.split(/\r?\n/);
+  const out: string[] = [];
+  let fenceChar: string | null = null;
+  let fenceLen = 0;
+  let buf: string[] = [];
+
+  for (const line of lines) {
+    if (fenceChar === null) {
+      const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (m) {
+        fenceChar = m[1]![0]!;
+        fenceLen = m[1]!.length;
+        buf = [line];
+        continue;
+      }
+      out.push(line);
+    } else {
+      buf.push(line);
+      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        const idx = blocks.length;
+        blocks.push(buf.join("\n"));
+        out.push(`\u0000CODE_BLOCK_${idx}\u0000`);
+        fenceChar = null;
+        fenceLen = 0;
+        buf = [];
+      }
+    }
+  }
+  if (buf.length > 0) {
+    const idx = blocks.length;
+    blocks.push(buf.join("\n"));
+    out.push(`\u0000CODE_BLOCK_${idx}\u0000`);
+  }
+  return { masked: out.join("\n"), blocks };
+}
+
+function restoreFencedCode(text: string, blocks: string[]): string {
+  if (blocks.length === 0) return text;
+  return text.replace(/\u0000CODE_BLOCK_(\d+)\u0000/g, (_m, idxStr: string) => {
+    const idx = Number.parseInt(idxStr, 10);
+    return blocks[idx] ?? "";
+  });
+}
+
+function protectInlineCode(source: string): { masked: string; spans: string[] } {
+  const spans: string[] = [];
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === "`") {
+      let runEnd = i;
+      while (runEnd < source.length && source[runEnd] === "`") runEnd++;
+      const tickCount = runEnd - i;
+      const needle = "`".repeat(tickCount);
+      let search = runEnd;
+      let closeIdx = -1;
+      while (search < source.length) {
+        const found = source.indexOf(needle, search);
+        if (found === -1) break;
+        const beforeOk = found === 0 || source[found - 1] !== "`";
+        const afterEnd = found + tickCount;
+        const afterOk = afterEnd >= source.length || source[afterEnd] !== "`";
+        if (beforeOk && afterOk) {
+          closeIdx = found;
+          break;
+        }
+        search = found;
+        while (search < source.length && source[search] === "`") search++;
+      }
+      if (closeIdx !== -1) {
+        const idx = spans.length;
+        spans.push(source.slice(i, closeIdx + tickCount));
+        out += `\u0000INLINE_CODE_${idx}\u0000`;
+        i = closeIdx + tickCount;
+        continue;
+      }
+      out += source.slice(i, runEnd);
+      i = runEnd;
+      continue;
+    }
+    out += source[i];
+    i++;
+  }
+  return { masked: out, spans };
+}
+
+function restoreInlineCode(text: string, spans: string[]): string {
+  if (spans.length === 0) return text;
+  return text.replace(/\u0000INLINE_CODE_(\d+)\u0000/g, (_m, idxStr: string) => {
+    const idx = Number.parseInt(idxStr, 10);
+    return spans[idx] ?? "";
+  });
+}
+
+/**
  * Extracts Gemini custom UI tags (`<ElicitationsGroup>`, `<FollowUp>`, `<Steps>`,
- * `<Timeline>`, `<Callout>`, `<Expansion>`) and strips internal placeholder URLs.
+ * `<Timeline>`, `<Callout>`, `<Expansion>`, `<Image>`) and strips internal placeholder URLs.
+ * Never mutates fenced or inline code blocks.
  */
 export function extractElicitations(
   contentMd: string,
@@ -93,7 +195,12 @@ export function extractElicitations(
 } {
   const groups: ElicitationGroup[] = [];
   const inlineAttachmentIds: string[] = [];
-  let cleaned = contentMd;
+
+  const { masked: noFences, blocks } = protectFencedCode(contentMd);
+  const { masked, spans } = protectInlineCode(noFences);
+  const restoreAll = (s: string) => restoreFencedCode(restoreInlineCode(s, spans), blocks);
+
+  let cleaned = masked;
 
   // 1. <ElicitationsGroup message="..."> ... <Elicitation label="..." query="..."/> ... </ElicitationsGroup>
   const groupRe = /<ElicitationsGroup\b([^>]*)>([\s\S]*?)<\/ElicitationsGroup>/gi;
@@ -106,11 +213,11 @@ export function extractElicitations(
       const label = readAttr(im[1], "label");
       const query = readAttr(im[1], "query") ?? label;
       if (label && query) {
-        items.push({ label, query });
+        items.push({ label: restoreAll(label), query: restoreAll(query) });
       }
     }
     if (items.length > 0) {
-      groups.push({ message, items });
+      groups.push({ message: message ? restoreAll(message) : null, items });
     }
     return "";
   });
@@ -122,7 +229,7 @@ export function extractElicitations(
     const label = readAttr(attrs, "label");
     const query = readAttr(attrs, "query") ?? label;
     if (label && query) {
-      followUpItems.push({ label, query });
+      followUpItems.push({ label: restoreAll(label), query: restoreAll(query) });
     }
     return "";
   });
@@ -130,9 +237,9 @@ export function extractElicitations(
     groups.push({ message: null, items: followUpItems });
   }
 
-  // 3. Strip internal Gemini placeholder URLs
+  // 3. Strip internal Gemini placeholder URLs (http and https)
   cleaned = cleaned.replace(
-    /^http:\/\/googleusercontent\.com\/(?:image_generation_content|immersive_entry_chip|image_collection|map_content|youtube_content|deep_research_confirmation_content|generated_music_content|generated_video_content)\/\S*$/gm,
+    /^[ \t]*https?:\/\/googleusercontent\.com\/(?:image_generation_content\/|immersive_entry_chip\/|image_collection\/|map_content\/|youtube_content\/|deep_research_confirmation_content\/|generated_music_content\/|generated_video_content\/|image_agent_tag_|lmdx_image\/|file_content\/)\S*[ \t]*$/gm,
     "",
   );
 
@@ -188,15 +295,15 @@ export function extractElicitations(
   let lastIdx = 0;
   let bm: RegExpExecArray | null;
   while ((bm = blockRe.exec(cleaned)) !== null) {
-    const before = cleaned.slice(lastIdx, bm.index).trim();
+    const before = restoreAll(cleaned.slice(lastIdx, bm.index)).trim();
     if (before) {
       segments.push({ type: "markdown", content: before });
     }
     if (bm[1] !== undefined) {
-      const items = parseStepsBlock(bm[1]);
+      const items = parseStepsBlock(restoreAll(bm[1]));
       if (items.length > 0) segments.push({ type: "steps", items });
     } else if (bm[2] !== undefined) {
-      const items = parseTimelineBlock(bm[2]);
+      const items = parseTimelineBlock(restoreAll(bm[2]));
       if (items.length > 0) segments.push({ type: "timeline", items });
     } else if (bm[4] !== undefined) {
       segments.push({
@@ -204,19 +311,19 @@ export function extractElicitations(
         item: {
           title: readAttr(bm[3] ?? "", "title"),
           kind: readAttr(bm[3] ?? "", "type") ?? "info",
-          bodyMd: bm[4].trim(),
+          bodyMd: restoreAll(bm[4]).trim(),
         },
       });
     }
     lastIdx = bm.index + bm[0].length;
   }
-  const tail = cleaned.slice(lastIdx).trim();
+  const tail = restoreAll(cleaned.slice(lastIdx)).trim();
   if (tail) {
     segments.push({ type: "markdown", content: tail });
   }
 
   return {
-    cleanedMd: cleaned.trimEnd(),
+    cleanedMd: restoreAll(cleaned).trimEnd(),
     segments,
     groups,
     inlineAttachmentIds,

@@ -134,72 +134,97 @@ export function extractGeminiTurns(payload: unknown): {
     return { nodes, rootIds, activeLeafId: null, unknownBlocks };
   }
 
-  // Locate turn array in hNvQHb positional payload: payload[0] is typically array of turns
+  // Locate turn array in hNvQHb positional payload: payload[0] is typically array of turns.
+  // Gemini returns turns newest-first; reverse to chronological (oldest-first) order to match Rust.
   const turnsCandidate = Array.isArray(payload[0]) ? payload[0] : payload;
+  const turnsChronological = [...turnsCandidate].reverse();
 
-  for (let i = 0; i < turnsCandidate.length; i++) {
-    const turn = turnsCandidate[i];
+  for (let i = 0; i < turnsChronological.length; i++) {
+    const turn = turnsChronological[i];
     if (!Array.isArray(turn)) {
       unknownBlocks.push({ context: `hNvQHb.turn[${i}]`, raw: turn });
       continue;
     }
 
+    const turnId =
+      Array.isArray(turn[0]) && typeof turn[0][1] === "string" && turn[0][1].trim()
+        ? turn[0][1]
+        : `u_${i}`;
+    const parentRef = Array.isArray(turn[1]) ? turn[1] : null;
+    const parentCandId = parentRef && typeof parentRef[2] === "string" ? parentRef[2] : null;
+    const parentTurnId = parentRef && typeof parentRef[1] === "string" ? parentRef[1] : null;
+    const resolvedParent: string | null =
+      (parentCandId && nodes[parentCandId] ? parentCandId : null) ??
+      (parentTurnId && nodes[parentTurnId] ? parentTurnId : null) ??
+      prevNodeId;
+
     const userText = extractFirstString(turn[2]);
-    const assistantCandidates = extractAssistantCandidates(turn[3]);
+    const assistantBlock = Array.isArray(turn[3]) ? turn[3] : null;
+    const selectedCandId =
+      assistantBlock && typeof assistantBlock[3] === "string" ? assistantBlock[3] : null;
+    const modelName =
+      assistantBlock && typeof assistantBlock[21] === "string" ? assistantBlock[21] : null;
+    const modelId =
+      assistantBlock && typeof assistantBlock[31] === "string" ? assistantBlock[31] : null;
+    const assistantCandidates = extractAssistantCandidates(assistantBlock);
+    const turnTs = extractIsoTimestamp(turn) ?? null;
+
+    let turnAnchor: string | null = resolvedParent;
 
     if (userText !== null) {
-      const userId = `u_${i}`;
-      nodes[userId] = {
-        id: userId,
-        parent_id: prevNodeId,
+      nodes[turnId] = {
+        id: turnId,
+        parent_id: resolvedParent,
         children_ids: [],
         role: "user",
-        timestamp: extractIsoTimestamp(turn) ?? null,
+        timestamp: turnTs,
         thinking: null,
         content_md: userText,
         attachments: [],
         widgets: [],
       };
-      const prevNode = prevNodeId ? nodes[prevNodeId] : undefined;
+      const prevNode: MessageNodeJson | undefined = resolvedParent ? nodes[resolvedParent] : undefined;
       if (prevNode) {
-        prevNode.children_ids.push(userId);
+        if (!prevNode.children_ids.includes(turnId)) prevNode.children_ids.push(turnId);
       } else {
-        rootIds.push(userId);
+        rootIds.push(turnId);
       }
-      prevNodeId = userId;
+      turnAnchor = turnId;
+      prevNodeId = turnId;
     }
 
     if (assistantCandidates.length > 0) {
-      const parentForAssistant = prevNodeId;
-      let activeBranchId: string | null = null;
+      let chosenBranchId: string | null = null;
 
       for (let b = 0; b < assistantCandidates.length; b++) {
         const cand = assistantCandidates[b]!;
-        const assistantId = `a_${i}_${b}`;
+        const assistantId: string = cand.id || `${turnId}_c${b}`;
+        const meta: Record<string, unknown> = {};
+        if (modelId) meta.model_id = modelId;
+        if (modelName) meta.model_name = modelName;
         nodes[assistantId] = {
           id: assistantId,
-          parent_id: parentForAssistant,
+          parent_id: turnAnchor,
           children_ids: [],
           role: "assistant",
-          timestamp: extractIsoTimestamp(turn) ?? null,
+          timestamp: turnTs,
           thinking: cand.thinking,
           content_md: cand.contentMd,
           attachments: [],
           widgets: [],
+          ...(Object.keys(meta).length ? { metadata: meta } : {}),
         };
-        const parentNode = parentForAssistant ? nodes[parentForAssistant] : undefined;
+        const parentNode: MessageNodeJson | undefined = turnAnchor ? nodes[turnAnchor] : undefined;
         if (parentNode) {
-          parentNode.children_ids.push(assistantId);
+          if (!parentNode.children_ids.includes(assistantId)) parentNode.children_ids.push(assistantId);
         } else if (b === 0) {
           rootIds.push(assistantId);
         }
-        if (b === 0) {
-          activeBranchId = assistantId;
+        if (selectedCandId && assistantId === selectedCandId) {
+          chosenBranchId = assistantId;
         }
       }
-      if (activeBranchId) {
-        prevNodeId = activeBranchId;
-      }
+      prevNodeId = chosenBranchId ?? assistantCandidates[0]?.id ?? `${turnId}_c0`;
     } else if (userText === null) {
       unknownBlocks.push({ context: `hNvQHb.turn[${i}].unrecognized`, raw: turn });
     }
@@ -224,20 +249,63 @@ function extractFirstString(val: unknown): string | null {
   return null;
 }
 
+function cleanGeminiMarkers(md: string): string {
+  return md
+    .split("\n")
+    .filter((line) => {
+      const t = line.trim();
+      const rest = t.startsWith("http://googleusercontent.com/")
+        ? t.slice("http://googleusercontent.com/".length)
+        : t.startsWith("https://googleusercontent.com/")
+          ? t.slice("https://googleusercontent.com/".length)
+          : null;
+      if (rest === null) return true;
+      return !(
+        rest.startsWith("image_generation_content/") ||
+        rest.startsWith("image_collection/") ||
+        rest.startsWith("map_content/") ||
+        rest.startsWith("youtube_content/") ||
+        rest.startsWith("deep_research_confirmation_content/") ||
+        rest.startsWith("generated_music_content/") ||
+        rest.startsWith("generated_video_content/") ||
+        rest.startsWith("image_agent_tag_") ||
+        rest.startsWith("lmdx_image/") ||
+        rest.startsWith("file_content/")
+      );
+    })
+    .join("\n")
+    .trim();
+}
+
+function extractThinkingText(val: unknown): string | null {
+  if (typeof val === "string" && val.trim().length > 0) return val;
+  if (Array.isArray(val)) {
+    if (val.length > 0) {
+      const first = extractFirstString(val[0]);
+      if (first && first.trim().length > 0) return first;
+    }
+    const any = extractFirstString(val);
+    if (any && any.trim().length > 0) return any;
+  }
+  return null;
+}
+
 function extractAssistantCandidates(
   val: unknown,
-): Array<{ contentMd: string; thinking: string | null }> {
-  const results: Array<{ contentMd: string; thinking: string | null }> = [];
+): Array<{ id: string | null; contentMd: string; thinking: string | null }> {
+  const results: Array<{ id: string | null; contentMd: string; thinking: string | null }> = [];
   if (!Array.isArray(val)) return results;
 
   // Gemini stores candidate responses as nested arrays: [[rcid, [markdownText], ...], ...]
   const candidatesList = Array.isArray(val[0]) && Array.isArray(val[0][0]) ? val[0] : val;
   for (const cand of candidatesList) {
     if (!Array.isArray(cand)) continue;
-    const text = extractFirstString(cand[1]) ?? extractFirstString(cand);
-    if (text && text.trim().length > 0) {
-      const thinking = typeof cand[37] === "string" ? cand[37] : null;
-      results.push({ contentMd: text, thinking });
+    const rawText = extractFirstString(cand[1]) ?? extractFirstString(cand);
+    if (rawText && rawText.trim().length > 0) {
+      const id = typeof cand[0] === "string" && cand[0].trim() ? cand[0] : null;
+      const thinking = extractThinkingText(cand[37]);
+      const cleaned = cleanGeminiMarkers(rawText);
+      results.push({ id, contentMd: cleaned || rawText, thinking });
     }
   }
   return results;

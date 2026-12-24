@@ -233,9 +233,20 @@ export function GraphView({
     setLoading(true);
     setError(null);
     try {
+      const fetchAllInbox = async (): Promise<InboxChatItem[]> => {
+        const pageSize = 2000;
+        const maxPages = 50;
+        const out: InboxChatItem[] = [];
+        for (let page = 0; page < maxPages; page++) {
+          const chunk = await client.listInboxChats(pageSize, page * pageSize);
+          out.push(...chunk);
+          if (chunk.length < pageSize) break;
+        }
+        return out;
+      };
       const [data, inboxList] = await Promise.all([
         client.getGraph(),
-        client.listInboxChats(1000, 0).catch(() => [] as InboxChatItem[]),
+        fetchAllInbox().catch(() => [] as InboxChatItem[]),
       ]);
       if (seq !== loadSeqRef.current) return;
       setRawData(data);

@@ -1,14 +1,16 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
-    AntigravityArtifactRef, AntigravitySummaryMeta, ArchiveStore, CoreError,
-    parse_antigravity_legacy_summary, parse_antigravity_transcript,
+    AntigravityArtifactRef, AntigravitySummaryMeta, ArchiveStore, AttachmentRef, ChatDocument,
+    CoreError, parse_antigravity_legacy_summary, parse_antigravity_transcript,
+    sync::persist_attachment_bytes,
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -22,6 +24,62 @@ pub struct AntigravitySyncReport {
     pub last_error: Option<String>,
 }
 
+/// Returns a human-readable identifier for this machine (`COMPUTERNAME` on Windows,
+/// `HOSTNAME` on Unix, falling back to `hostname` command or `"local"`).
+pub fn current_device_name() -> &'static str {
+    static DEVICE_NAME: OnceLock<String> = OnceLock::new();
+    DEVICE_NAME
+        .get_or_init(|| {
+            let from_env = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(name) = from_env {
+                return name;
+            }
+            if let Ok(out) = std::process::Command::new("hostname").output()
+                && out.status.success()
+                && let Ok(name) = String::from_utf8(out.stdout)
+            {
+                let trimmed = name.trim().to_string();
+                if !trimmed.is_empty() {
+                    return trimmed;
+                }
+            }
+            "local".to_string()
+        })
+        .as_str()
+}
+
+/// Converts a device hostname into a stable lowercase slug safe for `account_id` keys.
+pub fn sanitize_device_id(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut last_dash = true;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "local".to_string()
+    } else {
+        out
+    }
+}
+
+/// Returns the `account_id` used for Antigravity chats imported from this machine.
+pub fn antigravity_device_account_id() -> String {
+    format!("antigravity_{}", sanitize_device_id(current_device_name()))
+}
+
 /// Returns the default Antigravity data directory (`%USERPROFILE%\.gemini\antigravity` on Windows,
 /// `~/.gemini/antigravity` on Unix) if present.
 pub fn default_antigravity_dir() -> Option<PathBuf> {
@@ -30,6 +88,37 @@ pub fn default_antigravity_dir() -> Option<PathBuf> {
         .map(PathBuf::from)?;
     let dir = home.join(".gemini").join("antigravity");
     dir.is_dir().then_some(dir)
+}
+
+fn is_supported_artifact_name(name: &str) -> bool {
+    if name.ends_with(".metadata.json") || name.contains(".resolved.") || name.ends_with(".resolved")
+    {
+        return false;
+    }
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "md" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "pdf" | "txt" | "csv" | "json" | "html"
+    )
+}
+
+fn mime_for_filename(name: &str) -> String {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "md" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "html" => "text/html",
+        _ => "application/octet-stream",
+    }
+    .to_string()
 }
 
 fn collect_brain_artifacts(brain_conv_dir: &Path, conv_id: &str) -> Vec<AntigravityArtifactRef> {
@@ -45,10 +134,7 @@ fn collect_brain_artifacts(brain_conv_dir: &Path, conv_id: &str) -> Vec<Antigrav
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.ends_with(".metadata.json") || name.contains(".resolved.") {
-            continue;
-        }
-        if name.ends_with(".md") || name.ends_with(".png") || name.ends_with(".webp") {
+        if is_supported_artifact_name(&name) {
             out.push(AntigravityArtifactRef {
                 relative_path: format!("brain/{conv_id}/{name}"),
                 name,
@@ -58,6 +144,144 @@ fn collect_brain_artifacts(brain_conv_dir: &Path, conv_id: &str) -> Vec<Antigrav
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+fn resolve_local_media_uri(uri: &str, brain_conv: &Path) -> Option<PathBuf> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return None;
+    }
+    let path_str = trimmed
+        .strip_prefix("file:///")
+        .or_else(|| trimmed.strip_prefix("file://"))
+        .unwrap_or(trimmed);
+    let candidate = PathBuf::from(path_str);
+    if !candidate.is_file() {
+        return None;
+    }
+    // Only allow files residing inside this conversation's brain directory (prevent arbitrary reads).
+    let canon_brain = fs::canonicalize(brain_conv).ok()?;
+    let canon_file = fs::canonicalize(&candidate).ok()?;
+    if !canon_file.starts_with(&canon_brain) {
+        return None;
+    }
+    Some(canon_file)
+}
+
+fn persist_antigravity_media_and_artifacts(
+    store: &ArchiveStore,
+    doc: &mut ChatDocument,
+    brain_conv: &Path,
+    artifacts: &[AntigravityArtifactRef],
+) {
+    // 1. Copy user-uploaded media referenced in `node.metadata["media"]`.
+    let node_ids: Vec<String> = doc.nodes.keys().cloned().collect();
+    let mut attached_shas = HashSet::new();
+    for nid in node_ids {
+        let Some(media_items) = doc
+            .nodes
+            .get(&nid)
+            .and_then(|n| n.metadata.get("media"))
+            .and_then(Value::as_array)
+            .cloned()
+        else {
+            continue;
+        };
+        let mut new_atts = Vec::new();
+        for (idx, item) in media_items.iter().enumerate() {
+            let Some(uri) = item.get("uri").and_then(Value::as_str) else {
+                continue;
+            };
+            let explicit_mime = item
+                .get("mime_type")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let Some(src_path) = resolve_local_media_uri(uri, brain_conv) else {
+                continue;
+            };
+            let filename = src_path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| format!("media_{idx}"));
+            let mime = explicit_mime.unwrap_or_else(|| mime_for_filename(&filename));
+            let Ok(bytes) = fs::read(&src_path) else {
+                continue;
+            };
+            if let Ok((sha, resolved_mime, size_bytes, rel_path)) =
+                persist_attachment_bytes(store, &filename, &bytes, mime)
+                && attached_shas.insert(format!("{nid}:{sha}"))
+            {
+                new_atts.push(AttachmentRef {
+                    id: format!("ag_media_{idx}_{}", &sha[..sha.len().min(12)]),
+                    sha256: sha,
+                    filename,
+                    mime_type: resolved_mime,
+                    size_bytes,
+                    relative_path: rel_path,
+                });
+            }
+        }
+        if !new_atts.is_empty()
+            && let Some(node) = doc.nodes.get_mut(&nid)
+        {
+            node.attachments.extend(new_atts);
+        }
+    }
+
+    // 2. Copy binary/document brain artifacts into assets/media/ and attach to the active leaf node.
+    if artifacts.is_empty() {
+        return;
+    }
+    let target_node_id = doc
+        .active_leaf_id
+        .clone()
+        .or_else(|| doc.nodes.keys().next_back().cloned());
+    let Some(target_nid) = target_node_id else {
+        return;
+    };
+
+    let mut artifact_atts = Vec::new();
+    for (idx, art) in artifacts.iter().enumerate() {
+        let src_path = brain_conv.join(&art.name);
+        if !src_path.is_file() {
+            continue;
+        }
+        let mime = mime_for_filename(&art.name);
+        // Skip HTML artifacts from persist_attachment_bytes validation (it blocks text/html).
+        if mime == "text/html" {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&src_path) else {
+            continue;
+        };
+        if let Ok((sha, resolved_mime, size_bytes, rel_path)) =
+            persist_attachment_bytes(store, &art.name, &bytes, mime)
+            && attached_shas.insert(format!("{target_nid}:{sha}"))
+        {
+            artifact_atts.push(AttachmentRef {
+                id: format!("ag_art_{idx}_{}", &sha[..sha.len().min(12)]),
+                sha256: sha,
+                filename: art.name.clone(),
+                mime_type: resolved_mime,
+                size_bytes,
+                relative_path: rel_path,
+            });
+        }
+    }
+
+    if !artifact_atts.is_empty()
+        && let Some(node) = doc.nodes.get_mut(&target_nid)
+    {
+        let existing_shas: HashSet<String> =
+            node.attachments.iter().map(|a| a.sha256.clone()).collect();
+        for att in artifact_atts {
+            if !existing_shas.contains(&att.sha256) {
+                node.attachments.push(att);
+            }
+        }
+    }
 }
 
 fn file_mtime_ns(path: &Path) -> Option<i64> {
@@ -90,6 +314,11 @@ pub fn sync_antigravity_archive(
     for id in summaries_map.keys() {
         conv_ids.insert(id.clone());
     }
+
+    let device_name = current_device_name().to_string();
+    let device_id = sanitize_device_id(&device_name);
+    let device_account_id = format!("antigravity_{device_id}");
+    let device_account_label = format!("Antigravity ({device_name})");
 
     let mut report = AntigravitySyncReport::default();
 
@@ -133,6 +362,10 @@ pub fn sync_antigravity_archive(
                 && meta_obj.get("source_mtime_ns").and_then(|v| v.as_i64()) == src_mtime_ns;
             let size_same = src_size.is_some()
                 && meta_obj.get("source_size").and_then(|v| v.as_u64()) == src_size;
+            let has_device_id = meta_obj
+                .get("device_id")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty());
             let summary_same = match (
                 summary.and_then(|s| s.last_modified_time),
                 Some(ex.updated_at),
@@ -141,8 +374,9 @@ pub fn sync_antigravity_archive(
                 (None, _) => true,
                 _ => false,
             };
-            if (transcript_path.is_some() && mtime_same && size_same && summary_same)
-                || (transcript_path.is_none() && summary_same)
+            if has_device_id
+                && ((transcript_path.is_some() && mtime_same && size_same && summary_same)
+                    || (transcript_path.is_none() && summary_same))
             {
                 report.skipped += 1;
                 continue;
@@ -174,7 +408,14 @@ pub fn sync_antigravity_archive(
             continue;
         }
 
+        // Persist user-uploaded media and brain artifacts into assets/media/.
+        persist_antigravity_media_and_artifacts(store, &mut doc, &brain_conv, &artifacts);
+
         if let Some(meta_obj) = doc.metadata.as_object_mut() {
+            meta_obj.insert("device_id".to_string(), json!(device_id));
+            meta_obj.insert("device_name".to_string(), json!(device_name));
+            meta_obj.insert("account_id".to_string(), json!(device_account_id));
+            meta_obj.insert("account_label".to_string(), json!(device_account_label));
             if let Some(m) = src_mtime_ns {
                 meta_obj.insert("source_mtime_ns".to_string(), json!(m));
             }
@@ -211,4 +452,17 @@ pub fn sync_antigravity_archive(
     }
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_device_id_normalizes_hostnames() {
+        assert_eq!(sanitize_device_id("DESKTOP-AB12CD"), "desktop-ab12cd");
+        assert_eq!(sanitize_device_id("MacBook Pro (Work).local"), "macbook-pro-work-local");
+        assert_eq!(sanitize_device_id("   "), "local");
+        assert_eq!(sanitize_device_id("Мой ПК"), "local");
+    }
 }

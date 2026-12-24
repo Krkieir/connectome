@@ -152,6 +152,40 @@ fn map_role(raw_role: Option<&str>, node_id: &str, unknown: &mut Vec<UnknownBloc
     }
 }
 
+fn wrap_code_fence(lang: &str, text: &str) -> String {
+    let mut max_run = 0usize;
+    let mut cur = 0usize;
+    for ch in text.chars() {
+        if ch == '`' {
+            cur += 1;
+            if cur > max_run {
+                max_run = cur;
+            }
+        } else {
+            cur = 0;
+        }
+    }
+    let fence = "`".repeat((max_run + 1).max(3));
+    format!("{fence}{lang}\n{text}\n{fence}")
+}
+
+fn push_asset_pointer(
+    node_id: &str,
+    pointer: &str,
+    mime_type: Option<String>,
+    asset_refs: &mut Vec<ChatGptAssetRef>,
+) {
+    if let Some(file_id) = extract_chatgpt_file_id(pointer) {
+        asset_refs.push(ChatGptAssetRef {
+            node_id: node_id.to_string(),
+            pointer: pointer.to_string(),
+            file_id,
+            filename: None,
+            mime_type,
+        });
+    }
+}
+
 fn extract_message_content(
     node_id: &str,
     msg: &Value,
@@ -179,18 +213,83 @@ fn extract_message_content(
                         continue;
                     }
                     if let Some(obj) = part.as_object() {
+                        let part_type = obj
+                            .get("content_type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
                         if let Some(pointer) = obj.get("asset_pointer").and_then(Value::as_str) {
-                            if let Some(file_id) = extract_chatgpt_file_id(pointer) {
-                                asset_refs.push(ChatGptAssetRef {
-                                    node_id: node_id.to_string(),
-                                    pointer: pointer.to_string(),
-                                    file_id,
-                                    filename: None,
-                                    mime_type: obj
-                                        .get("mime_type")
+                            push_asset_pointer(
+                                node_id,
+                                pointer,
+                                obj.get("mime_type")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string),
+                                asset_refs,
+                            );
+                            continue;
+                        }
+                        if part_type == "real_time_user_audio_video_asset_pointer" {
+                            if let Some(audio) = obj
+                                .get("audio_asset_pointer")
+                                .and_then(Value::as_object)
+                                && let Some(pointer) =
+                                    audio.get("asset_pointer").and_then(Value::as_str)
+                            {
+                                let fmt = audio
+                                    .get("format")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("wav");
+                                push_asset_pointer(
+                                    node_id,
+                                    pointer,
+                                    Some(format!("audio/{fmt}")),
+                                    asset_refs,
+                                );
+                            }
+                            if let Some(video) = obj
+                                .get("video_container_asset_pointer")
+                                .and_then(Value::as_object)
+                                && let Some(pointer) =
+                                    video.get("asset_pointer").and_then(Value::as_str)
+                            {
+                                let fmt = video
+                                    .get("format")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("mp4");
+                                push_asset_pointer(
+                                    node_id,
+                                    pointer,
+                                    Some(format!("video/{fmt}")),
+                                    asset_refs,
+                                );
+                            }
+                            if let Some(frames) =
+                                obj.get("frames_asset_pointers").and_then(Value::as_array)
+                            {
+                                for frame in frames {
+                                    if let Some(pointer) = frame
+                                        .get("asset_pointer")
                                         .and_then(Value::as_str)
-                                        .map(str::to_string),
-                                });
+                                    {
+                                        push_asset_pointer(
+                                            node_id,
+                                            pointer,
+                                            frame
+                                                .get("mime_type")
+                                                .and_then(Value::as_str)
+                                                .map(str::to_string),
+                                            asset_refs,
+                                        );
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                        if part_type == "audio_transcription" {
+                            if let Some(text) = obj.get("text").and_then(Value::as_str)
+                                && !text.trim().is_empty()
+                            {
+                                chunks.push(text.to_string());
                             }
                             continue;
                         }
@@ -258,7 +357,7 @@ fn extract_message_content(
             let md = if text.trim().is_empty() {
                 String::new()
             } else {
-                format!("```{lang}\n{text}\n```")
+                wrap_code_fence(lang, text)
             };
             (md, None)
         }
@@ -267,7 +366,7 @@ fn extract_message_content(
             let md = if text.trim().is_empty() {
                 String::new()
             } else {
-                format!("```text\n{text}\n```")
+                wrap_code_fence("text", text)
             };
             (md, None)
         }
@@ -333,6 +432,82 @@ fn extract_message_content(
             (fallback.to_string(), None)
         }
     }
+}
+
+fn collect_chatgpt_citations(msg: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let Some(meta) = msg.get("metadata") else {
+        return out;
+    };
+    let mut push_item = |url: &str, title: Option<&str>, snippet: Option<&str>| {
+        let u = url.trim();
+        if u.is_empty() || (!u.starts_with("http://") && !u.starts_with("https://")) {
+            return;
+        }
+        if !seen.insert(u.to_string()) {
+            return;
+        }
+        let mut obj = serde_json::Map::new();
+        obj.insert("url".to_string(), Value::String(u.to_string()));
+        if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("title".to_string(), Value::String(t.to_string()));
+        }
+        if let Some(s) = snippet.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("snippet".to_string(), Value::String(s.to_string()));
+        }
+        out.push(Value::Object(obj));
+    };
+
+    if let Some(refs) = meta.get("content_references").and_then(Value::as_array) {
+        for r in refs {
+            if let Some(items) = r.get("items").and_then(Value::as_array) {
+                for it in items {
+                    if let Some(u) = it.get("url").and_then(Value::as_str) {
+                        push_item(
+                            u,
+                            it.get("title").and_then(Value::as_str),
+                            it.get("snippet").and_then(Value::as_str),
+                        );
+                    }
+                }
+            }
+            if let Some(safe_urls) = r.get("safe_urls").and_then(Value::as_array) {
+                for u in safe_urls.iter().filter_map(Value::as_str) {
+                    push_item(u, r.get("alt").and_then(Value::as_str), None);
+                }
+            }
+        }
+    }
+    if let Some(groups) = meta.get("search_result_groups").and_then(Value::as_array) {
+        for g in groups {
+            if let Some(entries) = g.get("entries").and_then(Value::as_array) {
+                for e in entries {
+                    if let Some(u) = e.get("url").and_then(Value::as_str) {
+                        push_item(
+                            u,
+                            e.get("title").and_then(Value::as_str),
+                            e.get("snippet").and_then(Value::as_str),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    if let Some(anns) = meta.get("citations").and_then(Value::as_array) {
+        for a in anns {
+            if let Some(m) = a.get("metadata")
+                && let Some(u) = m.get("url").and_then(Value::as_str)
+            {
+                push_item(
+                    u,
+                    m.get("title").and_then(Value::as_str),
+                    m.get("text").and_then(Value::as_str),
+                );
+            }
+        }
+    }
+    out
 }
 
 fn collect_metadata_attachments(
@@ -540,6 +715,10 @@ pub fn parse_chatgpt_conversation(
         }
         if let Some(name) = author_name {
             meta_obj.insert("author_name".to_string(), Value::String(name.to_string()));
+        }
+        let citations = collect_chatgpt_citations(msg);
+        if !citations.is_empty() {
+            meta_obj.insert("citations".to_string(), Value::Array(citations));
         }
 
         let is_intermediate_step = role == Role::Tool

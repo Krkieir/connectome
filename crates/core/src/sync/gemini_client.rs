@@ -556,7 +556,7 @@ impl GeminiSyncClient {
                 }
             }
 
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
 
         Ok(GeminiChatListing {
