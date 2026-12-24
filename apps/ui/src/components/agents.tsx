@@ -1,7 +1,10 @@
 import type { AiConfig, CliAgentId, CliAgentsView, ModelChoice } from "../api/types";
 
-/** Who answers: a model added in the settings, a CLI agent or the ordinary Gemini page. */
-export type AgentId = CliAgentId | "gemini" | `model:${string}`;
+/** Where a conversation goes: to our own backend with the archive, or to the ordinary Gemini page. */
+export type Backend = "connectome" | "gemini";
+
+/** Who answers in Connectome: a model added in the settings or a CLI agent. */
+export type AgentId = CliAgentId | `model:${string}`;
 
 export const GEMINI_LIMIT = "Без доступа к архиву";
 export const GEMINI_LIMIT_DETAILS =
@@ -23,7 +26,7 @@ export function modelOf(id: string | null): ModelChoice | null {
   return m ? { profile_id: m[1], model: m[2] } : null;
 }
 
-/** The only list of agents: the answer options and the header over Gemini both use it. */
+/** The only list of agents. Gemini is not one of them: it is a `Backend`. */
 export function agentChoices(ai: AiConfig | null, cliView: CliAgentsView | null): AgentChoice[] {
   return [
     ...(ai?.profiles ?? []).flatMap((p) =>
@@ -38,7 +41,6 @@ export function agentChoices(ai: AiConfig | null, cliView: CliAgentsView | null)
       label: a.label,
       hint: !a.installed ? "Не установлен" : !a.logged_in ? "Нужен вход" : undefined,
     })),
-    { id: "gemini", label: "Gemini", hint: GEMINI_LIMIT },
   ];
 }
 

@@ -390,32 +390,62 @@ textarea:focus-visible {
   pointer-events: none;
 }
 
-.gem-composer-capsule {
+/* Строка ввода: карточка с полем и выемка под ней. Выемка заходит под нижние углы карточки. */
+.ct-composer {
+  --composer-line: color-mix(in srgb, var(--gem-sys-color--on-surface) 13%, transparent);
   pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   width: 100%;
   max-width: 760px;
-  padding: 14px 12px 10px 16px;
-  border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 14%, transparent);
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--gem-sys-color--surface-container) 88%, transparent);
-  backdrop-filter: blur(20px) saturate(1.3);
-  box-shadow: var(--gem-shadow);
-  transition: border-color 220ms ease, box-shadow 220ms ease;
 }
 
-.gem-composer-capsule:focus-within {
-  border-color: var(--gem-sys-color--primary);
-  box-shadow:
-    var(--gem-shadow),
-    0 0 0 4px color-mix(in srgb, var(--gem-sys-color--primary) 13%, transparent);
+.gem-composer-capsule {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 48px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--composer-line);
+  border-radius: 14px;
+  background: var(--gem-sys-color--surface-container);
+  box-shadow: var(--gem-shadow);
+  transition: border-color 180ms ease;
+}
+
+.gem-composer-capsule:has(textarea:focus) {
+  border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 34%, transparent);
+}
+
+/* Видимая высота 38px с рамкой: на неё рассчитаны .ct-gemini-pane и gemini_pane.css */
+.ct-tray {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 54px;
+  margin-top: -16px;
+  padding: 16px 5px 0;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-top: none;
+  border-radius: 0 0 14px 14px;
+  background: var(--composer-tray);
+}
+
+.ct-composer.ct-row-only .ct-tray {
+  height: 38px;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 12px;
 }
 
 .gem-composer-textarea {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   max-height: 180px;
+  padding: 5px 0;
   field-sizing: content;
   resize: none;
   overflow-y: auto;
@@ -429,21 +459,6 @@ textarea:focus-visible {
 
 .gem-composer-textarea::placeholder {
   color: var(--gem-sys-color--on-surface-low);
-}
-
-.gem-composer-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-left: -6px;
-}
-
-.gem-composer-tools-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
 }
 
 .gem-composer-circle-btn,
@@ -494,42 +509,24 @@ textarea:focus-visible {
 
 /* ---------- Gemini ---------- */
 
-/* Место для нативной страницы. Сверху шапка, по краям отступ: он прячет прямые углы страницы
-   внутри скругления панели. На эти отступы рассчитан стартовый экран в gemini_pane.css */
+/* Место для нативной страницы. Сверху шапка, по бокам отступ. Снизу остаётся нижний ряд строки
+   ввода (.ct-tray): страница закрывает карточку над ним, и на её место встаёт поле Google.
+   Страница заходит на выемку на 2px, чтобы между ними не было щели.
+   На эти отступы рассчитан gemini_pane.css */
 .ct-gemini-pane {
+  --ct-below: 12px;
   position: absolute;
-  inset: 56px 6px 6px;
+  inset: 56px 6px calc(var(--ct-below) + 36px);
   pointer-events: none;
 }
 
-.ct-agent-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  margin-left: -10px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-strong);
-  font-size: 16px;
-  font-weight: 500;
-  cursor: pointer;
+.ct-gemini-pane.ct-over-row {
+  bottom: calc(var(--ct-below) + 46px);
 }
 
-.ct-agent-btn:hover,
-.ct-agent-btn.active {
-  background: var(--hover-bg);
-}
-
-.ct-agent-limit {
-  flex-shrink: 0;
-  padding: 3px 9px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 8px;
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 12px;
+/* Копия чата под страницей Gemini: шапка там лежит поверх, а не занимает место */
+.ct-chat.ct-under-gemini {
+  padding-top: 56px;
 }
 
 .gem-topbar-notice {
@@ -938,6 +935,10 @@ button.gem-hm-cell:hover {
 
   .gem-bottom-fade {
     padding: 20px 10px 8px;
+  }
+
+  .ct-gemini-pane {
+    --ct-below: 8px;
   }
 
   .gem-stats-kpi-grid {

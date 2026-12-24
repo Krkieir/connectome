@@ -26,6 +26,14 @@ html:not([data-connectome-original]) {
     --ct-title: #ffffff;
     --ct-shadow: 0 18px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
     --ct-brain: var(--ct-brain-dark);
+    --ct-tray: #0b0c0d;
+    --ct-code-class: #d6d7d9;
+    --ct-code-comment: #7b7d81;
+    --ct-code-keyword: #ffffff;
+    --ct-code-value: #c3c5c8;
+    --ct-code-string: #a5a7ab;
+    /* How far the page ends above the workspace bottom: our bottom row is there. */
+    --ct-below: 48px;
     background: var(--gem-sys-color--surface) !important;
   }
   body.theme-host.light-theme {
@@ -52,9 +60,33 @@ html:not([data-connectome-original]) {
     --ct-title: #0b0c0d;
     --ct-shadow: 0 18px 44px rgba(20, 21, 22, 0.13), 0 2px 6px rgba(20, 21, 22, 0.07);
     --ct-brain: var(--ct-brain-light);
+    --ct-tray: #f1f1f2;
+    --ct-code-class: #3d3f42;
+    --ct-code-comment: #75777b;
+    --ct-code-keyword: #0b0c0d;
+    --ct-code-value: #4c4e51;
+    --ct-code-string: #5f6165;
   }
 
-  /* Promos, and the navigation Connectome already provides. */
+  /* The mark next to an answer: apps/ui/public/icon.png, 44px. */
+  body.theme-host { --ct-mark: url("data:image/webp;base64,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"); }
+
+  /* Connectome's fonts, loaded by gemini_frame.js. Icons, code and formulas keep their own. */
+  body.theme-host, body.theme-host :not(mat-icon, code, code *, pre, pre *, .katex, .katex *) {
+    font-family: "Connectome Text", "Google Sans Text", "Segoe UI", sans-serif !important;
+    font-variation-settings: normal !important;
+  }
+  body.theme-host .markdown :is(h1, h2, h3):is(h1, h2, h3) {
+    &, & :not(code, .katex, .katex *) {
+      font-family: "Connectome Display", "Google Sans", "Segoe UI", sans-serif !important;
+    }
+  }
+  body.theme-host :is(code, pre):is(code, pre), body.theme-host :is(code, pre) * {
+    font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace !important;
+  }
+
+  /* Promos, temporary chats, and the navigation Connectome already provides. */
+  temp-chat-button, [data-test-id="temp-chat-button"],
   chat-loading-animation,
   chat-app-banners,
   chat-app-announcement-banners,
@@ -72,64 +104,535 @@ html:not([data-connectome-original]) {
   /* Signed-out visitors keep Google's sign-in button. */
   body:not(.viewer-signed-out) .boqOnegoogleliteOgbOneGoogleBar { display: none !important; }
 
+  /* Input: Connectome's card (.gem-composer-capsule in shell.css). It stands on the recess with the
+     backend switch (.ct-tray), which is Connectome's own and lies right below the page: here is
+     only the part of it behind the card's corners and the first 2px under the card. */
+  input-container {
+    position: absolute !important;
+    inset: auto 0 0 !important;
+    padding: 28px 0 0 !important;
+    background: linear-gradient(transparent, var(--gem-sys-color--surface) 42%) !important;
+    &::before, &::after { display: none !important; }
+  }
+  .input-area-container {
+    position: relative !important;
+    inset: auto !important;
+    transform: none !important;
+    width: min(760px, 100% - 28px) !important;
+    max-width: none !important;
+    margin: 0 auto !important;
+    padding: 0 0 2px !important;
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      height: 18px;
+      box-sizing: border-box;
+      border: solid var(--gem-sys-color--outline-variant);
+      border-width: 0 1px;
+      background: var(--ct-tray);
+    }
+  }
+  input-area-v2 {
+    position: relative;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    background: var(--gem-sys-color--surface-container) !important;
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 13%, transparent) !important;
+    border-radius: 14px !important;
+    box-shadow: var(--ct-shadow) !important;
+  }
+  /* One line of text makes it as tall as the field on the home page; more lines stretch it. */
+  .text-input-field {
+    min-height: 46px !important;
+    padding: 3px 6px !important;
+    box-sizing: border-box !important;
+  }
+  .single-line-format { min-height: 38px !important; padding-block: 0 !important; align-content: center; }
+  .send-button button {
+    border-radius: 11px !important;
+    background: var(--gem-sys-color--primary) !important;
+    color: var(--gem-sys-color--on-primary) !important;
+  }
+  .disabled .send-button button {
+    background: var(--gem-sys-color--surface-container-highest) !important;
+    color: var(--gem-sys-color--on-surface-low) !important;
+  }
+  .ql-editor, .ql-editor::before, .ql-editor p { font-size: 15.5px !important; }
+  .ql-editor::before { color: var(--gem-sys-color--on-surface-variant) !important; }
+  /* Only the ordinary hint: tools such as image creation show their own. */
+  .ql-editor.ql-blank:is([data-placeholder="Ask Gemini"], [data-placeholder="Спросить Gemini"],
+    [data-placeholder^="Type @"], [data-placeholder^="Введите @"])::before {
+    content: "Спросите Gemini…" !important;
+  }
+  .text-input-field {
+    --ct-icon-size: 18px;
+    .mic-button-container button, .leading-actions-wrapper button {
+      width: 34px !important;
+      height: 34px !important;
+      border-radius: 11px !important;
+    }
+    .send-button button { width: 34px !important; height: 34px !important; }
+    mat-icon { color: inherit !important; }
+    :is(.leading-actions-wrapper, .mic-button-container) button {
+      color: var(--gem-sys-color--on-surface-variant) !important;
+    }
+    .input-area-switch {
+      height: 30px !important;
+      padding: 0 8px !important;
+      border-radius: 8px !important;
+      color: var(--gem-sys-color--on-surface-variant) !important;
+      --ct-icon-size: 14px;
+      .picker-primary-text, .picker-secondary-text { color: inherit !important; font-size: 12.5px !important; }
+      .mdc-button__label { display: flex !important; align-items: center; height: 20px !important; }
+      .input-area-switch-label { overflow: visible !important; flex-wrap: nowrap !important; height: 20px !important; align-items: center !important; }
+      :is(.dropdown-icon, .dropdown-icon mat-icon) { height: 20px !important; }
+      .dropdown-icon { margin-left: 2px !important; width: 16px !important; }
+    }
+  }
+  /* The note under the input would come between its two parts. */
+  hallucination-disclaimer { order: -1; }
+  body:not(.viewer-signed-out) hallucination-disclaimer,
+  sign-in-nudge { display: none !important; }
+
+  /* Conversation: the same as in ChatView.tsx (styles.css, theme/shell.css). */
+  .chat-history {
+    padding: 56px 14px 0 !important;
+    scrollbar-width: thin;
+    scrollbar-color: var(--gem-sys-color--outline-variant) transparent;
+  }
+  @media (min-width: 1000px) { .chat-history { padding-top: 20px !important; } }
+  .conversation-container {
+    display: flex !important;
+    flex-direction: column;
+    gap: 28px !important;
+    width: 100% !important;
+    max-width: 724px !important;
+    margin: 0 auto 28px !important;
+    padding: 0 !important;
+    &:last-of-type { padding-bottom: 130px !important; }
+
+    /* Google centres every block on its own; here the column does it. */
+    & :is(
+      user-query, model-response, thinking-overlay, model-thoughts, sources-list, message-actions,
+      model-response-disclaimers, .response-container-header, .model-response-label-announcer,
+      .response-footer, .response-container-footer
+    ) {
+      width: auto !important;
+      max-width: none !important;
+      margin-inline: 0 !important;
+    }
+    & > :is(user-query, model-response) {
+      align-self: stretch !important;
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+    }
+  }
+
+  user-query-content .user-query-container { width: 100%; padding: 0 !important; }
+  .query-content { margin: 0 !important; padding: 0 !important; }
+  .query-bubble-anchor { max-width: 78% !important; }
+  .user-query-bubble-with-background {
+    max-width: none !important;
+    padding: 12px 16px !important;
+    border-radius: 18px 18px 5px 18px !important;
+    background: var(--gem-sys-color--surface-container-high) !important;
+  }
+  .query-text, .query-text-line {
+    color: var(--gem-sys-color--on-surface) !important;
+    font-size: 16px !important;
+    line-height: 1.65 !important;
+  }
+  /* Connectome has no buttons under a question: these take no room and appear on hover. */
+  .luminous-actions-container {
+    height: 28px;
+    margin: 0 0 -28px !important;
+    padding: 0 !important;
+    opacity: 0;
+    transition: opacity 150ms;
+  }
+  user-query:is(:hover, :focus-within) .luminous-actions-container { opacity: 1; }
+
+  .response-container {
+    position: relative;
+    box-sizing: border-box;
+    padding-left: 44px !important;
+    &::before {
+      content: "";
+      position: absolute;
+      top: 5px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      background: #fff var(--ct-mark) center / contain no-repeat;
+    }
+  }
+  body:not(.light-theme) .response-container::before { filter: invert(1); }
+  :is(.presented-response-container, .response-container-content, .response-content) { padding: 0 !important; }
+  .response-container-footer { margin-top: 10px !important; }
+  .actions-container-v2 { margin: 0 !important; }
+  :is(message-actions, .luminous-actions-container) gem-icon-button {
+    --ct-size: 30px;
+    button {
+      width: var(--ct-size) !important;
+      height: var(--ct-size) !important;
+      padding: 6px !important;
+      color: var(--gem-sys-color--on-surface-low) !important;
+      &:hover { color: var(--gem-sys-color--on-surface) !important; }
+    }
+    :is(gem-icon, mat-icon) {
+      width: 18px !important;
+      height: 18px !important;
+      font-size: 18px !important;
+      line-height: 18px !important;
+    }
+  }
+  /* Connectome has only "copy" under an answer. It comes first, the rest appears on hover. */
+  message-actions {
+    --ct-icon-size: 15px;
+    .buttons-container-v2 > * { opacity: 0; transition: opacity 150ms; }
+    .buttons-container-v2 > copy-button { order: -1; opacity: 1; }
+  }
+  model-response:is(:hover, :focus-within) .buttons-container-v2 > *,
+  .buttons-container-v2 > :has([aria-expanded="true"], [aria-pressed="true"]) { opacity: 1; }
+  .luminous-actions-container { --ct-icon-size: 14px; }
+  .luminous-actions-container gem-icon-button { --ct-size: 28px; button { padding: 5px !important; } }
+
+  .markdown-main-panel {
+    color: var(--gem-sys-color--on-surface) !important;
+    font-size: 16px !important;
+    line-height: 1.65 !important;
+    overflow-wrap: anywhere;
+    /* Icon names are ligatures: they must not be broken into letters. */
+    mat-icon { overflow-wrap: normal; }
+
+    & > * { max-width: none !important; margin-inline: 0 !important; }
+    & > :first-child { margin-top: 0 !important; }
+    & > :last-child { margin-bottom: 0 !important; }
+    p, li {
+      font-size: inherit !important;
+      line-height: inherit !important;
+    }
+    p { margin: 0 0 12px !important; }
+    :is(li, blockquote) > p { margin: 0 !important; padding: 0 !important; }
+    :is(li, blockquote) > p + p { margin-top: 12px !important; }
+    :is(b, strong) { color: var(--ct-title) !important; font-weight: 600 !important; }
+    :is(h1, h2, h3, h4) {
+      margin-block: 24px 12px !important;
+      color: var(--ct-title) !important;
+      font-weight: 500 !important;
+      line-height: 1.35 !important;
+    }
+    h1 { font-size: 22px !important; }
+    h2 { font-size: 18.4px !important; }
+    h3 { font-size: 16.8px !important; }
+    h4 { font-size: 16px !important; }
+    /* Google draws the marker inside the item's own padding. */
+    :is(ul, ol) { margin-block: 10px 16px !important; padding-left: 0 !important; }
+    li { margin: 8px 0 !important; padding-left: 28px !important; }
+    li::marker { color: var(--gem-sys-color--on-surface-variant) !important; }
+    hr {
+      margin-block: 20px !important;
+      border: none !important;
+      border-top: 1px solid var(--gem-sys-color--outline-variant) !important;
+    }
+    a {
+      color: var(--gem-sys-color--primary) !important;
+      text-decoration: none !important;
+      border-bottom: none !important;
+      &:hover { text-decoration: underline !important; }
+    }
+    blockquote {
+      position: relative;
+      margin-block: 14px !important;
+      padding: 2px 0 2px 20px !important;
+      border: none !important;
+      color: var(--gem-sys-color--on-surface-variant) !important;
+      font: inherit !important;
+      & > p { font-family: inherit !important; font-style: normal !important; }
+      &::before {
+        content: "" !important;
+        position: absolute !important;
+        inset: 4px auto 4px 4px !important;
+        width: 0 !important;
+        height: auto !important;
+        background: none !important;
+        border-left: 2px dotted var(--gem-sys-color--outline) !important;
+      }
+    }
+    code:not(.code-container) {
+      padding: 1px 9px !important;
+      border: 1px solid rgba(142, 145, 143, 0.28) !important;
+      border-radius: 9999px !important;
+      background: var(--gem-sys-color--surface-container-high) !important;
+      color: var(--gem-sys-color--on-surface) !important;
+      font-size: 0.875em !important;
+      line-height: 1.45 !important;
+    }
+
+    /* Tables */
+    .horizontal-scroll-wrapper { margin-block: 16px !important; }
+    .table-content { padding: 0 !important; }
+    table {
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: none !important;
+      margin: 0 !important;
+      border-collapse: separate !important;
+      border-spacing: 0 !important;
+      border-block: 1px solid var(--gem-sys-color--outline-variant) !important;
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+    }
+    :is(th, td) {
+      min-width: 0 !important;
+      padding: 12px 16px !important;
+      border: none !important;
+      border-bottom: 1px solid var(--gem-sys-color--outline-variant) !important;
+      border-radius: 0 !important;
+      background: none !important;
+      font-size: 14px !important;
+      line-height: 1.5 !important;
+      text-align: left !important;
+      vertical-align: top !important;
+    }
+    th {
+      background: var(--gem-sys-color--surface-container) !important;
+      color: var(--gem-sys-color--on-surface) !important;
+      font-weight: 500 !important;
+    }
+    :is(th, td):first-child { min-width: 120px !important; }
+    tbody tr:last-child td { border-bottom: none !important; }
+    tbody tr:hover td { background: var(--gem-sys-color--surface-container) !important; }
+    .table-footer {
+      margin: 6px 0 0 !important;
+      padding: 0 !important;
+      gem-icon-button { margin-left: auto !important; background: none !important; }
+    }
+
+    /* Code. Google shows no header over a block without a language, Connectome says "text". */
+    .formatted-code-block-internal-container:not(:has(.code-block-decoration))::before {
+      content: "text";
+      display: flex;
+      align-items: center;
+      box-sizing: border-box;
+      height: 43px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--gem-sys-color--outline-variant);
+      background: var(--gem-sys-color--surface-container);
+      color: var(--gem-sys-color--on-surface-variant);
+      font-size: 12px;
+    }
+    response-element:has(> code-block) { display: block !important; margin: 14px 0 !important; }
+    code-block { display: block !important; }
+    .code-block {
+      margin: 0 !important;
+      overflow: hidden;
+      border: 1px solid var(--gem-sys-color--outline-variant) !important;
+      border-radius: 16px !important;
+      background: var(--gem-sys-color--surface-container-low) !important;
+    }
+    .formatted-code-block-internal-container { padding: 0 !important; border-radius: 0 !important; background: none !important; }
+    .code-block-decoration {
+      align-items: center !important;
+      min-height: 0 !important;
+      padding: 3px 8px 3px 16px !important;
+      border-bottom: 1px solid var(--gem-sys-color--outline-variant) !important;
+      border-radius: 0 !important;
+      background: var(--gem-sys-color--surface-container) !important;
+      color: var(--gem-sys-color--on-surface-variant) !important;
+      font-size: 12px !important;
+      font-weight: 400 !important;
+      & > span { text-transform: lowercase; }
+      --ct-icon-size: 14px;
+      .buttons { display: flex; align-items: center; gap: 6px; }
+      gem-icon-button button { width: 28px !important; height: 28px !important; padding: 4px !important; }
+      .copy-button button {
+        width: auto !important;
+        gap: 4px;
+        padding: 0 9px !important;
+        border: 1px solid var(--gem-sys-color--outline-variant) !important;
+        border-radius: 9999px !important;
+        gem-icon, mat-icon { width: 14px !important; height: 14px !important; }
+        &::after {
+          content: "Копировать";
+          font: 12px/1 "Google Sans Text", "Google Sans", "Segoe UI", sans-serif;
+        }
+      }
+      gem-icon-button :is(button, mat-icon) { color: var(--gem-sys-color--on-surface-variant) !important; }
+    }
+    pre { margin: 0 !important; padding: 0 !important; background: none !important; }
+    .code-container {
+      padding: 14px 16px !important;
+      background: none !important;
+      color: var(--gem-sys-color--on-surface) !important;
+      font-size: 13.5px !important;
+      line-height: 1.55 !important;
+    }
+    .hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: var(--ct-code-keyword) !important; }
+    .hljs-title, .hljs-section, .hljs-type { color: var(--ct-code-class) !important; }
+    .hljs-string, .hljs-addition, .hljs-meta, .hljs-symbol { color: var(--ct-code-string) !important; }
+    .hljs-comment, .hljs-quote { color: var(--ct-code-comment) !important; font-style: italic; }
+    .hljs-number, .hljs-literal, .hljs-variable, .hljs-attr, .hljs-deletion {
+      color: var(--ct-code-value) !important;
+    }
+    .hljs-keyword, .hljs-title { font-weight: 600; }
+  }
+
+  /* Buttons over the conversation, as in Connectome's header. */
+  top-bar-actions {
+    --ct-icon-size: 18px;
+    conversation-actions-icon button {
+      border-radius: 10px !important;
+      color: var(--gem-sys-color--on-surface-variant) !important;
+      mat-icon { color: inherit !important; }
+    }
+  }
+  button.back-to-bottom-fab {
+    --ct-icon-size: 16px;
+    border: 1px solid var(--gem-sys-color--outline-variant) !important;
+    background: var(--gem-sys-color--surface-container-high) !important;
+    color: var(--gem-sys-color--on-surface) !important;
+  }
+
+  /* Menus: .ct-popover and .ct-menu-item in app.css. */
+  gem-menu {
+    --ct-icon-size: 16px;
+    padding: 6px !important;
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 13%, transparent) !important;
+    border-radius: 14px !important;
+    background: var(--gem-sys-color--surface-container) !important;
+    box-shadow: var(--ct-shadow) !important;
+  }
+  body.light-theme gem-menu { background: var(--gem-sys-color--surface-container-lowest) !important; }
+  :is(gem-menu-item, gem-menu-item-content) { border-radius: 9px !important; }
+  gem-menu-item {
+    color: var(--gem-sys-color--on-surface) !important;
+    .label { font-size: 13.5px !important; line-height: 1.35 !important; }
+    mat-icon { color: var(--gem-sys-color--on-surface-variant) !important; }
+  }
+
+  /* "Show code" over an answer: the same pill as Connectome's thoughts. */
+  .response-container-header-controls .tts { margin: 0 !important; padding: 0 !important; }
+  .single-draft-response-container { justify-content: flex-start !important; }
+  .toggle-code {
+    height: 30px !important;
+    margin-bottom: 12px !important;
+    padding: 0 12px !important;
+    border: 1px solid var(--gem-sys-color--outline-variant) !important;
+    border-radius: 9999px !important;
+    background: var(--gem-sys-color--surface-container) !important;
+    color: var(--gem-sys-color--on-surface-variant) !important;
+    .action-button { color: inherit !important; font-size: 12.5px !important; font-weight: 500 !important; }
+  }
+
+  /* Suggested replies: .gem-elicitation-chip. */
+  elicitations .elicitations-container {
+    flex-flow: row wrap !important;
+    gap: 8px !important;
+    padding: 0 !important;
+  }
+  .elicitations-message {
+    flex: 0 0 100%;
+    color: var(--gem-sys-color--on-surface-variant) !important;
+    font-size: 13.5px !important;
+    font-weight: 400 !important;
+    line-height: 1.5 !important;
+  }
+  :is(.elicitations-container, .elicitations-container > div):has(> .elicitation-item) {
+    display: flex !important;
+    flex-flow: row wrap !important;
+    gap: 8px !important;
+  }
+  .elicitation-item {
+    display: inline-flex !important;
+    flex: 0 1 auto !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 8px !important;
+    width: auto !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 8px 14px !important;
+    border: 1px solid var(--gem-sys-color--outline-variant) !important;
+    border-radius: 9999px !important;
+    background: var(--gem-sys-color--surface-container) !important;
+    &:hover { background: var(--gem-sys-color--surface-container-high) !important; }
+    .elicitation-label {
+      color: var(--gem-sys-color--primary) !important;
+      font-size: 13px !important;
+      font-weight: 500 !important;
+      line-height: 1.4 !important;
+    }
+    .elicitation-button-icon { display: none !important; }
+  }
+
+  /* Thoughts: the pill and the line on the left. */
+  .thoughts-header-button {
+    border: 1px solid var(--gem-sys-color--outline-variant) !important;
+    border-radius: 9999px !important;
+    background: var(--gem-sys-color--surface-container) !important;
+    color: var(--gem-sys-color--on-surface-variant) !important;
+  }
+  .thoughts-content {
+    border-left: 2px solid var(--gem-sys-color--outline-variant) !important;
+    color: var(--gem-sys-color--on-surface-variant) !important;
+  }
+
   /* Start screen: the same places as on Connectome's home (HomePage.tsx, connectome.css), so that
      nothing moves when the page appears over it. The page starts 56px below the workspace top and
-     ends 6px before its other edges (.ct-gemini-pane), hence the offsets. */
+     ends --ct-below above its bottom (.ct-gemini-pane), hence the offsets. */
   .lm-glow { display: none !important; }
   body.zero-state-theme {
     --ct-column: min(760px, 100% - 28px);
-    --ct-hero-bottom: 327px;
-    --ct-brain-bottom: 324px;
+    --ct-hero-bottom: 315px;
+    --ct-brain-bottom: 360px;
 
     chat-app { background: transparent !important; }
     &::before {
       content: "";
       position: fixed;
-      inset: -56px -6px -6px;
+      inset: -56px -6px calc(-1 * var(--ct-below));
       pointer-events: none;
       background:
-        var(--ct-brain) center top / 100% calc(100% - var(--ct-brain-bottom) - 6px) no-repeat,
+        var(--ct-brain) center top / 100% calc(100% - var(--ct-brain-bottom)) no-repeat,
         radial-gradient(70% 60% at 50% 34%, var(--gem-sys-color--surface-container), transparent);
       /* In low windows the brain reaches under the header: fade it instead of cutting it off. */
       mask-image: linear-gradient(transparent 56px, #000 96px);
     }
 
-    input-container {
-      position: absolute !important;
-      inset: auto 0 0 !important;
-      padding: 0 0 6px !important;
-      background: none !important;
-      &::before, &::after { display: none !important; }
-    }
-    &:not(.viewer-signed-out) hallucination-disclaimer { display: none !important; }
-    .input-area-container {
-      position: relative !important;
-      inset: auto !important;
-      transform: none !important;
-      width: var(--ct-column) !important;
-      max-width: none !important;
-      margin: 0 auto !important;
-      padding: 0 !important;
-    }
-    input-area-v2 { width: 100% !important; max-width: none !important; margin: 0 !important; }
+    input-container { background: none !important; }
 
-    /* One line of text makes the input as tall as the home bar; more lines still stretch it. */
-    .text-input-field { min-height: 48px !important; padding-block: 3px !important; }
-
+    /* Google shows one of two greetings: a takeover one or an ordinary message. */
     .top-section-container { position: static !important; }
-    zero-state-takeover-greeting {
+    /* Its negative margins and extra height would put the greeting lower than Connectome's title. */
+    .zero-state-container { height: calc(100% + 16px) !important; margin-bottom: 0 !important; }
+    :is(zero-state-takeover-greeting, assistant-messages-primary) {
       position: absolute !important;
       inset: auto 0 var(--ct-hero-bottom) !important;
       padding: 0 !important;
     }
-    .greeting-container {
+    assistant-messages-primary {
+      display: block !important;
+      .static-sparkle-container { display: none !important; }
+      :is(.content-container, .content-wrapper, .lm-mobile-sparkle-and-text) {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+    }
+    :is(.greeting-container, .assistant-messages-primary-container) {
       display: block !important;
       width: var(--ct-column) !important;
       margin: 0 auto !important;
       padding: 0 !important;
       transform: none !important;
     }
-    .greeting-text {
+    :is(.greeting-text, assistant-messages-primary h1) {
       position: relative;
       align-items: flex-start !important;
       justify-content: flex-start !important;
@@ -144,18 +647,22 @@ html:not([data-connectome-original]) {
         color: var(--gem-sys-color--on-surface-variant);
         font-size: 14px;
         font-family: "Google Sans Text", "Google Sans", "Segoe UI", sans-serif;
+        font-weight: 400;
+        letter-spacing: normal;
         line-height: 1.5;
       }
     }
   }
-  @media (max-height: 698px) {
-    body.zero-state-theme { --ct-hero-bottom: 281px; --ct-brain-bottom: 274px; }
+  @media (max-height: 656px) {
+    body.zero-state-theme { --ct-hero-bottom: 269px; --ct-brain-bottom: 310px; }
   }
   @media (max-width: 628px) {
+    body.theme-host { --ct-below: 44px; }
     body.zero-state-theme { --ct-column: min(760px, 100% - 20px); }
+    .input-area-container { width: min(760px, 100% - 8px) !important; }
   }
 
-  .greeting-headline {
+  :is(.greeting-headline, body.zero-state-theme assistant-messages-primary :is(h1, h1 span)) {
     margin: 0 !important;
     font-size: clamp(1.9rem, 5.4vw, 3.1rem) !important;
     font-weight: 600 !important;
@@ -165,10 +672,44 @@ html:not([data-connectome-original]) {
     text-align: left !important;
   }
   .greeting-cta-wrapper { display: none !important; }
-  input-area-v2 {
-    background: var(--gem-sys-color--surface-container) !important;
-    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 14%, transparent) !important;
-    border-radius: 18px !important;
-    box-shadow: var(--ct-shadow) !important;
+
+  /* Connectome's icons (lucide) instead of Google's font. An icon not listed here stays Google's. */
+  mat-icon[fonticon="copy"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="edit"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/%3E%3Cpath d='m15 5 4 4'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="thumb_up"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10v12'/%3E%3Cpath d='M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="thumb_down"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 14V2'/%3E%3Cpath d='M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="refresh"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3Cpath d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/%3E%3Cpath d='M8 16H3v5'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="more_horiz"], [fonticon="more_vert"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='1'/%3E%3Ccircle cx='19' cy='12' r='1'/%3E%3Ccircle cx='5' cy='12' r='1'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="plus"], [fonticon="add"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3Cpath d='M12 5v14'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="keyboard_arrow_down"], [fonticon="expand_more"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="keyboard_arrow_up"], [fonticon="expand_less"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="chevron_right"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="mic"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z'/%3E%3Cpath d='M19 10v2a7 7 0 0 1-14 0v-2'/%3E%3Cline x1='12' x2='12' y1='19' y2='22'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="arrow_up"], [fonticon="arrow_upward"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 7-7 7 7'/%3E%3Cpath d='M12 19V5'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="arrow_downward"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14'/%3E%3Cpath d='m19 12-7 7-7-7'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="search"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="attach_file"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.234 20.252 21 12.3'/%3E%3Cpath d='m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="check"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="close"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="arrow_circle_down"], [fonticon="download"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpolyline points='7 10 12 15 17 10'/%3E%3Cline x1='12' x2='12' y1='15' y2='3'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="stop"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="image_create"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="share"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='18' cy='5' r='3'/%3E%3Ccircle cx='6' cy='12' r='3'/%3E%3Ccircle cx='18' cy='19' r='3'/%3E%3Cline x1='8.59' x2='15.42' y1='13.51' y2='17.49'/%3E%3Cline x1='15.41' x2='8.59' y1='6.51' y2='10.49'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="delete"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6'/%3E%3Cpath d='M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/%3E%3Cline x1='10' x2='10' y1='11' y2='17'/%3E%3Cline x1='14' x2='14' y1='11' y2='17'/%3E%3C/svg%3E"); }
+  mat-icon[fonticon="volume_up"] { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z'/%3E%3Cpath d='M16 9a5 5 0 0 1 0 6'/%3E%3Cpath d='M19.364 18.364a9 9 0 0 0 0-12.728'/%3E%3C/svg%3E"); }
+  mat-icon:is([fonticon="push_pin"], [fonticon="keep"]) { --ct-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E"); }
+  mat-icon:is(
+    [fonticon="copy"], [fonticon="edit"], [fonticon="thumb_up"], [fonticon="thumb_down"],
+    [fonticon="refresh"], [fonticon="more_horiz"], [fonticon="more_vert"], [fonticon="plus"],
+    [fonticon="add"], [fonticon="keyboard_arrow_down"], [fonticon="keyboard_arrow_up"], [fonticon="expand_more"],
+    [fonticon="expand_less"], [fonticon="chevron_right"], [fonticon="mic"], [fonticon="arrow_up"],
+    [fonticon="arrow_upward"], [fonticon="arrow_downward"], [fonticon="search"], [fonticon="attach_file"],
+    [fonticon="check"], [fonticon="close"], [fonticon="arrow_circle_down"], [fonticon="download"],
+    [fonticon="stop"], [fonticon="image_create"], [fonticon="share"], [fonticon="delete"],
+    [fonticon="volume_up"], [fonticon="push_pin"], [fonticon="keep"]
+  ) {
+    font-size: 0 !important;
+    background: currentColor !important;
+    mask: var(--ct-icon) center / min(100%, var(--ct-icon-size, 18px)) no-repeat !important;
   }
 }

@@ -46,9 +46,13 @@ export function Menu({
       setOpen(false);
       buttonRef.current?.focus();
     };
+    // The Gemini page is a separate native view: a click on it only takes the focus away.
+    const onBlur = () => setOpen(false);
+    window.addEventListener("blur", onBlur);
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey, true);
     return () => {
+      window.removeEventListener("blur", onBlur);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
       notify.current?.(false);

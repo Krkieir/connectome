@@ -1,9 +1,16 @@
 import type { ReactNode, RefObject } from "react";
-import { Info, Loader2, Mic, MicOff, Plus, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
+import { ArrowUp, Loader2, Mic, MicOff, Plus, Search, SlidersHorizontal } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
-import { type AgentChoice, type AgentId, GEMINI_LIMIT_DETAILS, modelOf } from "./agents";
+import {
+  type AgentChoice,
+  type AgentId,
+  type Backend,
+  GEMINI_LIMIT,
+  GEMINI_LIMIT_DETAILS,
+  modelOf,
+} from "./agents";
 import { CliAgentBar } from "./CliAgentBar";
 import { Menu } from "./Menu";
 import { Select } from "./Select";
@@ -42,7 +49,6 @@ export function findCliAgent(options: AiOptions, view: CliAgentsView | null): Cl
 
 /** What differs from the defaults, in a few words. */
 function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
-  if (options.agent === "gemini") return "Gemini";
   if (agent) return options.cliModel ? `${agent.label}, ${options.cliModel}` : agent.label;
   const model = modelOf(options.agent)?.model;
   if (!model) return "Выбрать модель";
@@ -87,13 +93,13 @@ function AiOptionsMenu({
   return (
     <Menu
       up
-      align="left"
+      align="right"
       role="dialog"
       title="Как отвечать"
       buttonClassName="ct-options-btn"
       trigger={
         <>
-          <SlidersHorizontal size={16} />
+          <SlidersHorizontal size={14} />
           <span>{text}</span>
         </>
       }
@@ -132,12 +138,6 @@ function AiOptionsMenu({
               <Plus size={15} />
               <span>Добавить свою модель</span>
             </button>
-          )}
-          {options.agent === "gemini" && (
-            <p className="ct-agent-note">
-              <Info size={15} aria-hidden="true" />
-              {GEMINI_LIMIT_DETAILS}
-            </p>
           )}
           {agent && agent.models.length > 0 && (
             <label className="field-group">
@@ -219,6 +219,10 @@ function AiOptionsMenu({
 
 interface DockProps {
   client: ApiClient;
+  backend: Backend;
+  onBackendChange: (next: Backend) => void;
+  /** The open chat is being saved on its way to the other backend. */
+  switching: boolean;
   options: AiOptions;
   onOptionsChange: (next: AiOptions) => void;
   choices: AgentChoice[];
@@ -230,8 +234,52 @@ interface DockProps {
   onNotice: (message: string) => void;
 }
 
+const BACKENDS: { id: Backend; label: string; hint: string }[] = [
+  { id: "connectome", label: "Connectome", hint: "Модели и агенты, которые видят архив" },
+  { id: "gemini", label: "Gemini", hint: GEMINI_LIMIT_DETAILS },
+];
+
+/** The recess under the input, in the same place on the home page, in a chat and in Gemini. */
+function BackendTray({ inChat, ...dock }: DockProps & { inChat: boolean }) {
+  return (
+    <div className="ct-tray">
+      <div className="ct-backend" role="group" aria-label="Где вести чат">
+        {BACKENDS.map((b) => (
+          <button
+            key={b.id}
+            type="button"
+            className={dock.backend === b.id ? "active" : ""}
+            aria-pressed={dock.backend === b.id}
+            disabled={dock.switching}
+            title={b.hint}
+            onClick={() => dock.backend !== b.id && dock.onBackendChange(b.id)}
+          >
+            {b.label}
+          </button>
+        ))}
+      </div>
+      {dock.backend === "gemini" ? (
+        <span className="ct-backend-limit" title={GEMINI_LIMIT_DETAILS}>
+          {GEMINI_LIMIT}
+        </span>
+      ) : (
+        <AiOptionsMenu
+          options={dock.options}
+          onChange={dock.onOptionsChange}
+          choices={dock.choices}
+          onAddModel={dock.onAddModel}
+          cliView={dock.cliView}
+          tags={dock.tags}
+          inChat={inChat}
+        />
+      )}
+    </div>
+  );
+}
+
 function Dock({
   client,
+  backend,
   options,
   cliView,
   onRefreshCli,
@@ -246,7 +294,7 @@ function Dock({
           {notice}
         </div>
       )}
-      {cliView && agent && !(agent.installed && agent.logged_in) && (
+      {backend === "connectome" && cliView && agent && !(agent.installed && agent.logged_in) && (
         <CliAgentBar
           key={agent.id}
           client={client}
@@ -260,31 +308,39 @@ function Dock({
   );
 }
 
-/** On the home page: a doorway to the search that Ctrl+K opens, or to Gemini when it is chosen. */
-export function HomeBar({ onOpen, ...dock }: DockProps & { onOpen: (text: string) => void }) {
+/** On the home page: a doorway to the search that Ctrl+K opens. Under the Gemini page: the recess
+ *  below its input. The page covers the field above with Google's own input. With `rowOnly` there
+ *  is no such input to join (a sign-in page, the original look). */
+export function HomeBar({
+  onOpen,
+  rowOnly = false,
+  ...dock
+}: DockProps & { onOpen: (text: string) => void; rowOnly?: boolean }) {
   const dictation = useDictation({ onEnd: onOpen, onError: dock.onNotice });
   return (
     <Dock {...dock}>
-      <div className="gem-composer-capsule ct-home-bar">
-        <button type="button" className="ct-home-field" onClick={() => onOpen("")}>
-          <Search size={18} />
-          <span>
-            {dictation.listening
-              ? "Слушаю…"
-              : dock.options.agent === "gemini"
-                ? "Спросить Gemini, без доступа к архиву…"
-                : "Найти чат или спросить архив…"}
-          </span>
-        </button>
-        <AiOptionsMenu
-          options={dock.options}
-          onChange={dock.onOptionsChange}
-          choices={dock.choices}
-          onAddModel={dock.onAddModel}
-          cliView={dock.cliView}
-          tags={dock.tags}
-        />
-        <MicButton {...dictation} />
+      <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
+        {!rowOnly && (
+          <div className="gem-composer-capsule">
+            <button
+              type="button"
+              className={`ct-home-field ${dock.backend === "gemini" ? "ct-for-gemini" : ""}`}
+              disabled={dock.backend === "gemini"}
+              onClick={() => onOpen("")}
+            >
+              {dock.backend === "connectome" ? <Search size={17} /> : <Plus size={18} />}
+              <span>
+                {dictation.listening
+                  ? "Слушаю…"
+                  : dock.backend === "gemini"
+                    ? "Спросите Gemini…"
+                    : "Найти чат или спросить архив…"}
+              </span>
+            </button>
+            <MicButton {...dictation} disabled={dock.backend === "gemini"} />
+          </div>
+        )}
+        <BackendTray {...dock} inChat={false} />
       </div>
     </Dock>
   );
@@ -314,57 +370,56 @@ export function Composer({
   const dictation = useDictation({ onText: onValueChange, onError: dock.onNotice });
   return (
     <Dock {...dock}>
-      <div className="gem-composer-capsule">
-        <textarea
-          ref={inputRef}
-          className="gem-composer-textarea"
-          rows={1}
-          value={value}
-          placeholder={placeholder}
-          aria-label="Сообщение для AI"
-          onChange={(e) => onValueChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              onSubmit();
-            }
-          }}
-        />
-        <div className="gem-composer-toolbar">
-          <AiOptionsMenu
-            options={dock.options}
-            onChange={dock.onOptionsChange}
-            choices={dock.choices}
-            onAddModel={dock.onAddModel}
-            cliView={dock.cliView}
-            tags={dock.tags}
-            inChat={inChat}
+      <div className="ct-composer">
+        <div className="gem-composer-capsule">
+          <textarea
+            ref={inputRef}
+            className="gem-composer-textarea"
+            rows={1}
+            value={value}
+            placeholder={placeholder}
+            aria-label="Сообщение для AI"
+            onChange={(e) => onValueChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                onSubmit();
+              }
+            }}
           />
-          <div className="gem-composer-tools-right">
-            <MicButton {...dictation} />
-            <button
-              type="button"
-              className="gem-composer-send-btn"
-              onClick={onSubmit}
-              disabled={busy || !value.trim()}
-              title="Отправить"
-            >
-              {busy ? <Loader2 size={16} className="spin" /> : <SendHorizontal size={16} />}
-            </button>
-          </div>
+          <MicButton {...dictation} />
+          <button
+            type="button"
+            className="gem-composer-send-btn"
+            onClick={onSubmit}
+            disabled={busy || !value.trim()}
+            title="Отправить"
+          >
+            {busy ? <Loader2 size={16} className="spin" /> : <ArrowUp size={17} />}
+          </button>
         </div>
+        <BackendTray {...dock} inChat={inChat} />
       </div>
     </Dock>
   );
 }
 
-function MicButton({ listening, toggle }: { listening: boolean; toggle: () => void }) {
+function MicButton({
+  listening,
+  toggle,
+  disabled = false,
+}: {
+  listening: boolean;
+  toggle: () => void;
+  disabled?: boolean;
+}) {
   const label = listening ? "Остановить запись" : "Продиктовать";
   return (
     <button
       type="button"
       className={`gem-composer-circle-btn ${listening ? "recording" : ""}`}
       onClick={toggle}
+      disabled={disabled}
       title={label}
       aria-pressed={listening}
     >

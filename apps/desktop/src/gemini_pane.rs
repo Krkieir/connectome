@@ -50,6 +50,12 @@ pub struct GeminiPane {
     /// The page the user asked for has loaded; until then the UI shows its own start screen.
     ready: AtomicBool,
     loading_since: Mutex<Option<Instant>>,
+    /// A navigation was requested but the old page is still there: ignore its reports.
+    leaving: AtomicBool,
+    /// Which parts of the page to show, as reported by `gemini_frame.js`.
+    shape: Mutex<PaneShape>,
+    /// Where menus of the main UI lie over the page.
+    holes: Mutex<Vec<ShapeBox>>,
     /// A chat the user asked to continue, until Gemini has opened or rejected it.
     pending: Mutex<Option<PendingChat>>,
     original_view: AtomicBool,
@@ -90,7 +96,28 @@ impl GeminiPane {
         if let Ok(mut since) = self.loading_since.lock() {
             *since = Some(Instant::now());
         }
+        self.set_shape(PaneShape::Full);
         self.ready.store(false, Ordering::Release);
+    }
+
+    fn set_shape(&self, shape: PaneShape) {
+        if let Ok(mut current) = self.shape.lock() {
+            *current = shape;
+        }
+    }
+
+    fn set_holes(&self, holes: Vec<ShapeBox>) {
+        if let Ok(mut current) = self.holes.lock() {
+            *current = holes;
+        }
+    }
+
+    fn shape(&self) -> PaneShape {
+        self.shape.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    fn holes(&self) -> Vec<ShapeBox> {
+        self.holes.lock().map(|h| h.clone()).unwrap_or_default()
     }
 
     fn loads_too_long(&self) -> bool {
@@ -123,6 +150,141 @@ impl GeminiPane {
     fn is_current(&self, label: &str) -> bool {
         self.current().is_some_and(|p| p.label == label)
     }
+}
+
+/// A rounded rectangle in physical pixels, relative to the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct ShapeBox {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    radius: i32,
+}
+
+/// The part of the page that is on screen; Connectome's own UI shows through the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum PaneShape {
+    #[default]
+    Full,
+    Boxes(Vec<ShapeBox>),
+}
+
+impl PaneShape {
+    /// Reads the report of `gemini_frame.js`. The page is untrusted, but whatever it says only
+    /// hides more or less of its own rectangle.
+    fn parse(title: &str) -> Option<Self> {
+        const MAX_BOXES: usize = 32;
+        let report = title.strip_prefix("ct-shape ")?;
+        if report == "full" {
+            return Some(Self::Full);
+        }
+        let boxes = report
+            .split(';')
+            .take(MAX_BOXES)
+            .map(|part| {
+                let numbers: Vec<i32> =
+                    part.split(',').map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
+                let [left, top, right, bottom, radius] = numbers[..] else {
+                    return None;
+                };
+                Some(ShapeBox { left, top, right, bottom, radius })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self::Boxes(boxes))
+    }
+}
+
+/// Clips the page's native window. Declared by hand to avoid a dependency for five functions.
+#[cfg(windows)]
+mod region {
+    use std::ffi::c_void;
+
+    use super::{PaneShape, ShapeBox};
+
+    type Handle = *mut c_void;
+    const RGN_OR: i32 = 2;
+    const RGN_DIFF: i32 = 4;
+    /// Regions are limited to 16-bit coordinates on some systems; no window is larger.
+    const EVERYTHING: ShapeBox =
+        ShapeBox { left: 0, top: 0, right: 32_000, bottom: 32_000, radius: 0 };
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> Handle;
+        fn CombineRgn(target: Handle, a: Handle, b: Handle, mode: i32) -> i32;
+        fn DeleteObject(object: Handle) -> i32;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowRgn(window: Handle, region: Handle, redraw: i32) -> i32;
+    }
+
+    fn create(b: &ShapeBox) -> Handle {
+        let d = b.radius.clamp(0, 1_000) * 2;
+        // The right and bottom edges are exclusive.
+        // SAFETY: takes plain numbers and returns a new region or null.
+        unsafe {
+            CreateRoundRectRgn(
+                b.left,
+                b.top,
+                b.right.saturating_add(1),
+                b.bottom.saturating_add(1),
+                d,
+                d,
+            )
+        }
+    }
+
+    fn combine(target: Handle, b: &ShapeBox, mode: i32) {
+        let part = create(b);
+        // SAFETY: both regions are ours, and null handles only make the calls fail.
+        unsafe {
+            CombineRgn(target, target, part, mode);
+            DeleteObject(part);
+        }
+    }
+
+    /// `window` must be the page's container window, called on the thread that owns it.
+    pub fn apply(window: Handle, shape: &PaneShape, holes: &[ShapeBox]) {
+        let region = match shape {
+            PaneShape::Full if holes.is_empty() => std::ptr::null_mut(),
+            PaneShape::Full => create(&EVERYTHING),
+            PaneShape::Boxes(boxes) => {
+                let region = create(&ShapeBox { right: -1, bottom: -1, ..EVERYTHING });
+                boxes.iter().for_each(|b| combine(region, b, RGN_OR));
+                region
+            }
+        };
+        holes.iter().for_each(|h| combine(region, h, RGN_DIFF));
+        // SAFETY: on success the system owns the region, otherwise it is still ours to free.
+        unsafe {
+            if SetWindowRgn(window, region, 1) == 0 && !region.is_null() {
+                DeleteObject(region);
+            }
+        }
+    }
+}
+
+/// Shows only the current shape of the page, without the holes for menus.
+fn apply_region(view: &Webview, state: &GeminiPane) {
+    #[cfg(windows)]
+    {
+        let (shape, holes) = (state.shape(), state.holes());
+        let result = view.with_webview(move |page| {
+            let mut window = Default::default();
+            // SAFETY: a live controller fills in the handle of its container window.
+            match unsafe { page.controller().ParentWindow(&mut window) } {
+                Ok(()) => region::apply(window.0, &shape, &holes),
+                Err(err) => warn!("Gemini pane has no window: {err}"),
+            }
+        });
+        if let Err(err) = result {
+            warn!("Failed to clip Gemini pane: {err}");
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (view, state);
 }
 
 /// Pane rectangle in physical pixels, relative to the main window's client area.
@@ -182,6 +344,8 @@ struct PaneState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PaneEvent {
     State(PaneState),
+    /// Whether the page fills its place or only its input is on screen.
+    Layout { whole: bool },
     Error { message: String },
     /// The requested chat is not in this Gemini account.
     ChatMissing { external_id: String },
@@ -240,6 +404,29 @@ fn skin_script(decor: &PaneDecor) -> String {
         .replace("__CONNECTOME_PAGE_CSS__", &Value::String(css).to_string())
 }
 
+/// Connectome's fonts under names of their own, so that Google's stay available to the page.
+fn frame_script() -> String {
+    macro_rules! font {
+        ($family:literal, $weight:literal, $file:literal) => {
+            json!([
+                $family,
+                $weight,
+                hex::encode(include_bytes!(concat!("../../ui/src/assets/fonts/", $file)))
+            ])
+        };
+    }
+    let fonts = json!([
+        font!("Connectome Display", 400, "google_sans_regular.woff2"),
+        font!("Connectome Display", 500, "google_sans_medium.woff2"),
+        font!("Connectome Display", 600, "google_sans_semibold.woff2"),
+        font!("Connectome Display", 700, "google_sans_bold.woff2"),
+        font!("Connectome Text", 400, "google_sans_text_regular.woff2"),
+        font!("Connectome Text", 500, "google_sans_text_medium.woff2"),
+        font!("Connectome Text", 700, "google_sans_text_bold.woff2"),
+    ]);
+    include_str!("gemini_frame.js").replace("__CONNECTOME_FONTS__", &fonts.to_string())
+}
+
 /// Keeps local-only fields that a single-chat fetch does not return.
 fn merge_metadata(
     fetched: &Value,
@@ -276,7 +463,13 @@ fn update_visibility(app: &AppHandle) {
         return;
     };
     let state = app.state::<GeminiPane>();
-    let show = state.wanted.load(Ordering::Acquire) && state.ready.load(Ordering::Acquire);
+    // Where the page cannot be clipped, it steps aside for menus altogether.
+    let blocked = cfg!(not(windows)) && !state.holes().is_empty();
+    let show =
+        state.wanted.load(Ordering::Acquire) && state.ready.load(Ordering::Acquire) && !blocked;
+    if show {
+        apply_region(&view, &state);
+    }
     let result = if show { view.show() } else { view.hide() };
     if let Err(err) = result {
         warn!("Failed to change Gemini pane visibility: {err}");
@@ -338,8 +531,10 @@ pub async fn gemini_open(
             bounds.apply(&view)?;
             if go {
                 pane.start_loading();
+                pane.leaving.store(true, Ordering::Release);
                 update_visibility(&app);
                 if let Err(err) = view.navigate(url) {
+                    pane.leaving.store(false, Ordering::Release);
                     pane.ready.store(true, Ordering::Release);
                     update_visibility(&app);
                     return Err(err.to_string());
@@ -348,6 +543,7 @@ pub async fn gemini_open(
             } else {
                 update_visibility(&app);
                 emit_state(&app, &view);
+                emit(&app, PaneEvent::Layout { whole: pane.shape() == PaneShape::Full });
             }
             return Ok(());
         }
@@ -367,16 +563,47 @@ pub async fn gemini_open(
         .data_directory(profile_dir)
         .background_color(background)
         .initialization_script(skin_script(&decor))
+        .initialization_script(frame_script())
         // Let Gemini receive dropped files itself.
         .disable_drag_drop_handler()
         .on_page_load(|view, payload| {
             let app = view.app_handle();
             let state = app.state::<GeminiPane>();
-            if payload.event() != PageLoadEvent::Finished || !state.is_current(view.label()) {
+            if !state.is_current(view.label()) {
                 return;
             }
             apply_view_options(&view, &state);
-            if !state.ready.swap(true, Ordering::AcqRel) {
+            let ours = is_gemini_url(payload.url());
+            match payload.event() {
+                PageLoadEvent::Started => {
+                    state.leaving.store(false, Ordering::Release);
+                    state.start_loading();
+                    update_visibility(app);
+                }
+                // Gemini is shown once `gemini_frame.js` says it has something to show.
+                PageLoadEvent::Finished if ours => {}
+                PageLoadEvent::Finished => {
+                    if !state.ready.swap(true, Ordering::AcqRel) {
+                        update_visibility(app);
+                    }
+                }
+            }
+        })
+        .on_document_title_changed(|view, title| {
+            let app = view.app_handle();
+            let state = app.state::<GeminiPane>();
+            let Some(shape) = PaneShape::parse(&title) else {
+                return;
+            };
+            if !state.is_current(view.label()) || state.leaving.load(Ordering::Acquire) {
+                return;
+            }
+            let whole = shape == PaneShape::Full;
+            state.set_shape(shape);
+            emit(app, PaneEvent::Layout { whole });
+            if state.ready.swap(true, Ordering::AcqRel) {
+                apply_region(&view, &state);
+            } else {
                 update_visibility(app);
             }
         });
@@ -413,6 +640,22 @@ pub async fn gemini_set_covered(
     let active = pane.active.load(Ordering::Acquire);
     pane.wanted.store(active && !covered, Ordering::Release);
     update_visibility(&app);
+    Ok(())
+}
+
+/// Lets menus of the main UI show through the page.
+#[tauri::command]
+pub async fn gemini_set_holes(
+    holes: Vec<ShapeBox>,
+    app: AppHandle,
+    pane: State<'_, GeminiPane>,
+) -> Result<(), String> {
+    pane.set_holes(holes);
+    if cfg!(not(windows)) {
+        update_visibility(&app);
+    } else if let Some((view, _)) = current_view(&app) {
+        apply_region(&view, &pane);
+    }
     Ok(())
 }
 
@@ -831,6 +1074,20 @@ mod tests {
         };
         assert_eq!(decor.to_css(), "html{--ct-brain-dark:url(\"data:image/svg+xml,AAAA\");}");
         assert!(!skin_script(&decor).contains("__CONNECTOME_"));
+        assert!(!frame_script().contains("__CONNECTOME_"));
+    }
+
+    #[test]
+    fn reads_the_shape_only_from_marked_titles() {
+        let boxes = PaneShape::Boxes(vec![
+            ShapeBox { left: 1, top: 2, right: 30, bottom: 40, radius: 14 },
+            ShapeBox { left: -5, top: 0, right: 9, bottom: 9, radius: 0 },
+        ]);
+        assert_eq!(PaneShape::parse("ct-shape 1,2,30,40,14;-5,0,9,9,0"), Some(boxes));
+        assert_eq!(PaneShape::parse("ct-shape full"), Some(PaneShape::Full));
+        for bad in ["Google Gemini", "ct-shape ", "ct-shape 1,2,3", "ct-shape 1,2,3,4,99999999999"] {
+            assert_eq!(PaneShape::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

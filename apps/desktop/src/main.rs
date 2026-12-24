@@ -114,6 +114,7 @@ fn main() {
             gemini_pane::gemini_open,
             gemini_pane::gemini_set_bounds,
             gemini_pane::gemini_set_covered,
+            gemini_pane::gemini_set_holes,
             gemini_pane::gemini_set_view,
             gemini_pane::gemini_leave,
             gemini_pane::gemini_save,

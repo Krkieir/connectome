@@ -46,6 +46,7 @@ import type {
   GeminiPaneBounds,
   GeminiPaneDecor,
   GeminiPaneEvent,
+  GeminiPaneHole,
   GeminiPaneRequest,
   GeminiSaveResult,
   GetChatResponse,
@@ -117,6 +118,8 @@ export interface ApiClient {
   ): Promise<void>;
   geminiSetBounds(bounds: GeminiPaneBounds): Promise<void>;
   geminiSetCovered(covered: boolean): Promise<void>;
+  /** Parts of the page to cut out, so that menus lying over it are visible. */
+  geminiSetHoles(holes: GeminiPaneHole[]): Promise<void>;
   geminiSetView(original: boolean, showNav: boolean): Promise<void>;
   geminiLeave(): Promise<void>;
   geminiSave(): Promise<GeminiSaveResult>;
@@ -424,6 +427,10 @@ export class TauriApiClient implements ApiClient {
 
   geminiSetCovered(covered: boolean): Promise<void> {
     return invoke<void>("gemini_set_covered", { covered });
+  }
+
+  geminiSetHoles(holes: GeminiPaneHole[]): Promise<void> {
+    return invoke<void>("gemini_set_holes", { holes });
   }
 
   geminiSetView(original: boolean, showNav: boolean): Promise<void> {
@@ -1226,6 +1233,7 @@ export class HttpApiClient implements ApiClient {
 
   async geminiSetBounds(): Promise<void> {}
   async geminiSetCovered(): Promise<void> {}
+  async geminiSetHoles(): Promise<void> {}
   async geminiSetView(): Promise<void> {}
   async geminiLeave(): Promise<void> {}
   async setWindowTheme(): Promise<void> {}

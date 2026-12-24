@@ -291,6 +291,15 @@ export interface GeminiPaneBounds {
   height: number;
 }
 
+/** Rounded rectangle in physical pixels, relative to the Gemini pane. */
+export interface GeminiPaneHole {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  radius: number;
+}
+
 /** `data:image/...` URIs. */
 export interface GeminiPaneDecor {
   brain_dark: string;
@@ -300,6 +309,7 @@ export interface GeminiPaneDecor {
 export type GeminiPaneEvent =
   | { kind: "state"; host: string | null; chat_id: string | null }
   | { kind: "error"; message: string }
+  | { kind: "layout"; whole: boolean }
   | { kind: "chat_missing"; external_id: string }
   | { kind: "sign_in_needed" };
 

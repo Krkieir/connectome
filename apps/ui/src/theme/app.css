@@ -1044,36 +1044,67 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ---------- Композер ---------- */
 
-.gem-composer-capsule {
-  border-radius: 18px;
+.ct-backend {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
 }
 
-.gem-composer-tools-right {
-  margin-left: auto;
+.ct-backend button {
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
 }
 
-.ct-home-bar {
-  flex-direction: row;
-  align-items: center;
-  gap: 4px;
-  padding: 7px;
+.ct-backend button:hover:not(:disabled) {
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-backend button.active {
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-backend button:disabled {
+  cursor: default;
+}
+
+.ct-backend-limit {
+  overflow: hidden;
+  padding: 0 9px;
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ct-home-field {
   display: flex;
   align-items: center;
   flex: 1;
-  gap: 12px;
+  gap: 11px;
   min-width: 0;
-  height: 40px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0;
   border: none;
-  border-radius: 12px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
-  font-size: 15.5px;
+  font-size: 15px;
   text-align: left;
   cursor: text;
+}
+
+/* Пока страница Gemini загружается, поле выглядит как её собственное (gemini_pane.css) */
+.ct-home-field.ct-for-gemini {
+  gap: 16px;
+  padding-left: 4px;
+  font-size: 15.5px;
 }
 
 .ct-home-field > span {
@@ -1085,15 +1116,15 @@ input[type="range"]::-webkit-slider-thumb {
 .ct-options-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   max-width: 260px;
-  height: 34px;
+  height: 26px;
   padding: 0 9px;
   border: none;
-  border-radius: 11px;
+  border-radius: 8px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
-  font-size: 13px;
+  font-size: 12.5px;
   cursor: pointer;
 }
 
@@ -1111,11 +1142,6 @@ input[type="range"]::-webkit-slider-thumb {
 .ct-options-btn.active {
   background: var(--hover-bg);
   color: var(--gem-sys-color--on-surface-strong);
-}
-
-.ct-home-bar .ct-menu-popover {
-  right: -44px;
-  left: auto;
 }
 
 .ct-options-btn + .ct-menu-popover {
@@ -1136,23 +1162,6 @@ input[type="range"]::-webkit-slider-thumb {
   max-height: 60vh;
   overflow-y: auto;
   padding: 8px;
-}
-
-.ct-agent-note {
-  display: flex;
-  gap: 9px;
-  margin: -4px 0 0;
-  padding: 10px 11px;
-  border-radius: 10px;
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.ct-agent-note > svg {
-  flex-shrink: 0;
-  margin-top: 1px;
 }
 
 .ct-option-list {
@@ -1872,10 +1881,6 @@ input[type="range"]::-webkit-slider-thumb {
 
   .ct-switch {
     margin-left: 0;
-  }
-
-  .ct-home-bar .ct-options-btn > span {
-    display: none;
   }
 }
 

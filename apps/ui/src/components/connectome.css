@@ -7,7 +7,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 20px 178px;
+  padding: 0 20px 208px;
   overflow: hidden;
   isolation: isolate;
   background:
@@ -17,7 +17,7 @@
 
 .ct-brain {
   position: absolute;
-  inset: 0 0 330px;
+  inset: 0 0 360px;
   min-height: 260px;
 }
 
@@ -220,13 +220,13 @@
   }
 
   .ct-brain {
-    bottom: 280px;
+    bottom: 310px;
   }
 }
 
 @media (max-width: 640px) {
   .ct-page {
-    padding: 0 16px 172px;
+    padding: 0 16px 202px;
   }
 
   .ct-recent {

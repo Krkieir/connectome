@@ -1,4 +1,4 @@
-import type { ChatDocument, MessageNode } from "../api/types";
+import type { ChatDocument, ChatSummaryItem, MessageNode } from "../api/types";
 
 const GEMINI_CHAT_ID = /^(?:c_)?([0-9a-f]{8,64})$/i;
 
@@ -9,6 +9,19 @@ export function geminiChatId(chat: ChatDocument): string | null {
   const linked = (chat.metadata as { gemini_chat_id?: unknown } | null | undefined)?.gemini_chat_id;
   const id = typeof linked === "string" ? linked : chat.external_id;
   return GEMINI_CHAT_ID.exec(id)?.[1] ?? null;
+}
+
+/** The archived copy of the chat opened as `gemini.google.com/app/<id>`. */
+export function archivedGeminiChat(
+  chats: ChatSummaryItem[],
+  openId: string | null,
+): ChatSummaryItem | null {
+  if (!openId) return null;
+  return (
+    chats.find(
+      (c) => c.provider === "gemini" && GEMINI_CHAT_ID.exec(c.external_id)?.[1] === openId,
+    ) ?? null
+  );
 }
 
 /** Renders the active branch of a chat as text to paste into another chat. */
