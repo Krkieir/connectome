@@ -1759,7 +1759,7 @@ export function App() {
                 type="button"
                 className={`gem-avatar-btn ${geminiAuth?.authenticated ? "ok" : ""}`}
                 onClick={() => setAccountMenuOpen((o) => !o)}
-                title="Аккаунты Google и настройки"
+                title="Аккаунты и настройки"
               >
                 <GeminiSparkle size={18} />
               </button>
@@ -1767,7 +1767,7 @@ export function App() {
               {accountMenuOpen && (
                 <div className="gem-account-popover" role="menu">
                   <div className="gem-account-popover-head">
-                    <span>Аккаунты Google</span>
+                    <span>Аккаунты и сервисы</span>
                     <button
                       type="button"
                       className="gem-icon-btn-xs"
