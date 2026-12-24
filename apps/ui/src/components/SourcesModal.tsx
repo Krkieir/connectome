@@ -25,6 +25,7 @@ import { DeepSeekSyncWidget } from "./DeepSeekSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
 import { PerplexitySyncWidget } from "./PerplexitySyncWidget";
 import { SyncProgressPanel } from "./SyncProgressPanel";
+import { Select } from "./Select";
 
 const HEALTH_TEXT: Record<AccountHealthStatus["status"], string> = {
   ok: "Работает",
@@ -248,19 +249,19 @@ export function SourcesModal({
                   />
                   <span>Обновлять автоматически</span>
                 </label>
-                <select
+                <Select
                   className="ct-filter"
                   value={autoSync.interval_minutes}
                   disabled={savingAuto || !autoSync.enabled}
                   aria-label="Как часто обновлять"
-                  onChange={(e) => void saveAutoSync({ interval_minutes: Number(e.target.value) })}
+                  onChange={(value) => void saveAutoSync({ interval_minutes: Number(value) })}
                 >
                   <option value={5}>каждые 5 минут</option>
                   <option value={15}>каждые 15 минут</option>
                   <option value={30}>каждые 30 минут</option>
                   <option value={60}>каждый час</option>
                   <option value={180}>каждые 3 часа</option>
-                </select>
+                </Select>
               </>
             )}
           </div>

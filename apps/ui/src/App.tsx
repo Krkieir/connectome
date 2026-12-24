@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   Menu as MenuIcon,
   MessageSquarePlus,
@@ -44,6 +45,7 @@ import type {
   ProvidersSnapshot,
   TagCount,
 } from "./api/types";
+import { agentChoices, GEMINI_LIMIT, GEMINI_LIMIT_DETAILS } from "./components/agents";
 import { AiHomeSessionView, type AiSessionTurn } from "./components/AiHomeSessionView";
 import { type ArchiveMode, ArchiveModeSwitch, ArchiveView } from "./components/ArchiveView";
 import { ChatPanel, type ChatPanelTab } from "./components/ChatPanel";
@@ -463,6 +465,7 @@ export function App() {
   }, [composerNotice]);
 
   const cliAgent = findCliAgent(aiOptions, cliView);
+  const asksGemini = aiOptions.agent === "gemini";
   /** A CLI agent that still has to be set up cannot answer; the bar above the input says how. */
   const agentReady = () => {
     if (!cliAgent || (cliAgent.installed && cliAgent.logged_in)) return true;
@@ -476,6 +479,10 @@ export function App() {
     const text = composerText.trim();
     if (!text || !activeChatData || replyBusy || !agentReady()) return;
     const { chat } = activeChatData;
+    if (asksGemini) {
+      await (geminiChatId(chat) ? continueInGemini(chat) : newGeminiChatWithContext(chat, text));
+      return;
+    }
     const seq = openSeq.current;
     const forked =
       typeof chat.metadata === "object" &&
@@ -536,6 +543,10 @@ export function App() {
   const askArchive = async (question: string, fresh: boolean) => {
     const text = question.trim();
     if (!text || (!fresh && aiStreaming)) return;
+    if (asksGemini) {
+      await askGemini(text);
+      return;
+    }
     if (fresh) goHome();
     if (!agentReady()) return;
     const run = fresh ? aiRun.current : ++aiRun.current;
@@ -728,6 +739,7 @@ export function App() {
     goHome();
     setContinuedChat(null);
     setContinuedMissing(false);
+    setGeminiPage({ host: null, chatId: request.externalId ?? null });
     setGeminiRequest(request);
     setSection("gemini");
   };
@@ -738,14 +750,27 @@ export function App() {
     else notify(message);
   };
 
-  const copyContext = async (chat: ChatDocument) => {
-    await navigator.clipboard.writeText(chatAsContext(chat));
+  /** The page is Google's and is never typed into, so a question goes there on the clipboard. */
+  const askGemini = async (question: string) => {
+    try {
+      if (question) {
+        await navigator.clipboard.writeText(question);
+        tellCopied("Вопрос скопирован: вставьте его через Ctrl+V");
+      }
+      showGemini({ newChat: true });
+    } catch (err) {
+      setErrorMsg(errorText(err));
+    }
+  };
+
+  const copyContext = async (chat: ChatDocument, question = "") => {
+    await navigator.clipboard.writeText([chatAsContext(chat), question].filter(Boolean).join("\n"));
     tellCopied("Контекст скопирован: вставьте его через Ctrl+V");
   };
 
-  const newGeminiChatWithContext = async (chat: ChatDocument) => {
+  const newGeminiChatWithContext = async (chat: ChatDocument, question = "") => {
     try {
-      await copyContext(chat);
+      await copyContext(chat, question);
       showGemini({ newChat: true });
     } catch (err) {
       setErrorMsg(errorText(err));
@@ -1001,7 +1026,7 @@ export function App() {
     section === "archive"
       ? "Архив"
       : section === "gemini"
-        ? "Gemini"
+        ? ""
         : chat
           ? (annotation?.custom_title ?? chat.title)
           : isHome
@@ -1019,6 +1044,30 @@ export function App() {
     onNotice: notify,
   };
 
+  const home = (
+    <>
+      <HomePage
+        theme={theme}
+        localChatsCount={config?.total_chats ?? 0}
+        messagesCount={config?.total_messages ?? 0}
+        isSyncing={syncBusy}
+        chats={chats}
+        tags={tags}
+        onSync={() => void syncAll()}
+        onSelectChat={(id) => void openChat(id)}
+        onSelectTag={(tag) => openArchive({ mode: "list", filter: { ...EMPTY_FILTER, tag } })}
+      />
+      {(chats.length > 0 || asksGemini) && (
+        <HomeBar
+          {...dock}
+          onOpen={(text) =>
+            asksGemini ? void askGemini(text.trim()) : setPalette({ text, pick: false })
+          }
+        />
+      )}
+    </>
+  );
+
   return (
     <div className="gem-shell" onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}>
       {mobileSidebarOpen && (
@@ -1026,7 +1075,7 @@ export function App() {
       )}
 
       <Sidebar
-        section={section === "main" ? (chat ? "chat" : "home") : section}
+        section={section === "archive" ? "archive" : chat ? "chat" : "home"}
         collapsed={sidebarCollapsed && !mobileSidebarOpen}
         mobileOpen={mobileSidebarOpen}
         chats={chats}
@@ -1047,10 +1096,6 @@ export function App() {
           // From an open project this leads to the whole archive.
           openArchive(archiveFilter.project ? { filter: EMPTY_FILTER } : {})
         }
-        onGemini={() => {
-          setMobileSidebarOpen(false);
-          if (section !== "gemini") showGemini({});
-        }}
         onOpenChat={(id) => void openChat(id)}
         onOpenProject={(id) => openArchive({ filter: { ...EMPTY_FILTER, project: id } })}
         onCreateProject={() => setNewProjectName("")}
@@ -1064,7 +1109,7 @@ export function App() {
       />
 
       <div className="gem-main-shell">
-        <header className={`gem-topbar ${isHome ? "gem-topbar-overlay" : ""}`}>
+        <header className={`gem-topbar ${isHome || section === "gemini" ? "gem-topbar-overlay" : ""}`}>
           <div className="gem-topbar-left">
             <button
               type="button"
@@ -1088,8 +1133,48 @@ export function App() {
               <h1 className="ct-topbar-title">
                 <span title={title}>{title}</span>
                 {chatSubtitle && <small>{chatSubtitle}</small>}
-                {geminiSignInHost && <small title="Адрес открытой страницы">{geminiSignInHost}</small>}
               </h1>
+            )}
+            {section === "gemini" && (
+              <>
+                <Menu
+                  align="left"
+                  title="Кто отвечает"
+                  buttonClassName="ct-agent-btn"
+                  onOpenChange={trackMenu}
+                  trigger={
+                    <>
+                      Gemini
+                      <ChevronDown size={14} />
+                    </>
+                  }
+                >
+                  {(close) =>
+                    agentChoices(cliView).map((c) => (
+                      <MenuItem
+                        key={c.label}
+                        label={c.label}
+                        hint={c.hint}
+                        checked={c.id === "gemini"}
+                        onClick={() => {
+                          close();
+                          if (c.id === "gemini") return;
+                          setAiOptions((o) => ({ ...o, agent: c.id, cliModel: "" }));
+                          goHome();
+                        }}
+                      />
+                    ))
+                  }
+                </Menu>
+                <span className="ct-agent-limit" title={GEMINI_LIMIT_DETAILS}>
+                  {GEMINI_LIMIT}
+                </span>
+                {geminiSignInHost && (
+                  <span className="gem-topbar-notice" title="Адрес открытой страницы">
+                    {geminiSignInHost}
+                  </span>
+                )}
+              </>
             )}
             {section === "gemini" && geminiNotice && (
               <span className="gem-topbar-notice" role="status">
@@ -1363,6 +1448,8 @@ export function App() {
         )}
 
         <main className="gem-workspace">
+          {/* Stays mounted under Gemini, so choosing it changes nothing until its page is ready. */}
+          {(isHome || (section === "gemini" && !geminiPage.chatId && !geminiSignInHost)) && home}
           {section === "gemini" ? (
             <GeminiPane
               client={client}
@@ -1420,11 +1507,13 @@ export function App() {
                   onValueChange={setComposerText}
                   busy={replyBusy}
                   placeholder={
-                    cliAgent
-                      ? `Сообщение для ${cliAgent.label}…`
-                      : chat.provider === "connectome"
-                        ? "Продолжите разговор…"
-                        : "Продолжить с AI в копии этого чата…"
+                    asksGemini
+                      ? "Продолжить в Gemini, текст скопируется…"
+                      : cliAgent
+                        ? `Сообщение для ${cliAgent.label}…`
+                        : chat.provider === "connectome"
+                          ? "Продолжите разговор…"
+                          : "Продолжить с AI в копии этого чата…"
                   }
                   onSubmit={() => void replyInChat()}
                 />
@@ -1471,26 +1560,7 @@ export function App() {
                 onSubmit={() => void askArchive(composerText, false)}
               />
             </>
-          ) : (
-            <>
-              <HomePage
-                theme={theme}
-                localChatsCount={config?.total_chats ?? 0}
-                messagesCount={config?.total_messages ?? 0}
-                isSyncing={syncBusy}
-                chats={chats}
-                tags={tags}
-                onSync={() => void syncAll()}
-                onSelectChat={(id) => void openChat(id)}
-                onSelectTag={(tag) =>
-                  openArchive({ mode: "list", filter: { ...EMPTY_FILTER, tag } })
-                }
-              />
-              {chats.length > 0 && (
-                <HomeBar {...dock} onOpen={(text) => setPalette({ text, pick: false })} />
-              )}
-            </>
-          )}
+          ) : null}
 
           <ProjectDetailDrawer
             projectId={editedProjectId}
@@ -1517,6 +1587,7 @@ export function App() {
           onClose={() => setPalette(null)}
           onSelectChat={(id) => void (palette.pick ? copyContextById(id) : openChat(id))}
           onAsk={palette.pick ? undefined : (question) => void askArchive(question, true)}
+          asksGemini={asksGemini}
         />
       )}
 

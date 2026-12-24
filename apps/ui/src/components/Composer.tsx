@@ -1,17 +1,18 @@
 import type { ReactNode, RefObject } from "react";
-import { Loader2, Mic, MicOff, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
+import { Info, Loader2, Mic, MicOff, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { CliAgentId, CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
+import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
+import { agentChoices, type AgentId, GEMINI_LIMIT_DETAILS } from "./agents";
 import { CliAgentBar } from "./CliAgentBar";
 import { Menu } from "./Menu";
+import { Select } from "./Select";
 
 export type AiMode = "auto" | "rag" | "synthesize" | "batch_tag";
 
 export interface AiOptions {
   mode: AiMode;
-  /** CLI agent that answers instead of the built-in AI; `null` means the built-in one. */
-  cliAgent: CliAgentId | null;
+  agent: AgentId;
   cliModel: string;
   scopeTag: string;
   onlyUser: boolean;
@@ -20,7 +21,7 @@ export interface AiOptions {
 
 export const DEFAULT_AI_OPTIONS: AiOptions = {
   mode: "auto",
-  cliAgent: null,
+  agent: null,
   cliModel: "",
   scopeTag: "",
   onlyUser: false,
@@ -35,11 +36,12 @@ const MODES: { id: AiMode; label: string; hint: string }[] = [
 ];
 
 export function findCliAgent(options: AiOptions, view: CliAgentsView | null): CliAgentStatus | null {
-  return view?.agents.find((a) => a.id === options.cliAgent) ?? null;
+  return view?.agents.find((a) => a.id === options.agent) ?? null;
 }
 
 /** What differs from the defaults, in a few words. */
 function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
+  if (options.agent === "gemini") return "Gemini";
   if (agent) return options.cliModel ? `${agent.label}, ${options.cliModel}` : agent.label;
   if (inChat) return "";
   const parts: string[] = [];
@@ -66,9 +68,9 @@ interface AiOptionsMenuProps {
 
 function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiOptionsMenuProps) {
   const agent = findCliAgent(options, cliView);
+  const choices = agentChoices(cliView);
   const text = summary(options, agent, inChat);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
-  if (inChat && !cliView) return null;
 
   return (
     <Menu
@@ -86,42 +88,41 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
     >
       {() => (
         <div className="ct-options">
-          {cliView && (
-            <label className="field-group">
-              <span>Кто отвечает</span>
-              <select
-                value={agent?.id ?? ""}
-                onChange={(e) =>
-                  set({
-                    cliAgent: cliView.agents.find((a) => a.id === e.target.value)?.id ?? null,
-                    cliModel: "",
-                  })
-                }
-              >
-                <option value="">Модель из настроек</option>
-                {cliView.agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                    {!a.installed ? " (не установлен)" : !a.logged_in ? " (нужен вход)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <label className="field-group">
+            <span>Кто отвечает</span>
+            <Select
+              value={options.agent ?? ""}
+              onChange={(value) =>
+                set({ agent: choices.find((c) => c.id === value)?.id ?? null, cliModel: "" })
+              }
+            >
+              {choices.map((c) => (
+                <option key={c.label} value={c.id ?? ""} title={c.hint}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {options.agent === "gemini" && (
+            <p className="ct-agent-note">
+              <Info size={15} aria-hidden="true" />
+              {GEMINI_LIMIT_DETAILS}
+            </p>
           )}
           {agent && agent.models.length > 0 && (
             <label className="field-group">
               <span>Модель</span>
-              <select value={options.cliModel} onChange={(e) => set({ cliModel: e.target.value })}>
+              <Select value={options.cliModel} onChange={(value) => set({ cliModel: value })}>
                 <option value="">По умолчанию</option>
                 {agent.models.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
-          {!inChat && !agent && (
+          {!inChat && options.agent === null && (
             <>
               <div className="ct-option-list" role="radiogroup" aria-label="Способ ответа">
                 {MODES.map((m) => (
@@ -153,9 +154,9 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
                   {tags.length > 0 && (
                     <label className="field-group">
                       <span>Где искать</span>
-                      <select
+                      <Select
                         value={options.scopeTag}
-                        onChange={(e) => set({ scopeTag: e.target.value })}
+                        onChange={(value) => set({ scopeTag: value })}
                       >
                         <option value="">Во всём архиве</option>
                         {tags.map((t) => (
@@ -163,7 +164,7 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
                             #{t.tag} ({t.count})
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     </label>
                   )}
                   {options.mode !== "synthesize" && (
@@ -227,7 +228,7 @@ function Dock({
   );
 }
 
-/** On the home page: a doorway to the same search that Ctrl+K opens. */
+/** On the home page: a doorway to the search that Ctrl+K opens, or to Gemini when it is chosen. */
 export function HomeBar({ onOpen, ...dock }: DockProps & { onOpen: (text: string) => void }) {
   const dictation = useDictation({ onEnd: onOpen, onError: dock.onNotice });
   return (
@@ -235,7 +236,13 @@ export function HomeBar({ onOpen, ...dock }: DockProps & { onOpen: (text: string
       <div className="gem-composer-capsule ct-home-bar">
         <button type="button" className="ct-home-field" onClick={() => onOpen("")}>
           <Search size={18} />
-          <span>{dictation.listening ? "Слушаю…" : "Найти чат или спросить архив…"}</span>
+          <span>
+            {dictation.listening
+              ? "Слушаю…"
+              : dock.options.agent === "gemini"
+                ? "Спросить Gemini, без доступа к архиву…"
+                : "Найти чат или спросить архив…"}
+          </span>
         </button>
         <AiOptionsMenu
           options={dock.options}

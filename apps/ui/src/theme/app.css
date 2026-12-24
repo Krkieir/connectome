@@ -50,6 +50,40 @@
   min-width: 0;
 }
 
+/* Общий вид всех всплывающих меню и списков */
+.ct-popover {
+  --popover-shift: -6px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 13%, transparent);
+  border-radius: 14px;
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  box-shadow: var(--gem-shadow);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  animation: popoverIn 170ms var(--md-sys-motion-easing-emphasized-decelerate);
+}
+
+:root[data-theme="light"] .ct-popover {
+  background: var(--gem-sys-color--surface-container-lowest);
+}
+
+.ct-popover.up,
+.ct-popover[data-up="true"] {
+  --popover-shift: 6px;
+}
+
+@keyframes popoverIn {
+  from { opacity: 0; transform: translateY(var(--popover-shift)) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-popover {
+    animation: none;
+  }
+}
+
 .ct-menu-popover {
   position: absolute;
   top: calc(100% + 6px);
@@ -57,12 +91,6 @@
   width: max-content;
   min-width: 220px;
   max-width: min(330px, calc(100vw - 24px));
-  padding: 6px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 14px;
-  background: var(--gem-sys-color--surface-container);
-  box-shadow: var(--gem-shadow);
-  animation: gemFadeIn 140ms ease;
 }
 
 .ct-menu-popover.align-right { right: 0; }
@@ -105,9 +133,187 @@
   cursor: default;
 }
 
-.ct-menu-item.checked::after {
-  content: "✓";
+.ct-menu-item > .ct-menu-tick {
   margin-left: auto;
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+/* ---------- Выпадающий список ---------- */
+
+.ct-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Правый отступ задаёт сам шеврон, а не класс поля */
+button.ct-select {
+  padding-right: 9px;
+}
+
+.ct-select:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.ct-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-select > svg {
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: transform 170ms ease;
+}
+
+.ct-select.open > svg {
+  transform: rotate(180deg);
+}
+
+.ct-select.open:not(.on) {
+  border-color: var(--gem-sys-color--outline);
+}
+
+.ct-select-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 20px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ct-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.ct-select-option[data-active="true"] {
+  background: var(--hover-bg);
+}
+
+.ct-select-option[aria-selected="true"] {
+  color: var(--gem-sys-color--on-surface-strong);
+  font-weight: 500;
+}
+
+.ct-select-option[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ct-select-option > svg {
+  flex-shrink: 0;
+}
+
+/* ---------- Флажки, переключатели, ползунки ---------- */
+
+input[type="checkbox"]:not([role="switch"]),
+input[type="radio"] {
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  border: 1.5px solid var(--gem-sys-color--outline);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]:not([role="switch"])::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  background: var(--on-accent-fill);
+  clip-path: polygon(14% 44%, 0 60%, 40% 100%, 100% 18%, 84% 4%, 38% 68%);
+  transform: scale(0);
+  transition: transform 140ms ease;
+}
+
+input[type="radio"]::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--on-accent-fill);
+  transform: scale(0);
+  transition: transform 140ms ease;
+}
+
+input[type="checkbox"]:not([role="switch"]):hover,
+input[type="radio"]:hover {
+  border-color: var(--gem-sys-color--on-surface-variant);
+}
+
+input[type="checkbox"]:not([role="switch"]):checked,
+input[type="radio"]:checked {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+
+input[type="checkbox"]:not([role="switch"]):checked::before,
+input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--gem-sys-color--primary);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+input[type="range"] {
+  height: 16px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--gem-sys-color--surface-variant);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  appearance: none;
+  border-radius: 50%;
+  background: var(--accent-fill);
 }
 
 .ct-menu-item-text {
@@ -143,10 +349,6 @@
   color: var(--gem-sys-color--on-surface-variant);
   font-size: 13px;
   cursor: pointer;
-}
-
-.checkbox-inline input {
-  accent-color: var(--gem-sys-color--primary);
 }
 
 .ct-menu-check {
@@ -360,7 +562,7 @@
 .ct-filter {
   max-width: 190px;
   height: 32px;
-  padding: 0 28px 0 11px;
+  padding: 0 11px;
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 9px;
   background-color: transparent;
@@ -672,7 +874,7 @@
 }
 
 .field-group input:focus,
-.field-group select:focus,
+.field-group .ct-select:focus,
 .field-group textarea:focus,
 .ct-tag-input:focus-within {
   border-color: var(--gem-sys-color--outline);
@@ -941,6 +1143,23 @@
   padding: 8px;
 }
 
+.ct-agent-note {
+  display: flex;
+  gap: 9px;
+  margin: -4px 0 0;
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ct-agent-note > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
 .ct-option-list {
   display: flex;
   flex-direction: column;
@@ -962,8 +1181,7 @@
 }
 
 .ct-option-list input {
-  margin-top: 3px;
-  accent-color: var(--gem-sys-color--primary);
+  margin-top: 1px;
 }
 
 .ct-option-list label > span {
@@ -1405,8 +1623,4 @@
 .gem-graph-settings-panel .gem-graph-checks {
   flex-direction: column;
   align-items: flex-start;
-}
-
-.gem-graph-settings-panel input {
-  accent-color: var(--gem-sys-color--primary);
 }

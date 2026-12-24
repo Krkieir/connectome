@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check } from "lucide-react";
 
 interface MenuProps {
   /** Contents of the button that opens the menu. */
@@ -39,6 +40,8 @@ export function Menu({
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Escape closes an open list inside the popover first.
+      if (rootRef.current?.querySelector(".ct-select.open")) return;
       e.stopPropagation();
       setOpen(false);
       buttonRef.current?.focus();
@@ -68,7 +71,7 @@ export function Menu({
       </button>
       {open && (
         <div
-          className={`ct-menu-popover align-${align} ${up ? "up" : ""}`}
+          className={`ct-popover ct-menu-popover align-${align} ${up ? "up" : ""}`}
           role={role}
           aria-label={title}
         >
@@ -108,6 +111,7 @@ export function MenuItem({
         <span>{label}</span>
         {hint && <small>{hint}</small>}
       </span>
+      {checked && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
     </button>
   );
 }

@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import type { ApiClient } from "../api/client";
 import type { GeminiPaneBounds, GeminiPaneRequest } from "../api/types";
 import { geminiPaneDecor } from "../utils/geminiDecor";
-import { BrainField } from "./BrainField";
 
 interface GeminiPaneProps {
   client: ApiClient;
@@ -12,8 +11,6 @@ interface GeminiPaneProps {
   covered: boolean;
   onError: (message: string) => void;
 }
-
-const NO_CHATS: [] = [];
 
 // Commands run concurrently on the Rust side; keep "leave" and the next "open" in order.
 let queue: Promise<unknown> = Promise.resolve();
@@ -66,9 +63,6 @@ export function GeminiPane({ client, request, light, covered, onError }: GeminiP
   }, [client]);
 
   return (
-    <div ref={ref} className="ct-page ct-gemini-pane" aria-label="Чат с Gemini">
-      <BrainField chats={NO_CHATS} theme={light ? "light" : "dark"} isSyncing={!covered} />
-      {!covered && <p className="ct-gemini-loading">Открываю Gemini…</p>}
-    </div>
+    <div ref={ref} className="ct-gemini-pane" aria-label="Чат с Gemini" />
   );
 }

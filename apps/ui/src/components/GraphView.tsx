@@ -27,6 +27,7 @@ import { getProviderLabel, getProviderTone } from "../utils/providers";
 import { PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import { resolveChatAccountLabel } from "../utils/accounts";
+import { Select } from "./Select";
 
 type ColorMode = "provider" | "project" | "kind" | "account" | "recency" | "tag" | "cluster";
 type GraphViewMode = "projects" | "chats";
@@ -1093,10 +1094,10 @@ export function GraphView({
                 />
               </label>
 
-              <select
+              <Select
                 className="gem-chip-select"
                 value={colorMode}
-                onChange={(e) => setColorMode(e.target.value as ColorMode)}
+                onChange={(value) => setColorMode(value as ColorMode)}
               >
                 <option value="provider">Цвет: Сервис</option>
                 <option value="project">Цвет: Проект</option>
@@ -1105,30 +1106,30 @@ export function GraphView({
                 <option value="recency">Цвет: Свежесть</option>
                 <option value="tag">Цвет: Тег</option>
                 <option value="cluster">Цвет: Группа связанных чатов</option>
-              </select>
+              </Select>
 
-              <select
+              <Select
                 className="gem-chip-select"
                 value={egoDepth}
-                onChange={(e) => setEgoDepth(Number(e.target.value) as 0 | 1 | 2)}
+                onChange={(value) => setEgoDepth(Number(value) as 0 | 1 | 2)}
                 title="Показать только чаты, связанные с последним открытым"
               >
                 <option value={0}>Соседи открытого чата: все чаты</option>
                 <option value={1}>Соседи открытого чата: ближайшие</option>
                 <option value={2}>Соседи открытого чата: через один</option>
-              </select>
+              </Select>
 
               {showsProjects && (
-                <select
+                <Select
                   className="gem-chip-select"
                   value={kindFilter}
-                  onChange={(e) => setKindFilter(e.target.value)}
+                  onChange={setKindFilter}
                 >
                   <option value="">Тип проекта: все</option>
                   <option value="project">Проекты</option>
                   <option value="sphere">Сферы</option>
                   <option value="state">Состояния</option>
-                </select>
+                </Select>
               )}
 
               <button

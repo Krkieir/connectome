@@ -29,6 +29,8 @@ interface SearchModalProps {
   onSelectChat: (chatId: string) => void;
   /** Missing when a chat is being picked: there is nothing to ask then. */
   onAsk?: (question: string) => void;
+  /** The question goes to Gemini, which does not see the archive. */
+  asksGemini?: boolean;
 }
 
 /** Finds a chat or hands the text over to the AI. Mounted only while open. */
@@ -45,6 +47,7 @@ export function SearchModal({
   onClose,
   onSelectChat,
   onAsk,
+  asksGemini = false,
 }: SearchModalProps) {
   const [query, setQuery] = useState(initialQuery);
   /** Enter was pressed before the results for the current text arrived. */
@@ -108,7 +111,7 @@ export function SearchModal({
       e.preventDefault();
       onClose();
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (total === 0 || e.target instanceof HTMLSelectElement) return;
+      if (total === 0) return;
       e.preventDefault();
       setPicked((selected + (e.key === "ArrowDown" ? 1 : total - 1)) % total);
     } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
@@ -249,8 +252,14 @@ export function SearchModal({
             >
               <Sparkles size={16} />
               <span className="ct-palette-text">
-                <strong>Спросить AI: «{text}»</strong>
-                <small>Ответит по вашему архиву и покажет источники</small>
+                <strong>
+                  Спросить {asksGemini ? "Gemini" : "AI"}: «{text}»
+                </strong>
+                <small>
+                  {asksGemini
+                    ? "Без доступа к архиву. Вопрос скопируется, вставьте его в чат"
+                    : "Ответит по вашему архиву и покажет источники"}
+                </small>
               </span>
               <kbd className="gem-kbd">Ctrl Enter</kbd>
             </button>

@@ -11,6 +11,7 @@ import {
 } from "../utils/archiveFilter";
 import { AccountSelect } from "./AccountSelect";
 import { ProviderSelect } from "./ProviderSelect";
+import { Select } from "./Select";
 
 interface FilterBarProps {
   filter: ArchiveFilter;
@@ -42,10 +43,10 @@ export function FilterBar({
   return (
     <div className="ct-filter-bar" role="group" aria-label="Фильтры">
       {projects.length > 0 && (
-        <select
+        <Select
           className={cls(Boolean(filter.project))}
           value={filter.project}
-          onChange={(e) => set({ project: e.target.value })}
+          onChange={(value) => set({ project: value })}
           aria-label="Проект"
         >
           <option value="">Все проекты</option>
@@ -54,12 +55,12 @@ export function FilterBar({
               {p.name}
             </option>
           ))}
-        </select>
+        </Select>
       )}
-      <select
+      <Select
         className={cls(filter.period !== "all")}
         value={filter.period}
-        onChange={(e) => set({ period: e.target.value as PeriodPreset })}
+        onChange={(value) => set({ period: value as PeriodPreset })}
         aria-label="Период"
       >
         {(Object.keys(PERIOD_LABELS) as PeriodPreset[]).map((p) => (
@@ -67,7 +68,7 @@ export function FilterBar({
             {PERIOD_LABELS[p]}
           </option>
         ))}
-      </select>
+      </Select>
       {providers.length > 1 && (
         <ProviderSelect
           className={cls(Boolean(filter.provider))}
@@ -98,10 +99,10 @@ export function FilterBar({
         />
       )}
       {tags.length > 0 && (
-        <select
+        <Select
           className={cls(Boolean(filter.tag))}
           value={filter.tag}
-          onChange={(e) => set({ tag: e.target.value })}
+          onChange={(value) => set({ tag: value })}
           aria-label="Тег"
         >
           <option value="">Все теги</option>
@@ -110,7 +111,7 @@ export function FilterBar({
               #{t.tag} ({t.count})
             </option>
           ))}
-        </select>
+        </Select>
       )}
       {children}
       {isFilterActive(filter) && (

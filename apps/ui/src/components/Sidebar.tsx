@@ -12,7 +12,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  Sparkle,
   Sparkles,
   Square,
 } from "lucide-react";
@@ -25,7 +24,7 @@ import { Menu, MenuItem } from "./Menu";
 const PROJECTS_SHOWN = 5;
 const RECENT_SHOWN = 30;
 
-export type SidebarSection = "home" | "archive" | "gemini" | "chat";
+export type SidebarSection = "home" | "archive" | "chat";
 
 export interface SourceStatus {
   tone: "ok" | "busy" | "warn" | "off";
@@ -48,7 +47,6 @@ interface SidebarProps {
   onSearch: () => void;
   onHome: () => void;
   onArchive: () => void;
-  onGemini: () => void;
   onOpenChat: (chatId: string) => void;
   onOpenProject: (projectId: string) => void;
   onCreateProject: () => void;
@@ -72,7 +70,6 @@ export function Sidebar({
   onSearch,
   onHome,
   onArchive,
-  onGemini,
   onOpenChat,
   onOpenProject,
   onCreateProject,
@@ -94,7 +91,6 @@ export function Sidebar({
   const nav = [
     { id: "home", label: "Главная", icon: House, onClick: onHome },
     { id: "archive", label: "Архив", icon: Library, onClick: onArchive },
-    { id: "gemini", label: "Gemini", icon: Sparkle, onClick: onGemini },
   ] as const;
 
   const StatusIcon =

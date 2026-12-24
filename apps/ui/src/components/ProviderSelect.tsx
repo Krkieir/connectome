@@ -4,6 +4,7 @@ import {
   getFilterableProviderIds,
   getProviderLabel,
 } from "../utils/providers";
+import { Select } from "./Select";
 
 interface ProviderSelectProps {
   className?: string;
@@ -31,10 +32,10 @@ export function ProviderSelect({
   const ids = getFilterableProviderIds(availableProviders, descriptors);
 
   return (
-    <select
+    <Select
       className={className}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={onChange}
       title={title}
       aria-label={ariaLabel}
     >
@@ -44,6 +45,6 @@ export function ProviderSelect({
           {getProviderLabel(id, descriptors)}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }

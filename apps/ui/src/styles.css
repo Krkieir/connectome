@@ -596,12 +596,6 @@ html, body, #root {
   cursor: pointer;
 }
 
-select option,
-select optgroup {
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-}
-
 /* Right Slide-Over Annotation Drawer */
 .gem-scrim {
   position: fixed;
@@ -630,7 +624,7 @@ select optgroup {
 }
 
 .field-group input,
-.field-group select,
+.field-group .ct-select,
 .field-group textarea {
   background: var(--gem-sys-color--surface);
   color: var(--gem-sys-color--on-surface);
@@ -1561,7 +1555,6 @@ select optgroup {
 
 .gem-graph-slider-col input[type="range"] {
   width: 100%;
-  accent-color: var(--gem-sys-color--primary);
   cursor: pointer;
 }
 
@@ -3629,12 +3622,7 @@ select optgroup {
   right: 0;
   top: calc(100% + 6px);
   z-index: 40;
-  width: 260px;
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 12px;
-  box-shadow: var(--gem-shadow);
-  padding: 8px;
+  width: 280px;
   display: flex;
   flex-direction: column;
   gap: 6px;

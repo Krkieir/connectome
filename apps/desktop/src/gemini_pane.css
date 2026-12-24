@@ -72,37 +72,103 @@ html:not([data-connectome-original]) {
   /* Signed-out visitors keep Google's sign-in button. */
   body:not(.viewer-signed-out) .boqOnegoogleliteOgbOneGoogleBar { display: none !important; }
 
-  /* Start screen: the brain of Connectome's home instead of Gemini's coloured glow. */
+  /* Start screen: the same places as on Connectome's home (HomePage.tsx, connectome.css), so that
+     nothing moves when the page appears over it. The page starts 56px below the workspace top and
+     ends 6px before its other edges (.ct-gemini-pane), hence the offsets. */
   .lm-glow { display: none !important; }
-  body.zero-state-theme bard-sidenav-content {
-    isolation: isolate;
+  body.zero-state-theme {
+    --ct-column: min(760px, 100% - 28px);
+    --ct-hero-bottom: 327px;
+    --ct-brain-bottom: 324px;
+
+    chat-app { background: transparent !important; }
     &::before {
       content: "";
-      position: absolute;
-      inset: 0 0 calc(50% + 70px);
-      z-index: -1;
+      position: fixed;
+      inset: -56px -6px -6px;
       pointer-events: none;
-      background: var(--ct-brain) center / contain no-repeat;
+      background:
+        var(--ct-brain) center top / 100% calc(100% - var(--ct-brain-bottom) - 6px) no-repeat,
+        radial-gradient(70% 60% at 50% 34%, var(--gem-sys-color--surface-container), transparent);
+      /* In low windows the brain reaches under the header: fade it instead of cutting it off. */
+      mask-image: linear-gradient(transparent 56px, #000 96px);
+    }
+
+    input-container {
+      position: absolute !important;
+      inset: auto 0 0 !important;
+      padding: 0 0 6px !important;
+      background: none !important;
+      &::before, &::after { display: none !important; }
+    }
+    &:not(.viewer-signed-out) hallucination-disclaimer { display: none !important; }
+    .input-area-container {
+      position: relative !important;
+      inset: auto !important;
+      transform: none !important;
+      width: var(--ct-column) !important;
+      max-width: none !important;
+      margin: 0 auto !important;
+      padding: 0 !important;
+    }
+    input-area-v2 { width: 100% !important; max-width: none !important; margin: 0 !important; }
+
+    /* One line of text makes the input as tall as the home bar; more lines still stretch it. */
+    .text-input-field { min-height: 48px !important; padding-block: 3px !important; }
+
+    .top-section-container { position: static !important; }
+    zero-state-takeover-greeting {
+      position: absolute !important;
+      inset: auto 0 var(--ct-hero-bottom) !important;
+      padding: 0 !important;
+    }
+    .greeting-container {
+      display: block !important;
+      width: var(--ct-column) !important;
+      margin: 0 auto !important;
+      padding: 0 !important;
+      transform: none !important;
+    }
+    .greeting-text {
+      position: relative;
+      align-items: flex-start !important;
+      justify-content: flex-start !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      text-align: left !important;
+      &::after {
+        content: "Обычный чат Gemini, без доступа к архиву Connectome.";
+        position: absolute;
+        top: calc(100% + 12px);
+        left: 0;
+        color: var(--gem-sys-color--on-surface-variant);
+        font-size: 14px;
+        font-family: "Google Sans Text", "Google Sans", "Segoe UI", sans-serif;
+        line-height: 1.5;
+      }
     }
   }
-
-  /* Narrow pages keep the input at the bottom and the greeting higher up. */
-  @media (max-width: 960px) {
-    body.zero-state-theme bard-sidenav-content::before { bottom: calc(50% + 100px); }
+  @media (max-height: 698px) {
+    body.zero-state-theme { --ct-hero-bottom: 281px; --ct-brain-bottom: 274px; }
+  }
+  @media (max-width: 628px) {
+    body.zero-state-theme { --ct-column: min(760px, 100% - 20px); }
   }
 
   .greeting-headline {
-    font-size: clamp(1.75rem, 3.6vw, 2.6rem) !important;
+    margin: 0 !important;
+    font-size: clamp(1.9rem, 5.4vw, 3.1rem) !important;
     font-weight: 600 !important;
     letter-spacing: -0.04em !important;
     line-height: 1.06 !important;
     color: var(--ct-title) !important;
+    text-align: left !important;
   }
   .greeting-cta-wrapper { display: none !important; }
   input-area-v2 {
     background: var(--gem-sys-color--surface-container) !important;
     border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 14%, transparent) !important;
-    border-radius: 20px !important;
+    border-radius: 18px !important;
     box-shadow: var(--ct-shadow) !important;
   }
 }

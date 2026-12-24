@@ -7,6 +7,7 @@ import type {
   AiProviderProfile,
   EmbeddingStatus,
 } from "../api/types";
+import { Select } from "./Select";
 
 const PROVIDER_PRESETS: Array<{
   label: string;
@@ -351,12 +352,12 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
             />
             <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
               {modelsByProfile[prof.id]?.length && !manualModelIds[prof.id] ? (
-                <select
+                <Select
                   className="ai-select"
                   value={prof.default_model}
-                  onChange={(e) => {
+                  onChange={(value) => {
                     const next = [...aiConfig.profiles];
-                    next[idx] = { ...prof, default_model: e.target.value };
+                    next[idx] = { ...prof, default_model: value };
                     setAiConfig({ ...aiConfig, profiles: next });
                   }}
                 >
@@ -371,7 +372,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                       {m}
                     </option>
                   ))}
-                </select>
+                </Select>
               ) : (
                 <input
                   className="ai-input"
@@ -412,13 +413,13 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
         <div className="ai-profile-grid">
           <div>
             <span className="stat-label">Основная модель</span>
-            <select
+            <Select
               className="ai-select"
               value={aiConfig.roles.chat_profile_id ?? ""}
-              onChange={(e) =>
+              onChange={(value) =>
                 setAiConfig({
                   ...aiConfig,
-                  roles: { ...aiConfig.roles, chat_profile_id: e.target.value || null },
+                  roles: { ...aiConfig.roles, chat_profile_id: value || null },
                 })
               }
             >
@@ -428,18 +429,18 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                   {p.name} ({p.default_model})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <span className="stat-label">Быстрая, для тегов и отбора чатов</span>
-            <select
+            <Select
               className="ai-select"
               value={aiConfig.roles.fast_profile_id ?? ""}
-              onChange={(e) =>
+              onChange={(value) =>
                 setAiConfig({
                   ...aiConfig,
-                  roles: { ...aiConfig.roles, fast_profile_id: e.target.value || null },
+                  roles: { ...aiConfig.roles, fast_profile_id: value || null },
                 })
               }
             >
@@ -449,21 +450,21 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                   {p.name} ({p.default_model})
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <span className="stat-label">Поиск по смыслу</span>
             <div style={{ display: "flex", gap: 6 }}>
-              <select
+              <Select
                 className="ai-select"
                 value={
                   aiConfig.roles.embeddings.mode === "http"
                     ? aiConfig.roles.embeddings.profile_id
                     : ""
                 }
-                onChange={(e) => {
-                  const pid = e.target.value;
+                onChange={(value) => {
+                  const pid = value;
                   if (!pid) {
                     setAiConfig({
                       ...aiConfig,
@@ -491,7 +492,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
               {aiConfig.roles.embeddings.mode === "http" && (
                 <input
                   className="ai-input"

@@ -2,6 +2,7 @@ import {
   type AccountOption,
   providerDisplayName,
 } from "../utils/accounts";
+import { Select } from "./Select";
 
 interface AccountSelectProps {
   className?: string;
@@ -35,10 +36,10 @@ export function AccountSelect({
       : "Все аккаунты";
 
   return (
-    <select
+    <Select
       className={className}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={onChange}
       title={title}
       aria-label={title}
     >
@@ -65,6 +66,6 @@ export function AccountSelect({
           ))}
         </optgroup>
       )}
-    </select>
+    </Select>
   );
 }

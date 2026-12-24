@@ -131,7 +131,7 @@ export function ProjectPicker({
       </button>
 
       {open && (
-        <div className="proj-picker-menu" role="dialog" aria-label="Выбор проекта">
+        <div className="ct-popover proj-picker-menu" role="dialog" aria-label="Выбор проекта">
           <input
             type="text"
             className="gem-search-input proj-picker-search"

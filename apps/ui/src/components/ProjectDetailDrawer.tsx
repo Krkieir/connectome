@@ -19,6 +19,7 @@ import type {
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { getProviderLabel } from "../utils/providers";
 import { ProjectPicker } from "./ProjectPicker";
+import { Select } from "./Select";
 
 interface ProjectDetailDrawerProps {
   projectId: string | null;
@@ -232,32 +233,32 @@ export function ProjectDetailDrawer({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <label className="proj-field">
               <span className="proj-field-label">Тип</span>
-              <select
+              <Select
                 className="gem-chip-select"
                 value={kind}
-                onChange={(e) => setKind(e.target.value as ProjectKind)}
+                onChange={(value) => setKind(value as ProjectKind)}
               >
                 {(["project", "sphere", "state"] as ProjectKind[]).map((k) => (
                   <option key={k} value={k}>
                     {PROJECT_KIND_LABELS[k]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
 
             <label className="proj-field">
               <span className="proj-field-label">Статус</span>
-              <select
+              <Select
                 className="gem-chip-select"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as ProjectStatus)}
+                onChange={(value) => setStatus(value as ProjectStatus)}
               >
                 {(["active", "ongoing", "paused", "done"] as ProjectStatus[]).map((s) => (
                   <option key={s} value={s}>
                     {PROJECT_STATUS_LABELS[s]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
 
@@ -351,18 +352,18 @@ export function ProjectDetailDrawer({
                 Все чаты и ключевые слова перейдут в выбранный проект, а текущий будет удалён.
               </div>
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
-                <select
+                <Select
                   className="gem-chip-select"
                   style={{ flex: 1 }}
                   value={mergeTargetId}
-                  onChange={(e) => setMergeTargetId(e.target.value)}
+                  onChange={setMergeTargetId}
                 >
                   {mergeCandidates.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.chat_count})
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   type="button"
                   className="btn-primary"

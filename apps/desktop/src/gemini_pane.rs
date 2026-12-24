@@ -47,8 +47,9 @@ pub struct GeminiPane {
     wanted: AtomicBool,
     /// The UI is on the Gemini tab, possibly with a dialog over it.
     active: AtomicBool,
-    /// The first page has loaded.
+    /// The page the user asked for has loaded; until then the UI shows its own start screen.
     ready: AtomicBool,
+    loading_since: Mutex<Option<Instant>>,
     /// A chat the user asked to continue, until Gemini has opened or rejected it.
     pending: Mutex<Option<PendingChat>>,
     original_view: AtomicBool,
@@ -84,6 +85,20 @@ impl PendingChat {
 }
 
 impl GeminiPane {
+    /// Keeps the page hidden until it reports that it has loaded.
+    fn start_loading(&self) {
+        if let Ok(mut since) = self.loading_since.lock() {
+            *since = Some(Instant::now());
+        }
+        self.ready.store(false, Ordering::Release);
+    }
+
+    fn loads_too_long(&self) -> bool {
+        self.loading_since
+            .lock()
+            .is_ok_and(|since| since.is_some_and(|s| s.elapsed() > SHOW_FALLBACK))
+    }
+
     fn pending(&self) -> Option<PendingChat> {
         self.pending.lock().ok().and_then(|p| p.clone())
     }
@@ -266,8 +281,10 @@ fn update_visibility(app: &AppHandle) {
     if let Err(err) = result {
         warn!("Failed to change Gemini pane visibility: {err}");
     }
-    if !show && let Some(main) = app.get_webview(MAIN_WINDOW) {
-        let _ = main.set_focus();
+    // The page takes the keyboard when it appears, so that typing can start at once.
+    let focused = if show { Some(view) } else { app.get_webview(MAIN_WINDOW) };
+    if let Some(focused) = focused {
+        let _ = focused.set_focus();
     }
 }
 
@@ -318,12 +335,20 @@ pub async fn gemini_open(
                 Some(_) => open_chat_id(&view) != chat_id_from_url(&url),
                 None => new_chat && view.url().ok().as_ref() != Some(&url),
             };
-            if go {
-                view.navigate(url).map_err(|e| e.to_string())?;
-            }
             bounds.apply(&view)?;
-            update_visibility(&app);
-            emit_state(&app, &view);
+            if go {
+                pane.start_loading();
+                update_visibility(&app);
+                if let Err(err) = view.navigate(url) {
+                    pane.ready.store(true, Ordering::Release);
+                    update_visibility(&app);
+                    return Err(err.to_string());
+                }
+                // `watch_page` reports the new address; the current one is still the old page.
+            } else {
+                update_visibility(&app);
+                emit_state(&app, &view);
+            }
             return Ok(());
         }
         // Another account needs another browser profile, so it needs another webview.
@@ -356,7 +381,7 @@ pub async fn gemini_open(
             }
         });
 
-    pane.ready.store(false, Ordering::Release);
+    pane.start_loading();
     pane.set(Some(OpenPane { label: label.clone(), account_id: account_id.clone() }));
     let view = match window.add_child(builder, bounds.position(), bounds.size()) {
         Ok(view) => view,
@@ -512,7 +537,6 @@ fn emit_state(app: &AppHandle, view: &Webview) {
 /// Reports page changes to the UI, saves a chat when the user moves on, and performs quiet debounced
 /// auto-save while staying on an open chat (writes only when `content_hash` changes).
 async fn watch_page(app: AppHandle, view: Webview, account_id: String) {
-    let started = Instant::now();
     let mut last = PaneState::default();
     let mut last_auto_save_check = Instant::now();
     loop {
@@ -521,7 +545,7 @@ async fn watch_page(app: AppHandle, view: Webview, account_id: String) {
         if !state.is_current(view.label()) {
             return;
         }
-        if started.elapsed() > SHOW_FALLBACK && !state.ready.swap(true, Ordering::AcqRel) {
+        if state.loads_too_long() && !state.ready.swap(true, Ordering::AcqRel) {
             update_visibility(&app);
         }
         let current = page_state(&view);
@@ -824,6 +848,16 @@ mod tests {
         assert!(chat.is_rejected(&start_page, Duration::ZERO));
         assert!(!chat.is_rejected(&page("accounts.google.com", None), CHAT_OPEN_TIMEOUT * 2));
         assert!(!chat.is_rejected(&page(GEMINI_HOST, Some("0123456789abcdef")), Duration::ZERO));
+    }
+
+    #[test]
+    fn page_stays_hidden_while_it_loads() {
+        let state = GeminiPane::default();
+        assert!(!state.loads_too_long());
+        state.ready.store(true, Ordering::Release);
+        state.start_loading();
+        assert!(!state.ready.load(Ordering::Acquire));
+        assert!(!state.loads_too_long());
     }
 
     #[test]
