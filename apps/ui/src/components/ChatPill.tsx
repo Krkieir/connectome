@@ -1,20 +1,16 @@
-import { Pin } from "lucide-react";
 import type { ChatSummaryItem } from "../api/types";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 
 interface ChatPillProps {
   chat: ChatSummaryItem;
-  accountLabel?: string | null;
   active: boolean;
   onOpen: () => void;
 }
 
 /** Строка чата в боковой панели; тон точки — провайдер */
-export function ChatPill({ chat, accountLabel, active, onOpen }: ChatPillProps) {
+export function ChatPill({ chat, active, onOpen }: ChatPillProps) {
   const title = chat.custom_title ?? chat.title;
-  const hint = [title, getProviderLabel(chat.provider), accountLabel]
-    .filter(Boolean)
-    .join(" · ");
+  const hint = `${title} · ${getProviderLabel(chat.provider)}`;
 
   return (
     <button
@@ -29,11 +25,7 @@ export function ChatPill({ chat, accountLabel, active, onOpen }: ChatPillProps) 
       />
       <span className="gem-chat-pill-main">
         <span className="gem-chat-pill-text">{title}</span>
-        {accountLabel && (
-          <span className="gem-chat-pill-account">{accountLabel}</span>
-        )}
       </span>
-      {chat.is_pinned && <Pin size={12} className="gem-pin-icon" />}
     </button>
   );
 }

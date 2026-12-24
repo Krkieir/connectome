@@ -365,6 +365,7 @@ export interface StatsQuery {
   provider?: string | null;
   account_id?: string | null;
   tag?: string | null;
+  project_id?: string | null;
   date_from?: string | null;
   date_to?: string | null;
 }

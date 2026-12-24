@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { BatchTagCandidate, VerifiedCitation } from "../api/types";
 import { BatchTagPreviewCard } from "./BatchTagPreviewCard";
@@ -25,7 +25,6 @@ interface AiHomeSessionViewProps {
   } | null;
   onBatchTagApplied: () => void;
   onOpenChat: (chatId: string) => void;
-  onClear: () => void;
 }
 
 export function AiHomeSessionView({
@@ -36,22 +35,9 @@ export function AiHomeSessionView({
   batchTag,
   onBatchTagApplied,
   onOpenChat,
-  onClear,
 }: AiHomeSessionViewProps) {
   return (
     <div className="gem-chat-scroll">
-      <div className="ai-session-topbar">
-        <button type="button" className="btn-secondary" onClick={onClear}>
-          <ArrowLeft size={14} />
-          <span>На главную</span>
-        </button>
-        <span className="stat-label">
-          {batchTag
-            ? `Подбор чатов для тега #${batchTag.tag}`
-            : "Локальный ассистент по архиву"}
-        </span>
-      </div>
-
       <div className="gem-chat-column">
         {turns.map((turn) =>
           turn.role === "user" ? (
@@ -73,7 +59,7 @@ export function AiHomeSessionView({
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <Loader2 size={16} className="spin" />
                       <span className="stat-label">
-                        {statusText || "Анализ архива..."}
+                        {statusText || "Читаю архив…"}
                       </span>
                     </div>
                   )}
@@ -81,7 +67,7 @@ export function AiHomeSessionView({
                   {turn.citations && turn.citations.length > 0 && (
                     <div className="ai-citations-wrap">
                       <div className="ai-citations-label">
-                        Проверенные источники ({turn.citations.length}):
+                        Источники ({turn.citations.length}):
                       </div>
                       <div className="ai-citations-grid">
                         {turn.citations.map((c, idx) => (

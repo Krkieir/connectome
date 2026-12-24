@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { Plug, RefreshCw } from "lucide-react";
 import { BrainField, type BrainFieldChat, type BrainHighlight } from "./BrainField";
 import { formatRelativeDay, pluralRu } from "../utils/format";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
@@ -69,8 +69,8 @@ export const HomePage: React.FC<HomePageProps> = ({
               onClick={onSync}
               disabled={isSyncing}
             >
-              <RefreshCw size={16} className={isSyncing ? "spin" : ""} />
-              {isSyncing ? "Синхронизация..." : "Синхронизировать чаты"}
+              {isSyncing ? <RefreshCw size={16} className="spin" /> : <Plug size={16} />}
+              {isSyncing ? "Загружаю чаты…" : "Подключить сервис"}
             </button>
           </>
         ) : (

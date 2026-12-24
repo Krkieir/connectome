@@ -320,6 +320,7 @@ export class TauriApiClient implements ApiClient {
         provider: query?.provider ?? null,
         account_id: query?.account_id ?? null,
         tag: query?.tag ?? null,
+        project_id: query?.project_id ?? null,
         date_from: query?.date_from ?? null,
         date_to: query?.date_to ?? null,
       },
@@ -1165,6 +1166,7 @@ export class HttpApiClient implements ApiClient {
     if (query?.provider) params.set("provider", query.provider);
     if (query?.account_id) params.set("account_id", query.account_id);
     if (query?.tag) params.set("tag", query.tag);
+    if (query?.project_id) params.set("project_id", query.project_id);
     if (query?.date_from) params.set("date_from", query.date_from);
     if (query?.date_to) params.set("date_to", query.date_to);
     const qs = params.toString();

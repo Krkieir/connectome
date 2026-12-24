@@ -233,7 +233,6 @@ export function ChatView({
   widgetUrls,
   client,
   onActiveLeafChange,
-  onQuickExport,
   onOpenChat,
   onBatchTagApplied,
 }: {
@@ -241,7 +240,6 @@ export function ChatView({
   widgetUrls: Record<string, string>;
   client: ApiClient;
   onActiveLeafChange?: (leafId: string | null) => void;
-  onQuickExport?: () => void;
   onOpenChat?: (chatId: string) => void;
   onBatchTagApplied?: () => void;
 }) {
@@ -697,18 +695,6 @@ export function ChatView({
                         </button>
                       </div>
                     )}
-
-                    {onQuickExport && (
-                      <button
-                        type="button"
-                        className="gem-action-btn"
-                        onClick={onQuickExport}
-                        title="Экспорт ветки в Markdown"
-                      >
-                        <Download size={15} />
-                      </button>
-                    )}
-
                     {node.timestamp && (
                       <span className="gem-msg-time">
                         {new Date(node.timestamp).toLocaleTimeString([], {

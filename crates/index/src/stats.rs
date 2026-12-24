@@ -12,6 +12,8 @@ pub struct StatsQuery {
     #[serde(default)]
     pub account_id: Option<String>,
     pub tag: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
 }
@@ -216,6 +218,18 @@ fn build_chat_where(query: &StatsQuery, alias: &str) -> (String, Vec<Value>) {
             "EXISTS (SELECT 1 FROM chat_tags ct WHERE ct.chat_id = {alias}.chat_id AND ct.tag = ?)"
         ));
         params.push(Value::Text(tag.to_string()));
+    }
+
+    if let Some(project_id) = query
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.chat_id = {alias}.chat_id AND cp.project_id = ?)"
+        ));
+        params.push(Value::Text(project_id.to_string()));
     }
 
     if let Some(date_from) = query

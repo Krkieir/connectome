@@ -5,6 +5,7 @@ import "highlight.js/styles/github-dark.css";
 import "./assets/fonts/fonts.css";
 import "./styles.css";
 import "./theme/shell.css";
+import "./theme/app.css";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

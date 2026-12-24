@@ -1,0 +1,331 @@
+import type { ReactNode, RefObject } from "react";
+import { Loader2, Mic, MicOff, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
+import type { ApiClient } from "../api/client";
+import type { CliAgentId, CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
+import { useDictation } from "../utils/useDictation";
+import { CliAgentBar } from "./CliAgentBar";
+import { Menu } from "./Menu";
+
+export type AiMode = "auto" | "rag" | "synthesize" | "batch_tag";
+
+export interface AiOptions {
+  mode: AiMode;
+  /** CLI agent that answers instead of the built-in AI; `null` means the built-in one. */
+  cliAgent: CliAgentId | null;
+  cliModel: string;
+  scopeTag: string;
+  onlyUser: boolean;
+  targetTag: string;
+}
+
+export const DEFAULT_AI_OPTIONS: AiOptions = {
+  mode: "auto",
+  cliAgent: null,
+  cliModel: "",
+  scopeTag: "",
+  onlyUser: false,
+  targetTag: "",
+};
+
+const MODES: { id: AiMode; label: string; hint: string }[] = [
+  { id: "auto", label: "Автоматически", hint: "AI сам решает, как искать" },
+  { id: "rag", label: "Быстрый ответ", hint: "По нескольким подходящим чатам" },
+  { id: "synthesize", label: "Подробный разбор", hint: "Читает много чатов, отвечает дольше" },
+  { id: "batch_tag", label: "Расставить тег", hint: "Подберёт чаты по теме, вы подтвердите" },
+];
+
+export function findCliAgent(options: AiOptions, view: CliAgentsView | null): CliAgentStatus | null {
+  return view?.agents.find((a) => a.id === options.cliAgent) ?? null;
+}
+
+/** What differs from the defaults, in a few words. */
+function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
+  if (agent) return options.cliModel ? `${agent.label}, ${options.cliModel}` : agent.label;
+  if (inChat) return "";
+  const parts: string[] = [];
+  if (options.mode !== "auto") {
+    parts.push(MODES.find((m) => m.id === options.mode)?.label ?? "");
+  }
+  if (options.mode === "batch_tag") {
+    if (options.targetTag) parts.push(`#${options.targetTag}`);
+  } else {
+    if (options.scopeTag) parts.push(`#${options.scopeTag}`);
+    if (options.onlyUser && options.mode !== "synthesize") parts.push("мои сообщения");
+  }
+  return parts.join(", ");
+}
+
+interface AiOptionsMenuProps {
+  options: AiOptions;
+  onChange: (next: AiOptions) => void;
+  cliView: CliAgentsView | null;
+  tags: TagCount[];
+  /** In a chat only the choice of who answers makes sense. */
+  inChat?: boolean;
+}
+
+function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiOptionsMenuProps) {
+  const agent = findCliAgent(options, cliView);
+  const text = summary(options, agent, inChat);
+  const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
+  if (inChat && !cliView) return null;
+
+  return (
+    <Menu
+      up
+      align="left"
+      role="dialog"
+      title="Как отвечать"
+      buttonClassName={`ct-options-btn ${text ? "on" : ""}`}
+      trigger={
+        <>
+          <SlidersHorizontal size={16} />
+          {text && <span>{text}</span>}
+        </>
+      }
+    >
+      {() => (
+        <div className="ct-options">
+          {cliView && (
+            <label className="field-group">
+              <span>Кто отвечает</span>
+              <select
+                value={agent?.id ?? ""}
+                onChange={(e) =>
+                  set({
+                    cliAgent: cliView.agents.find((a) => a.id === e.target.value)?.id ?? null,
+                    cliModel: "",
+                  })
+                }
+              >
+                <option value="">Модель из настроек</option>
+                {cliView.agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.label}
+                    {!a.installed ? " (не установлен)" : !a.logged_in ? " (нужен вход)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {agent && agent.models.length > 0 && (
+            <label className="field-group">
+              <span>Модель</span>
+              <select value={options.cliModel} onChange={(e) => set({ cliModel: e.target.value })}>
+                <option value="">По умолчанию</option>
+                {agent.models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!inChat && !agent && (
+            <>
+              <div className="ct-option-list" role="radiogroup" aria-label="Способ ответа">
+                {MODES.map((m) => (
+                  <label key={m.id} className={options.mode === m.id ? "active" : ""}>
+                    <input
+                      type="radio"
+                      name="ai-mode"
+                      checked={options.mode === m.id}
+                      onChange={() => set({ mode: m.id })}
+                    />
+                    <span>
+                      {m.label}
+                      <small>{m.hint}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {options.mode === "batch_tag" ? (
+                <label className="field-group">
+                  <span>Какой тег поставить</span>
+                  <input
+                    value={options.targetTag}
+                    placeholder="например, рефлексия"
+                    onChange={(e) => set({ targetTag: e.target.value.replace(/^#/, "") })}
+                  />
+                </label>
+              ) : (
+                <>
+                  {tags.length > 0 && (
+                    <label className="field-group">
+                      <span>Где искать</span>
+                      <select
+                        value={options.scopeTag}
+                        onChange={(e) => set({ scopeTag: e.target.value })}
+                      >
+                        <option value="">Во всём архиве</option>
+                        {tags.map((t) => (
+                          <option key={t.tag} value={t.tag}>
+                            #{t.tag} ({t.count})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {options.mode !== "synthesize" && (
+                    <label className="checkbox-inline">
+                      <input
+                        type="checkbox"
+                        checked={options.onlyUser}
+                        onChange={(e) => set({ onlyUser: e.target.checked })}
+                      />
+                      <span>Только по моим сообщениям</span>
+                    </label>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </Menu>
+  );
+}
+
+interface DockProps {
+  client: ApiClient;
+  options: AiOptions;
+  onOptionsChange: (next: AiOptions) => void;
+  cliView: CliAgentsView | null;
+  onRefreshCli: () => Promise<void>;
+  tags: TagCount[];
+  notice: string | null;
+  onNotice: (message: string) => void;
+}
+
+function Dock({
+  client,
+  options,
+  cliView,
+  onRefreshCli,
+  notice,
+  children,
+}: DockProps & { children: ReactNode }) {
+  const agent = findCliAgent(options, cliView);
+  return (
+    <div className="gem-bottom-fade">
+      {notice && (
+        <div className="gem-composer-toast" role="status">
+          {notice}
+        </div>
+      )}
+      {cliView && agent && !(agent.installed && agent.logged_in) && (
+        <CliAgentBar
+          key={agent.id}
+          client={client}
+          view={cliView}
+          agent={agent}
+          onRefresh={onRefreshCli}
+        />
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** On the home page: a doorway to the same search that Ctrl+K opens. */
+export function HomeBar({ onOpen, ...dock }: DockProps & { onOpen: (text: string) => void }) {
+  const dictation = useDictation({ onEnd: onOpen, onError: dock.onNotice });
+  return (
+    <Dock {...dock}>
+      <div className="gem-composer-capsule ct-home-bar">
+        <button type="button" className="ct-home-field" onClick={() => onOpen("")}>
+          <Search size={18} />
+          <span>{dictation.listening ? "Слушаю…" : "Найти чат или спросить архив…"}</span>
+        </button>
+        <AiOptionsMenu
+          options={dock.options}
+          onChange={dock.onOptionsChange}
+          cliView={dock.cliView}
+          tags={dock.tags}
+        />
+        <MicButton {...dictation} />
+      </div>
+    </Dock>
+  );
+}
+
+interface ComposerProps extends DockProps {
+  value: string;
+  onValueChange: (value: string) => void;
+  placeholder: string;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  busy: boolean;
+  inChat: boolean;
+  onSubmit: () => void;
+}
+
+/** Writes to the AI, in an open chat or in a conversation about the archive. */
+export function Composer({
+  value,
+  onValueChange,
+  placeholder,
+  inputRef,
+  busy,
+  inChat,
+  onSubmit,
+  ...dock
+}: ComposerProps) {
+  const dictation = useDictation({ onText: onValueChange, onError: dock.onNotice });
+  return (
+    <Dock {...dock}>
+      <div className="gem-composer-capsule">
+        <textarea
+          ref={inputRef}
+          className="gem-composer-textarea"
+          rows={1}
+          value={value}
+          placeholder={placeholder}
+          aria-label="Сообщение для AI"
+          onChange={(e) => onValueChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onSubmit();
+            }
+          }}
+        />
+        <div className="gem-composer-toolbar">
+          <AiOptionsMenu
+            options={dock.options}
+            onChange={dock.onOptionsChange}
+            cliView={dock.cliView}
+            tags={dock.tags}
+            inChat={inChat}
+          />
+          <div className="gem-composer-tools-right">
+            <MicButton {...dictation} />
+            <button
+              type="button"
+              className="gem-composer-send-btn"
+              onClick={onSubmit}
+              disabled={busy || !value.trim()}
+              title="Отправить"
+            >
+              {busy ? <Loader2 size={16} className="spin" /> : <SendHorizontal size={16} />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Dock>
+  );
+}
+
+function MicButton({ listening, toggle }: { listening: boolean; toggle: () => void }) {
+  const label = listening ? "Остановить запись" : "Продиктовать";
+  return (
+    <button
+      type="button"
+      className={`gem-composer-circle-btn ${listening ? "recording" : ""}`}
+      onClick={toggle}
+      title={label}
+      aria-pressed={listening}
+    >
+      {listening ? <MicOff size={18} /> : <Mic size={18} />}
+    </button>
+  );
+}

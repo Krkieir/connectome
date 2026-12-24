@@ -32,7 +32,7 @@ export function AccountSelect({
   const allLabel =
     showProviderPrefix && provTitle
       ? `Аккаунт (${provTitle}): Все`
-      : "Аккаунт: Все";
+      : "Все аккаунты";
 
   return (
     <select

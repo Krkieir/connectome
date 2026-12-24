@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  BarChart3,
   Bot,
   Calendar,
   Code2,
@@ -22,28 +21,22 @@ import type { ApiClient } from "../api/client";
 import type {
   ArchiveStats,
   DailyActivityPoint,
-  GoogleAccountSummary,
   StatsQuery,
   TopChatItem,
 } from "../api/types";
-import { AccountSelect } from "./AccountSelect";
-import { ProviderSelect } from "./ProviderSelect";
 import { toneVar } from "../utils/palette";
-import { getProviderColor } from "../utils/providers";
-import {
-  accountsForProviderFilter,
-  buildAccountCatalog,
-} from "../utils/accounts";
+import { getProviderColor, getProviderLabel } from "../utils/providers";
+import { type ArchiveFilter, periodStart } from "../utils/archiveFilter";
 
 interface StatsViewProps {
   client: ApiClient;
   refreshSignal: number;
-  accounts?: GoogleAccountSummary[];
+  filter: ArchiveFilter;
+  onFilterChange: (next: ArchiveFilter) => void;
   onSelectChat: (chatId: string) => void;
   onSearchDate?: (date: string) => void;
 }
 
-type PeriodPreset = "7d" | "30d" | "90d" | "1y" | "all";
 type TimelineGranularity = "day" | "week" | "month";
 type TimelineMetric = "messages" | "chats" | "chars";
 type ProviderMetric = "chats" | "messages" | "chars";
@@ -71,15 +64,6 @@ function formatDateRu(isoDay: string): string {
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 
-function computeDateFrom(preset: PeriodPreset): string | null {
-  if (preset === "all") return null;
-  const now = new Date();
-  const days =
-    preset === "7d" ? 7 : preset === "30d" ? 30 : preset === "90d" ? 90 : 365;
-  now.setUTCDate(now.getUTCDate() - days);
-  return now.toISOString().slice(0, 10);
-}
-
 function getIsoWeekKey(isoDay: string): string {
   const d = new Date(`${isoDay}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return isoDay;
@@ -95,13 +79,10 @@ function getIsoWeekKey(isoDay: string): string {
 export function StatsView({
   client,
   refreshSignal,
-  accounts = [],
+  filter,
+  onFilterChange,
   onSelectChat,
 }: StatsViewProps) {
-  const [period, setPeriod] = useState<PeriodPreset>("all");
-  const [selectedProvider, setSelectedProvider] = useState<string>("");
-  const [selectedAccount, setSelectedAccount] = useState<string>("");
-  const [selectedTag, setSelectedTag] = useState<string>("");
   const [selectedDayDetail, setSelectedDayDetail] =
     useState<DailyActivityPoint | null>(null);
 
@@ -122,10 +103,11 @@ export function StatsView({
     setError(null);
     try {
       const query: StatsQuery = {
-        provider: selectedProvider || null,
-        account_id: selectedAccount || null,
-        tag: selectedTag || null,
-        date_from: computeDateFrom(period),
+        provider: filter.provider || null,
+        account_id: filter.account || null,
+        tag: filter.tag || null,
+        project_id: filter.project || null,
+        date_from: periodStart(filter.period),
         date_to: null,
       };
       const res = await client.getStats(query);
@@ -135,7 +117,7 @@ export function StatsView({
     } finally {
       setLoading(false);
     }
-  }, [client, period, selectedProvider, selectedAccount, selectedTag]);
+  }, [client, filter]);
 
   useEffect(() => {
     void loadStats();
@@ -272,27 +254,12 @@ export function StatsView({
     return { months, series, rows, maxTotal };
   }, [stats]);
 
-  const accountCatalog = useMemo(
-    () => buildAccountCatalog(accounts, stats?.available_accounts ?? []),
-    [accounts, stats],
-  );
-
-  const accountGroups = useMemo(
-    () => accountsForProviderFilter(accountCatalog, selectedProvider),
-    [accountCatalog, selectedProvider],
-  );
-
-  const hasActiveFilters = Boolean(
-    period !== "all" || selectedProvider || selectedAccount || selectedTag,
-  );
-
-  const resetFilters = () => {
-    setPeriod("all");
-    setSelectedProvider("");
-    setSelectedAccount("");
-    setSelectedTag("");
-    setSelectedDayDetail(null);
-  };
+  const toggleProvider = (provider: string) =>
+    onFilterChange({
+      ...filter,
+      provider: filter.provider === provider ? "" : provider,
+      account: "",
+    });
 
   if (loading && !stats) {
     return (
@@ -369,97 +336,6 @@ export function StatsView({
 
   return (
     <div className="gem-stats-root">
-      {/* Header & Global Filters */}
-      <div className="gem-stats-header">
-        <div className="gem-stats-title-group">
-          <BarChart3 size={20} />
-          <h2>Статистика архива</h2>
-          {loading && <RefreshCw size={14} className="gem-spin" />}
-        </div>
-
-        <div className="gem-stats-filters">
-          <div className="gem-stats-segmented">
-            {(
-              [
-                ["7d", "7 дн."],
-                ["30d", "30 дн."],
-                ["90d", "90 дн."],
-                ["1y", "Год"],
-                ["all", "Всё время"],
-              ] as [PeriodPreset, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={period === key ? "active" : ""}
-                onClick={() => setPeriod(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <ProviderSelect
-            className="gem-stats-select"
-            value={selectedProvider}
-            availableProviders={stats.available_providers}
-            onChange={(val) => {
-              setSelectedProvider(val);
-              setSelectedAccount("");
-            }}
-          />
-
-          <AccountSelect
-            className="gem-stats-select"
-            value={selectedAccount}
-            onChange={(val) => {
-              setSelectedAccount(val);
-              if (val && !selectedProvider && accountGroups.targetProvider) {
-                setSelectedProvider(accountGroups.targetProvider);
-              }
-            }}
-            targetProvider={accountGroups.targetProvider}
-            connected={accountGroups.connected}
-            historical={accountGroups.historical}
-          />
-
-          <select
-            className="gem-stats-select"
-            value={selectedTag}
-            onChange={(e) => setSelectedTag(e.target.value)}
-            title="Фильтр по тегу"
-          >
-            <option value="">Все теги</option>
-            {stats.available_tags.map((t) => (
-              <option key={t} value={t}>
-                #{t}
-              </option>
-            ))}
-          </select>
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              className="gem-stats-reset-btn"
-              onClick={resetFilters}
-              title="Сбросить фильтры"
-            >
-              <X size={14} />
-              Сбросить
-            </button>
-          )}
-
-          <button
-            type="button"
-            className="gem-icon-btn"
-            onClick={() => void loadStats()}
-            title="Обновить статистику"
-          >
-            <RefreshCw size={16} />
-          </button>
-        </div>
-      </div>
-
       {/* 1. KPI Summary Cards */}
       <div className="gem-stats-kpi-grid">
         <div className="gem-stats-kpi-card">
@@ -822,9 +698,7 @@ export function StatsView({
                         transform="rotate(-90 60 60)"
                         style={{ cursor: "pointer" }}
                         onClick={() =>
-                          setSelectedProvider((cur) =>
-                            cur === p.provider ? "" : p.provider,
-                          )
+                          toggleProvider(p.provider)
                         }
                       >
                         <title>{`${p.provider}: ${formatNum(val)} (${Math.round(frac * 100)}%)`}</title>
@@ -870,19 +744,17 @@ export function StatsView({
                       key={p.provider}
                       type="button"
                       className={`gem-legend-row ${
-                        selectedProvider === p.provider ? "active" : ""
+                        filter.provider === p.provider ? "active" : ""
                       }`}
                       onClick={() =>
-                        setSelectedProvider((cur) =>
-                          cur === p.provider ? "" : p.provider,
-                        )
+                        toggleProvider(p.provider)
                       }
                     >
                       <span
                         className="gem-legend-dot"
                         style={{ backgroundColor: getProviderColor(p.provider) }}
                       />
-                      <span className="gem-legend-name">{p.provider}</span>
+                      <span className="gem-legend-name">{getProviderLabel(p.provider)}</span>
                       <span className="gem-legend-val">
                         {formatCompact(val)} ({pct}%)
                       </span>
@@ -1199,10 +1071,10 @@ export function StatsView({
                     key={t.tag}
                     type="button"
                     className={`gem-hbar-item clickable ${
-                      selectedTag === t.tag ? "active" : ""
+                      filter.tag === t.tag ? "active" : ""
                     }`}
                     onClick={() =>
-                      setSelectedTag((cur) => (cur === t.tag ? "" : t.tag))
+                      onFilterChange({ ...filter, tag: filter.tag === t.tag ? "" : t.tag })
                     }
                   >
                     <div className="gem-hbar-meta">

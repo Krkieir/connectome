@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
@@ -21,21 +20,13 @@ import type {
   GraphNode,
   InboxChatItem,
   ProjectNode,
-  ProjectSummary,
 } from "../api/types";
-import { AccountSelect } from "./AccountSelect";
-import { ProviderSelect } from "./ProviderSelect";
+import { type ArchiveFilter, isNarrowed } from "../utils/archiveFilter";
 import { TONES, type ThemeMode } from "../utils/palette";
-import { getProviderTone } from "../utils/providers";
+import { getProviderLabel, getProviderTone } from "../utils/providers";
+import { PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
-import { ProjectDetailDrawer } from "./ProjectDetailDrawer";
-import { ProjectSynthesisPreviewModal } from "./ProjectSynthesisPreviewModal";
-import {
-  accountsForProviderFilter,
-  buildAccountCatalog,
-  matchesAccountFilter,
-  resolveChatAccountLabel,
-} from "../utils/accounts";
+import { resolveChatAccountLabel } from "../utils/accounts";
 
 type ColorMode = "provider" | "project" | "kind" | "account" | "recency" | "tag" | "cluster";
 type GraphViewMode = "projects" | "chats";
@@ -66,14 +57,14 @@ function loadGraphSettings(): PersistedGraphSettings {
 }
 
 const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
-  { type: "same_project", label: "Проект" },
-  { type: "shared_facet", label: "Грани" },
-  { type: "shared_entity", label: "Якоря" },
+  { type: "same_project", label: "Общий проект" },
+  { type: "shared_facet", label: "Общие темы" },
+  { type: "shared_entity", label: "Общие ключевые слова" },
   { type: "continuation", label: "Продолжения" },
-  { type: "shared_topic", label: "Домены" },
-  { type: "semantic", label: "Смысл" },
-  { type: "tag", label: "Теги" },
-  { type: "manual", label: "Ручные" },
+  { type: "shared_topic", label: "Общая область" },
+  { type: "semantic", label: "Похожий смысл" },
+  { type: "tag", label: "Общие теги" },
+  { type: "manual", label: "Добавленные вручную" },
 ];
 
 const DEFAULT_EDGE_TYPES: Record<EdgeType, boolean> = {
@@ -131,6 +122,10 @@ export function GraphView({
   selectedChatId,
   refreshSignal,
   accounts = [],
+  filter,
+  visibleChatIds,
+  onProjectChange,
+  onProjectsChanged,
   onSelectChat,
 }: {
   client: ApiClient;
@@ -138,6 +133,12 @@ export function GraphView({
   selectedChatId: string | null;
   refreshSignal: number;
   accounts?: GoogleAccountSummary[];
+  filter: ArchiveFilter;
+  /** Chats that pass the filter; `null` when nothing is filtered out. */
+  visibleChatIds: ReadonlySet<string> | null;
+  /** An empty id returns to the overview. */
+  onProjectChange: (projectId: string) => void;
+  onProjectsChanged: () => void;
   onSelectChat: (chatId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -145,7 +146,6 @@ export function GraphView({
   const graphRef = useRef<Graph | null>(null);
 
   const [rawData, setRawData] = useState<GraphData | null>(null);
-  const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
   const [inboxItems, setInboxItems] = useState<InboxChatItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
@@ -156,12 +156,18 @@ export function GraphView({
   // Semantic zoom & project view state
   const [viewMode, setViewMode] = useState<GraphViewMode>("chats");
   const userToggledModeRef = useRef(false);
-  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  // The open project is part of the archive filter, so every view shows the same one.
+  const expandedProjectId = filter.project || null;
+  const narrowed = isNarrowed(filter);
+  const projectChangeRef = useRef(onProjectChange);
+  projectChangeRef.current = onProjectChange;
+  const setExpandedProjectId = useCallback((id: string | null) => {
+    projectChangeRef.current(id ?? "");
+  }, []);
   const [inboxOnly, setInboxOnly] = useState(false);
   const [hideOneOff, setHideOneOff] = useState(savedSettings.hideOneOff ?? false);
   const [kindFilter, setKindFilter] = useState<string>(savedSettings.kindFilter ?? "");
   const [egoDepth, setEgoDepth] = useState<0 | 1 | 2>(savedSettings.egoDepth ?? 0);
-  const [synthModalOpen, setSynthModalOpen] = useState(false);
   const loadSeqRef = useRef(0);
 
   // Obsidian-style Graph Settings + typed edge filters
@@ -174,9 +180,6 @@ export function GraphView({
   const [edgeScale, setEdgeScale] = useState(savedSettings.edgeScale ?? 1.0);
   const [labelThreshold, setLabelThreshold] = useState(savedSettings.labelThreshold ?? 6);
   const [repulsion, setRepulsion] = useState(savedSettings.repulsion ?? 12);
-  const [providerFilter, setProviderFilter] = useState("");
-  const [accountFilter, setAccountFilter] = useState("");
-  const [tagFilter, setTagFilter] = useState("");
   const [colorMode, setColorMode] = useState<ColorMode>(savedSettings.colorMode ?? "provider");
   const [nodeSearch, setNodeSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -229,22 +232,19 @@ export function GraphView({
     setLoading(true);
     setError(null);
     try {
-      const [data, projList, inboxList] = await Promise.all([
+      const [data, inboxList] = await Promise.all([
         client.getGraph(),
-        client.listProjects().catch(() => [] as ProjectSummary[]),
         client.listInboxChats(1000, 0).catch(() => [] as InboxChatItem[]),
       ]);
       if (seq !== loadSeqRef.current) return;
       setRawData(data);
-      setAllProjects(projList);
       setInboxItems(inboxList);
 
-      const hasProjects = (data.projects?.length ?? 0) > 0 || projList.length > 0;
+      const hasProjects = (data.projects?.length ?? 0) > 0;
       if (!userToggledModeRef.current) {
         setViewMode(hasProjects ? "projects" : "chats");
       } else if (!hasProjects) {
         setViewMode("chats");
-        setExpandedProjectId(null);
       }
     } catch (err) {
       if (seq !== loadSeqRef.current) return;
@@ -259,25 +259,6 @@ export function GraphView({
   useEffect(() => {
     void loadGraph();
   }, [loadGraph, refreshSignal]);
-
-  const availableTags = useMemo(() => {
-    if (!rawData) return [];
-    const set = new Set<string>();
-    for (const n of rawData.nodes) {
-      for (const t of n.tags) set.add(t);
-    }
-    return [...set].sort();
-  }, [rawData]);
-
-  const accountCatalog = useMemo(
-    () => buildAccountCatalog(accounts, rawData?.nodes ?? []),
-    [accounts, rawData],
-  );
-
-  const accountGroups = useMemo(
-    () => accountsForProviderFilter(accountCatalog, providerFilter),
-    [accountCatalog, providerFilter],
-  );
 
   const inboxIdSet = useMemo(
     () => new Set(inboxItems.map((i) => i.chat_id)),
@@ -294,7 +275,11 @@ export function GraphView({
     const isLight = theme === "light";
     const tones = TONES[theme];
     const isProjectsOverview =
-      viewMode === "projects" && !expandedProjectId && !inboxOnly && projectsList.length > 0;
+      viewMode === "projects" &&
+      !expandedProjectId &&
+      !inboxOnly &&
+      !narrowed &&
+      projectsList.length > 0;
 
     const graph = new Graph({ multi: false, type: "undirected" });
 
@@ -331,7 +316,7 @@ export function GraphView({
 
       if (inboxItems.length > 0) {
         graph.addNode("__inbox__", {
-          label: `Inbox (${inboxItems.length})`,
+          label: `Без проекта (${inboxItems.length})`,
           size: 9,
           baseSize: 9,
           color: tones[5],
@@ -359,22 +344,14 @@ export function GraphView({
       }
     } else {
       let filteredNodes = rawData.nodes.filter((n) => {
-        if (expandedProjectId) {
-          if (!(n.project_ids ?? []).includes(expandedProjectId)) return false;
-        } else if (inboxOnly) {
+        if (visibleChatIds && !visibleChatIds.has(n.chat_id)) return false;
+        if (expandedProjectId) return true;
+        if (inboxOnly) {
           if (!inboxIdSet.has(n.chat_id)) return false;
         } else if (hideOneOff) {
           const hasProject = (n.project_ids?.length ?? 0) > 0;
           if (!hasProject && !inboxIdSet.has(n.chat_id)) return false;
         }
-        if (providerFilter && n.provider !== providerFilter) return false;
-        if (
-          accountFilter &&
-          !matchesAccountFilter(accountFilter, n.account_id, n.account_label)
-        ) {
-          return false;
-        }
-        if (tagFilter && !n.tags.includes(tagFilter)) return false;
         return true;
       });
 
@@ -572,6 +549,8 @@ export function GraphView({
 
     const renderer = new Sigma(graph, container, {
       settings: {
+        // Keeps outer nodes clear of the toolbar.
+        stagePadding: Math.min(90, container.clientWidth * 0.12),
         itemSizesReference: "screen",
         zoomToSizeRatioFunction: (ratio) =>
           ratio > 1 ? Math.pow(ratio, 0.25) : Math.sqrt(Math.max(ratio, 0.05)),
@@ -832,9 +811,9 @@ export function GraphView({
     edgeScale,
     labelThreshold,
     repulsion,
-    providerFilter,
-    accountFilter,
-    tagFilter,
+    narrowed,
+    visibleChatIds,
+    setExpandedProjectId,
     colorMode,
     selectedChatId,
     theme,
@@ -885,6 +864,8 @@ export function GraphView({
     }
   };
 
+  const showsProjects = viewMode === "projects" && !narrowed && !expandedProjectId && !inboxOnly;
+
   return (
     <div className="gem-graph-stage">
       <div className="gem-graph-canvas-wrap">
@@ -897,9 +878,9 @@ export function GraphView({
             <button
               type="button"
               role="tab"
-              aria-selected={viewMode === "projects"}
-              className={`proj-mode-btn ${viewMode === "projects" ? "active" : ""}`}
-              disabled={projectsList.length === 0}
+              aria-selected={showsProjects}
+              className={`proj-mode-btn ${showsProjects ? "active" : ""}`}
+              disabled={projectsList.length === 0 || narrowed}
               onClick={() => {
                 userToggledModeRef.current = true;
                 setViewMode("projects");
@@ -908,8 +889,10 @@ export function GraphView({
               }}
               title={
                 projectsList.length === 0
-                  ? "Сначала запустите AI-синтез или создайте проект"
-                  : "Показать супер-узлы проектов"
+                  ? "Проектов пока нет: создайте их в боковой панели"
+                  : narrowed
+                    ? "Сбросьте фильтры, чтобы увидеть обзор проектов"
+                    : "Показать проекты и связи между ними"
               }
             >
               Проекты ({projectsList.length})
@@ -917,15 +900,15 @@ export function GraphView({
             <button
               type="button"
               role="tab"
-              aria-selected={viewMode === "chats"}
-              className={`proj-mode-btn ${viewMode === "chats" ? "active" : ""}`}
+              aria-selected={!showsProjects}
+              className={`proj-mode-btn ${showsProjects ? "" : "active"}`}
               onClick={() => {
                 userToggledModeRef.current = true;
                 setViewMode("chats");
                 setExpandedProjectId(null);
               }}
             >
-              Все чаты
+              Чаты
             </button>
           </div>
 
@@ -950,19 +933,10 @@ export function GraphView({
               setInboxOnly((v) => !v);
               setExpandedProjectId(null);
             }}
-            title="Показать только непривязанные чаты (Inbox)"
+            title="Показать только чаты без проекта"
           >
             <Inbox size={13} />
-            <span>Inbox ({inboxItems.length})</span>
-          </button>
-
-          <button
-            type="button"
-            className={`proj-filter-chip ${hideOneOff ? "active" : ""}`}
-            onClick={() => setHideOneOff((v) => !v)}
-            title="Скрыть разовые вопросы (one-off)"
-          >
-            <span>Скрыть разовые</span>
+            <span>Без проекта ({inboxItems.length})</span>
           </button>
 
           <div className="gem-graph-search">
@@ -970,7 +944,8 @@ export function GraphView({
             <input
               type="text"
               value={nodeSearch}
-              placeholder="Найти узел (Enter)..."
+              placeholder="Показать на графе…"
+              aria-label="Показать чат или проект на графе"
               onChange={(e) => setNodeSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleFocusNodeSearch();
@@ -982,7 +957,7 @@ export function GraphView({
             type="button"
             className="gem-icon-btn"
             onClick={handleResetCamera}
-            title="Сбросить камеру"
+            title="Показать весь граф"
           >
             <LocateFixed size={17} />
           </button>
@@ -991,60 +966,18 @@ export function GraphView({
             type="button"
             className={`gem-icon-btn ${settingsOpen ? "active" : ""}`}
             onClick={() => setSettingsOpen((o) => !o)}
-            title="Настройки графа (как в Obsidian)"
+            title="Вид графа"
           >
             <SlidersHorizontal size={17} />
           </button>
 
-          <button
-            type="button"
-            className="gem-graph-rebuild-pill"
-            onClick={() => setSynthModalOpen(true)}
-            title="Запустить AI-синтез проектов (Map-Reduce)"
-          >
-            <Sparkles size={14} />
-            <span className="hide-sm">AI-синтез</span>
-          </button>
-
-          <button
-            type="button"
-            className="gem-graph-rebuild-pill"
-            onClick={handleRebuildGraph}
-            disabled={rebuilding}
-            title="Пересчитать граф связей"
-          >
-            <RefreshCw size={14} className={rebuilding ? "spin" : ""} />
-            <span className="hide-sm">
-              {rebuilding ? "Расчёт..." : "Пересчитать"}
-            </span>
-          </button>
         </div>
-
-        {(viewMode === "chats" || expandedProjectId || inboxOnly) && (
-          <div className="proj-edge-chips-bar">
-            {EDGE_TYPE_META.map(({ type, label }) => {
-              const active = visibleEdgeTypes[type];
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  className={`proj-edge-chip edge-${type} ${active ? "active" : ""}`}
-                  onClick={() =>
-                    setVisibleEdgeTypes((prev) => ({ ...prev, [type]: !prev[type] }))
-                  }
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
 
         {/* Obsidian-style Floating Settings Panel */}
         {settingsOpen && (
           <div className="gem-graph-settings-panel">
             <div className="gem-graph-settings-head">
-              <span>Настройки графа</span>
+              <span>Вид графа</span>
               <button
                 type="button"
                 className="gem-icon-btn-xs"
@@ -1089,7 +1022,7 @@ export function GraphView({
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Порог названий</span>
+                  <span>Меньше подписей</span>
                   <span>{labelThreshold}</span>
                 </div>
                 <input
@@ -1104,7 +1037,7 @@ export function GraphView({
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Разброс (физика)</span>
+                  <span>Расстояние между точками</span>
                   <span>{repulsion}</span>
                 </div>
                 <input
@@ -1119,28 +1052,35 @@ export function GraphView({
             </div>
 
             <div className="gem-graph-settings-section">
-              <div className="gem-graph-settings-label">Связи и фильтры</div>
+              <div className="gem-graph-settings-label">Связи</div>
               <div className="gem-graph-checks">
-                {EDGE_TYPE_META.map(({ type, label }) => (
-                  <label key={type}>
-                    <input
-                      type="checkbox"
-                      checked={visibleEdgeTypes[type]}
-                      onChange={(e) =>
-                        setVisibleEdgeTypes((prev) => ({
-                          ...prev,
-                          [type]: e.target.checked,
-                        }))
-                      }
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
+                {!showsProjects &&
+                  EDGE_TYPE_META.map(({ type, label }) => (
+                    <label key={type}>
+                      <input
+                        type="checkbox"
+                        checked={visibleEdgeTypes[type]}
+                        onChange={(e) => {
+                          const { checked } = e.target;
+                          setVisibleEdgeTypes((prev) => ({ ...prev, [type]: checked }));
+                        }}
+                      />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={hideOneOff}
+                    onChange={(e) => setHideOneOff(e.target.checked)}
+                  />
+                  <span>Скрыть разовые вопросы</span>
+                </label>
               </div>
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Мин. вес связи</span>
+                  <span>Скрывать слабые связи</span>
                   <span>{minWeight.toFixed(2)}</span>
                 </div>
                 <input
@@ -1158,75 +1098,48 @@ export function GraphView({
                 value={colorMode}
                 onChange={(e) => setColorMode(e.target.value as ColorMode)}
               >
-                <option value="provider">Цвет: Провайдер</option>
+                <option value="provider">Цвет: Сервис</option>
                 <option value="project">Цвет: Проект</option>
-                <option value="kind">Цвет: Контур (project/sphere/state)</option>
+                <option value="kind">Цвет: Тип проекта</option>
                 <option value="account">Цвет: Аккаунт</option>
                 <option value="recency">Цвет: Свежесть</option>
                 <option value="tag">Цвет: Тег</option>
-                <option value="cluster">Цвет: Сообщество (кластер)</option>
+                <option value="cluster">Цвет: Группа связанных чатов</option>
               </select>
 
               <select
                 className="gem-chip-select"
                 value={egoDepth}
                 onChange={(e) => setEgoDepth(Number(e.target.value) as 0 | 1 | 2)}
-                title="Ограничить граф соседями выбранного чата"
+                title="Показать только чаты, связанные с последним открытым"
               >
-                <option value={0}>Эго-граф: выкл</option>
-                <option value={1}>Эго-граф: 1 хоп</option>
-                <option value={2}>Эго-граф: 2 хопа</option>
+                <option value={0}>Соседи открытого чата: все чаты</option>
+                <option value={1}>Соседи открытого чата: ближайшие</option>
+                <option value={2}>Соседи открытого чата: через один</option>
               </select>
 
-              {viewMode === "projects" && !expandedProjectId && (
+              {showsProjects && (
                 <select
                   className="gem-chip-select"
                   value={kindFilter}
                   onChange={(e) => setKindFilter(e.target.value)}
                 >
-                  <option value="">Контур: Все</option>
+                  <option value="">Тип проекта: все</option>
                   <option value="project">Проекты</option>
                   <option value="sphere">Сферы</option>
                   <option value="state">Состояния</option>
                 </select>
               )}
 
-              <ProviderSelect
-                className="gem-chip-select"
-                value={providerFilter}
-                allLabel="Провайдер: Все"
-                onChange={(val) => {
-                  setProviderFilter(val);
-                  setAccountFilter("");
-                }}
-              />
-
-              <AccountSelect
-                className="gem-chip-select"
-                value={accountFilter}
-                onChange={(val) => {
-                  setAccountFilter(val);
-                  if (val && !providerFilter && accountGroups.targetProvider) {
-                    setProviderFilter(accountGroups.targetProvider);
-                  }
-                }}
-                targetProvider={accountGroups.targetProvider}
-                connected={accountGroups.connected}
-                historical={accountGroups.historical}
-              />
-
-              <select
-                className="gem-chip-select"
-                value={tagFilter}
-                onChange={(e) => setTagFilter(e.target.value)}
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void handleRebuildGraph()}
+                disabled={rebuilding}
               >
-                <option value="">Тег: Все</option>
-                {availableTags.map((t) => (
-                  <option key={t} value={t}>
-                    #{t}
-                  </option>
-                ))}
-              </select>
+                <RefreshCw size={14} className={rebuilding ? "spin" : ""} />
+                <span>{rebuilding ? "Пересчитываю…" : "Пересчитать связи"}</span>
+              </button>
             </div>
           </div>
         )}
@@ -1241,7 +1154,7 @@ export function GraphView({
 
         {!loading && rawData && rawData.nodes.length === 0 && (
           <div className="gem-graph-overlay">
-            Нет чатов для отображения в графе. Синхронизируйте архив.
+            В архиве пока нет чатов.
           </div>
         )}
 
@@ -1249,7 +1162,7 @@ export function GraphView({
           <div className="gem-graph-tooltip">
             <div className="gem-tooltip-title">{hoveredProject.name}</div>
             <div className="gem-tooltip-meta">
-              <span className="badge">{hoveredProject.status}</span>
+              <span className="badge">{PROJECT_STATUS_LABELS[hoveredProject.status]}</span>
               <span>{hoveredProject.chat_count} чатов</span>
             </div>
             {hoveredProject.summary && (
@@ -1264,7 +1177,7 @@ export function GraphView({
               {hoveredNode.custom_title ?? hoveredNode.title}
             </div>
             <div className="gem-tooltip-meta">
-              <span className="badge">{hoveredNode.provider}</span>
+              <span className="badge">{getProviderLabel(hoveredNode.provider)}</span>
               {(() => {
                 const accLabel = resolveChatAccountLabel(
                   accounts,
@@ -1295,7 +1208,10 @@ export function GraphView({
           chatId={previewChatId}
           client={client}
           accounts={accounts}
-          onProjectAssigned={() => void loadGraph()}
+          onProjectAssigned={() => {
+            void loadGraph();
+            onProjectsChanged();
+          }}
           onClose={() => setPreviewChatId(null)}
           onOpenFull={(id) => {
             setPreviewChatId(null);
@@ -1303,25 +1219,6 @@ export function GraphView({
           }}
         />
 
-        <ProjectDetailDrawer
-          projectId={expandedProjectId}
-          client={client}
-          allProjects={allProjects}
-          onClose={() => setExpandedProjectId(null)}
-          onOpenChat={(id) => onSelectChat(id)}
-          onChanged={() => void loadGraph()}
-        />
-
-        <ProjectSynthesisPreviewModal
-          open={synthModalOpen}
-          client={client}
-          existingProjects={projectsList}
-          chatNodes={rawData?.nodes ?? []}
-          onClose={() => setSynthModalOpen(false)}
-          onApplied={() => {
-            void loadGraph();
-          }}
-        />
       </div>
     </div>
   );

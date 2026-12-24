@@ -8,21 +8,12 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
-  Images,
-  RefreshCw,
   Search,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GoogleAccountSummary, MediaItem } from "../api/types";
-import { AccountSelect } from "./AccountSelect";
-import { ProviderSelect } from "./ProviderSelect";
-import {
-  accountsForProviderFilter,
-  buildAccountCatalog,
-  matchesAccountFilter,
-  resolveChatAccountLabel,
-} from "../utils/accounts";
+import { resolveChatAccountLabel } from "../utils/accounts";
 
 type MediaFilter = "all" | "images" | "video" | "files";
 
@@ -30,6 +21,8 @@ interface MediaViewProps {
   client: ApiClient;
   refreshSignal?: number;
   accounts?: GoogleAccountSummary[];
+  /** Chats that pass the archive filter; `null` when nothing is filtered out. */
+  visibleChatIds: ReadonlySet<string> | null;
   onSelectChat: (chatId: string) => void;
 }
 
@@ -68,15 +61,14 @@ export function MediaView({
   client,
   refreshSignal = 0,
   accounts = [],
+  visibleChatIds,
   onSelectChat,
 }: MediaViewProps) {
-  const [items, setItems] = useState<MediaItem[]>([]);
+  const [allItems, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<MediaFilter>("all");
-  const [providerFilter, setProviderFilter] = useState<string>("all");
-  const [accountFilter, setAccountFilter] = useState<string>("");
   const [brokenKeys, setBrokenKeys] = useState<Record<string, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
@@ -97,22 +89,9 @@ export function MediaView({
     void loadMedia();
   }, [loadMedia, refreshSignal]);
 
-  const providers = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of items) {
-      if (item.provider) set.add(item.provider);
-    }
-    return Array.from(set).sort();
-  }, [items]);
-
-  const accountCatalog = useMemo(
-    () => buildAccountCatalog(accounts, items),
-    [accounts, items],
-  );
-
-  const accountGroups = useMemo(
-    () => accountsForProviderFilter(accountCatalog, providerFilter),
-    [accountCatalog, providerFilter],
+  const items = useMemo(
+    () => (visibleChatIds ? allItems.filter((i) => visibleChatIds.has(i.chat_id)) : allItems),
+    [allItems, visibleChatIds],
   );
 
   const counts = useMemo(() => {
@@ -134,15 +113,6 @@ export function MediaView({
       if (filter !== "all" && getCategory(item.mime_type) !== filter) {
         return false;
       }
-      if (providerFilter !== "all" && item.provider !== providerFilter) {
-        return false;
-      }
-      if (
-        accountFilter &&
-        !matchesAccountFilter(accountFilter, item.account_id, item.account_label)
-      ) {
-        return false;
-      }
       if (!q) return true;
       const chatName = (item.chat_custom_title ?? item.chat_title).toLowerCase();
       const accName = (
@@ -161,7 +131,7 @@ export function MediaView({
         item.mime_type.toLowerCase().includes(q)
       );
     });
-  }, [items, filter, providerFilter, accountFilter, query, accounts]);
+  }, [items, filter, query, accounts]);
 
   const activeLightboxItem =
     lightboxIndex !== null && lightboxIndex >= 0 && lightboxIndex < filtered.length
@@ -207,16 +177,6 @@ export function MediaView({
     <div className="media-view">
       <div className="media-toolbar">
         <div className="media-toolbar-left">
-          <div className="media-title-wrap">
-            <Images size={18} />
-            <h2>Медиа</h2>
-            <span className="media-count-badge">
-              {filtered.length === items.length
-                ? items.length
-                : `${filtered.length} / ${items.length}`}
-            </span>
-          </div>
-
           <div className="media-filter-pills" role="tablist" aria-label="Фильтр медиа">
             <button
               type="button"
@@ -258,7 +218,7 @@ export function MediaView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск по файлу или чату..."
+              placeholder="Имя файла или чата…"
               aria-label="Поиск по медиа и чатам"
             />
             {query && (
@@ -273,52 +233,11 @@ export function MediaView({
             )}
           </div>
 
-          {(providers.length > 1 ||
-            accountGroups.connected.length + accountGroups.historical.length > 0) && (
-            <ProviderSelect
-              className="media-provider-select"
-              value={providerFilter}
-              allValue="all"
-              availableProviders={providers}
-              onChange={(val) => {
-                setProviderFilter(val);
-                setAccountFilter("");
-              }}
-            />
-          )}
-
-          <AccountSelect
-            className="media-provider-select"
-            value={accountFilter}
-            onChange={(val) => {
-              setAccountFilter(val);
-              if (
-                val &&
-                providerFilter === "all" &&
-                accountGroups.targetProvider
-              ) {
-                setProviderFilter(accountGroups.targetProvider);
-              }
-            }}
-            targetProvider={accountGroups.targetProvider}
-            connected={accountGroups.connected}
-            historical={accountGroups.historical}
-          />
-
-          <button
-            type="button"
-            className="gem-icon-btn"
-            onClick={() => void loadMedia()}
-            title="Обновить медиа"
-            disabled={loading}
-          >
-            <RefreshCw size={16} className={loading ? "spin" : ""} />
-          </button>
         </div>
       </div>
 
       <div className="media-content">
-        {loading && items.length === 0 ? (
+        {loading && allItems.length === 0 ? (
           <div className="media-empty-state">Загрузка медиа...</div>
         ) : error ? (
           <div className="media-empty-state media-error">
@@ -335,7 +254,7 @@ export function MediaView({
           <div className="media-empty-state">
             <ImageIcon size={36} strokeWidth={1.5} />
             <p>
-              {items.length === 0
+              {allItems.length === 0
                 ? "В локальном архиве пока нет сохранённых медиафайлов"
                 : "Ничего не найдено по текущему фильтру"}
             </p>

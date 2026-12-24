@@ -150,13 +150,16 @@ connectome/
   - Встроенное окно авторизации Google/Gemini с извлечением `OSID`/кук и поддержкой мультиаккаунтов.
 - **Единый фронтенд (`apps/ui`, React 19 + TypeScript + Vite):**
   - **Двойной транспорт (`api/client.ts`):** `TauriApiClient` (IPC `invoke()` + Tauri events) в десктопе и `HttpApiClient` (REST + SSE `/api/v1/events`) в браузере/PWA.
-  - **Дизайн-система и навигация (`theme/shell.css`, `utils/palette.ts`):** монохромная графитовая палитра (`--tone-*`), светлая/тёмная темы с View Transitions, верхняя навигация, группировка чатов по датам, мобильная адаптация со свайпами и PWA-манифест.
+  - **Дизайн-система и навигация (`theme/{shell,app}.css`, `utils/palette.ts`):** монохромная графитовая палитра (`--tone-*`), светлая/тёмная темы с View Transitions, мобильная адаптация со свайпами и PWA-манифест.
+  - **Модель интерфейса:** три раздела в `Sidebar.tsx` (Главная, Архив, Gemini), одна строка «Найти или спросить» (`SearchModal.tsx`, Ctrl+K) и одно место для каждой задачи: фильтры, панель чата, источники, настройки. `App.tsx` хранит навигацию и общее состояние.
+  - **Архив (`ArchiveView.tsx`):** список (`ArchiveList.tsx`), граф, медиа и статистика под одним фильтром (`FilterBar.tsx`, `utils/archiveFilter.ts`); проект — это тот же архив с фильтром по проекту.
+  - **Панель чата (`ChatPanel.tsx`, `ChatDetails.tsx`):** заметки и теги, проект и связи, сведения. Правки сохраняются сами, в том числе при закрытии панели.
   - **Главная (`HomePage.tsx`, `BrainField.tsx`):** интерактивное 3D-поле чатов на canvas, где каждый чат — кликабельный узел, а чаты с общими тегами группируются вместе.
   - **Просмотр чата (`ChatView.tsx`, `MarkdownView.tsx`, `ChatPreviewSheet.tsx`):** лента сообщений, переключение веток, сворачиваемые блоки рассуждений (`Thinking`), Markdown (`react-markdown`, `remark-gfm`, `remark-math`, `rehype-katex`, `rehype-highlight`, `mermaid`), медиа-лайтбокс, HTML/Markdown-экспорт.
   - **Блоки визуализации (`WidgetFrame.tsx`):** `<iframe sandbox="allow-scripts allow-same-origin">` (чтобы `'self'` в CSP соответствовал origin `WidgetServer`), переключение высоты, перезагрузка, полноэкранный режим, просмотр исходного HTML.
-  - **WebGL-граф связей (`GraphView.tsx`):** `sigma` + `graphology` (`graphology-layout-forceatlas2`), семантический зум, адаптивный размер узлов, раскраска с учётом текущей темы, фильтрация по дате/аккаунтам/провайдерам/порогу связи.
-  - **Проекты, статистика, медиа, поиск:** карточки и детали проектов (`ProjectCard.tsx`, `ProjectDetailDrawer.tsx`, `ProjectPicker.tsx`, `ProjectSynthesisPreviewModal.tsx`), дашборд статистики (`StatsView.tsx`), медиа-галерея (`MediaView.tsx`), модальная палитра поиска (`SearchModal.tsx`).
-  - **AI и синхронизация:** AI-сессии и настройки (`AiHomeSessionView.tsx`, `AiSettingsSection.tsx`, `BatchTagPreviewCard.tsx`), виджеты синхронизации (`ServicesSyncWidget.tsx`, `GeminiSyncWidget.tsx`, `ChatGptSyncWidget.tsx`, `SyncProgressPanel.tsx`, `AccountsHealthModal.tsx`).
+  - **WebGL-граф связей (`GraphView.tsx`):** `sigma` + `graphology` (`graphology-layout-forceatlas2`), семантический зум, адаптивный размер узлов, раскраска с учётом текущей темы, порог и типы связей в настройках графа, остальные фильтры — общие для архива.
+  - **Проекты, статистика, медиа, поиск:** карточки и детали проектов (`ProjectCard.tsx`, `ProjectDetailDrawer.tsx`, `ProjectPicker.tsx`, `ProjectSynthesisPreviewModal.tsx`), дашборд статистики (`StatsView.tsx`), медиа-галерея (`MediaView.tsx`), палитра поиска (`SearchModal.tsx`, `utils/useChatSearch.ts`: полнотекстовый поиск плюс совпадения в названиях).
+  - **AI и синхронизация:** ввод вопросов и параметры ответа (`Composer.tsx`), AI-сессии и настройки (`AiHomeSessionView.tsx`, `AiSettingsSection.tsx`, `BatchTagPreviewCard.tsx`), экран «Источники» с аккаунтами, состоянием входа и автообновлением (`SourcesModal.tsx`, `GeminiSyncWidget.tsx`, `ChatGptSyncWidget.tsx`, `DeepSeekSyncWidget.tsx`, `PerplexitySyncWidget.tsx`, `SyncProgressPanel.tsx`).
 
 ## 6. `crates/server` и `crates/mcp` — Кроссплатформенность и ИИ-интеграция
 - **Headless Web Server (`crates/server`):**

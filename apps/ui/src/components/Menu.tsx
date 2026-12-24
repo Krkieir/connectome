@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+interface MenuProps {
+  /** Contents of the button that opens the menu. */
+  trigger: ReactNode;
+  title: string;
+  buttonClassName?: string;
+  align?: "left" | "right";
+  /** Opens upwards, for menus at the bottom of the window. */
+  up?: boolean;
+  /** `dialog` for popovers that hold form controls instead of commands. */
+  role?: "menu" | "dialog";
+  onOpenChange?: (open: boolean) => void;
+  children: (close: () => void) => ReactNode;
+}
+
+/** Button with a popover. Closes on an outside click and on Escape. */
+export function Menu({
+  trigger,
+  title,
+  buttonClassName = "gem-icon-btn",
+  align = "right",
+  up = false,
+  role = "menu",
+  onOpenChange,
+  children,
+}: MenuProps) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const notify = useRef(onOpenChange);
+  notify.current = onOpenChange;
+
+  useEffect(() => {
+    if (!open) return;
+    notify.current?.(true);
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey, true);
+      notify.current?.(false);
+    };
+  }, [open]);
+
+  return (
+    <div className="ct-menu" ref={rootRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`${buttonClassName} ${open ? "active" : ""}`}
+        onClick={() => setOpen((o) => !o)}
+        title={title}
+        aria-label={title}
+        aria-haspopup={role}
+        aria-expanded={open}
+      >
+        {trigger}
+      </button>
+      {open && (
+        <div
+          className={`ct-menu-popover align-${align} ${up ? "up" : ""}`}
+          role={role}
+          aria-label={title}
+        >
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MenuItem({
+  icon,
+  label,
+  hint,
+  disabled,
+  checked,
+  onClick,
+}: {
+  icon?: ReactNode;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  checked?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
+      aria-checked={checked}
+      className={`ct-menu-item ${checked ? "checked" : ""}`}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {icon}
+      <span className="ct-menu-item-text">
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </span>
+    </button>
+  );
+}

@@ -130,7 +130,7 @@
   --gem-transition-pill: var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-standard);
 }
 
-h1, h2, h3, .gem-topbar-title, .gemini-sync-title, .gem-tooltip-title {
+h1, h2, h3, .gemini-sync-title, .gem-tooltip-title {
   font-family: var(--font-family-display, "Google Sans", "Segoe UI", system-ui, sans-serif);
 }
 
@@ -577,52 +577,13 @@ html, body, #root {
 }
 
 /* Bottom Floating Input/Search Capsule */
-.gem-input-capsule, .gem-search-popover {
-  pointer-events: auto;
-  width: 100%;
-  max-width: 760px;
-}
-
-.gem-input-capsule {
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid rgba(142, 145, 143, 0.22);
-  border-radius: 32px;
-  padding: 12px 18px;
-  box-shadow: var(--gem-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.gem-input-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 
 .gem-search-icon {
   color: var(--gem-sys-color--on-surface-variant);
   flex-shrink: 0;
 }
 
-.gem-input-row input {
-  flex: 1;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  font-size: 15px;
-  padding: 4px 0;
-}
-
-.gem-capsule-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.gem-chip-select, .gem-filter-chip {
+.gem-chip-select {
   height: 28px;
   padding: 0 11px;
   border-radius: 9999px;
@@ -641,89 +602,6 @@ select optgroup {
   color: var(--gem-sys-color--on-surface);
 }
 
-.gem-filter-chip.active {
-  background: var(--gem-sys-color--secondary-container);
-  color: var(--gem-sys-color--on-secondary-container);
-  border-color: transparent;
-}
-
-.gem-search-popover {
-  margin-bottom: 10px;
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 20px;
-  box-shadow: var(--gem-shadow);
-  overflow: hidden;
-  max-height: 320px;
-  display: flex;
-  flex-direction: column;
-}
-
-.gem-search-popover-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
-  font-size: 12px;
-  color: var(--gem-sys-color--on-surface-variant);
-}
-
-.gem-search-results {
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gem-search-hit {
-  text-align: left;
-  border: none;
-  border-radius: 12px;
-  padding: 8px 12px;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.gem-search-hit:hover {
-  background: var(--gem-sys-color--surface-container-high);
-}
-
-.gem-hit-title {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.gem-hit-provider {
-  font-size: 11px;
-  color: var(--gem-sys-color--primary);
-  text-transform: uppercase;
-}
-
-.gem-hit-account {
-  font-size: 11px;
-  color: var(--gem-sys-color--on-surface-variant);
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.gem-hit-snippet {
-  font-size: 12px;
-  color: var(--gem-sys-color--on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Right Slide-Over Annotation Drawer */
 .gem-scrim {
   position: fixed;
@@ -732,58 +610,12 @@ select optgroup {
   z-index: 25;
 }
 
-.gem-scrim-drawer {
-  z-index: 45;
-}
-
-.gem-right-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(360px, 92vw);
-  background: var(--gem-sys-color--surface-container);
-  border-left: 1px solid var(--gem-sys-color--outline-variant);
-  box-shadow: var(--gem-shadow);
-  z-index: 50;
-  overflow-y: auto;
-  animation: slideInRight 240ms cubic-bezier(0.2, 0, 0, 1);
-}
-
 @keyframes slideInRight {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
 }
 
-.gem-drawer-close-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 10px 12px 0;
-}
-
 /* Shared / Modals / Widgets / Annotations */
-.annotation-panel {
-  padding: 8px 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.panel-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.panel-header h3 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.save-indicator {
-  font-size: 11px;
-  color: var(--gem-sys-color--on-surface-low);
-}
 
 .field-group {
   display: flex;
@@ -809,12 +641,6 @@ select optgroup {
   width: 100%;
 }
 
-.tags-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .tag-chip {
   display: inline-flex;
   align-items: center;
@@ -833,34 +659,6 @@ select optgroup {
   cursor: pointer;
   padding: 0;
   display: flex;
-}
-
-.inline-add {
-  display: flex;
-  gap: 6px;
-}
-
-.manual-links-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.manual-link-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  background: var(--gem-sys-color--surface);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 10px;
-  font-size: 12px;
-}
-
-.manual-link-text {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
 }
 
 .btn-primary, .btn-secondary {
@@ -1202,23 +1000,6 @@ select optgroup {
   white-space: nowrap;
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.stat-card {
-  background: var(--gem-sys-color--surface);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 12px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
 @media (max-width: 600px) {
   .modal-backdrop {
     padding: 12px;
@@ -1238,20 +1019,11 @@ select optgroup {
     width: 100%;
     justify-content: center;
   }
-
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 .stat-label {
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-low);
-}
-
-.small-code {
-  font-size: 11px;
-  word-break: break-all;
 }
 
 .status-banner {
@@ -1289,13 +1061,6 @@ select optgroup {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.gem-sync-toast-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .gem-sync-last-err {
@@ -1956,70 +1721,6 @@ select optgroup {
 }
 
 /* Sidenav Search */
-.gem-sidenav-search {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.gem-sidenav-search-box {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--surface-container-high);
-  border: 1px solid transparent;
-  transition: border-color var(--gem-transition-pill), background var(--gem-transition-pill);
-}
-
-.gem-sidenav-search-box:focus-within {
-  border-color: var(--gem-sys-color--primary);
-  background: var(--gem-sys-color--surface-container-highest);
-}
-
-.gem-sidenav-search-box input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  font-size: 13px;
-  outline: none;
-}
-
-.gem-sidenav-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border-radius: 14px;
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  animation: gemSlideDown var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-emphasized-decelerate);
-}
-
-.gem-sidenav-filter-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.gem-sidenav-hit {
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: none;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-sidenav-hit:hover,
-.gem-sidenav-hit.active {
-  background: var(--gem-sys-color--surface-container-high);
-}
 
 /* Collapsible Long User Messages */
 .gem-user-bubble.collapsible {
@@ -2054,158 +1755,13 @@ select optgroup {
 }
 
 /* Bottom Gemini Composer Bar */
-.gem-plus-popover {
-  pointer-events: auto;
-  width: 100%;
-  max-width: 340px;
-  margin: 0 auto 8px;
-  padding: 6px;
-  border-radius: 20px;
-  background: var(--gem-sys-color--surface-container-high);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  box-shadow: var(--gem-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  animation: gemScaleIn var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-emphasized-decelerate);
-}
-
-.gem-plus-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  font-size: 13.5px;
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-plus-item:hover {
-  background: var(--hover-bg);
-}
-
-.gem-voice-wave {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 20px;
-  padding: 0 6px;
-}
-
-.gem-voice-wave span {
-  width: 2.5px;
-  height: 8px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--primary);
-  animation: gemThinkingBounce 0.9s infinite ease-in-out;
-}
-
-.gem-voice-wave span:nth-child(2) { animation-delay: 0.12s; }
-.gem-voice-wave span:nth-child(3) { animation-delay: 0.24s; }
-.gem-voice-wave span:nth-child(4) { animation-delay: 0.36s; }
-.gem-voice-wave span:nth-child(5) { animation-delay: 0.48s; }
 
 /* Google Account Switcher Popover & List */
-.gem-account-anchor {
-  position: relative;
-}
 
-.gem-account-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 280px;
-  padding: 10px;
-  border-radius: 24px;
-  background: var(--gem-sys-color--surface-container-high);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  box-shadow: var(--gem-shadow);
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  animation: gemScaleIn var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-emphasized-decelerate);
-}
-
-.gem-account-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--gem-sys-color--on-surface-variant);
-}
-
-.gem-account-popover-list,
 .gem-accounts-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.gem-account-menu-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 14px;
-  border: none;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--gem-transition-pill);
-}
-
-.gem-account-menu-item:hover,
-.gem-account-menu-item.active {
-  background: var(--hover-bg);
-}
-
-.gem-account-menu-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 9999px;
-  background: var(--gem-sys-color--primary-container);
-  color: var(--gem-sys-color--on-primary-container);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 600;
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.gem-account-menu-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.gem-account-menu-info strong {
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.gem-account-menu-info small {
-  font-size: 11px;
-  color: var(--gem-sys-color--on-surface-low);
-}
-
-.gem-account-popover-actions {
-  border-top: 1px solid var(--gem-sys-color--outline-variant);
-  padding-top: 6px;
 }
 
 .gem-account-row {
@@ -2251,17 +1807,6 @@ select optgroup {
 }
 
 /* Ambient Glow on Welcome Stage (from Gemini.exe sign_in.html) */
-.lm-glow {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  opacity: 0.45;
-  background:
-    radial-gradient(640px 360px at 50% 42%, var(--lm-glow-chat), transparent 70%),
-    radial-gradient(420px 240px at 50% 46%, var(--lm-glow-bloom), transparent 75%);
-  animation: gemPulse 6s ease-in-out infinite;
-}
 
 /* Gemini Steps, Timeline, Callout Cards */
 .gem-steps-card,
@@ -2393,83 +1938,6 @@ select optgroup {
 }
 
 /* Unified Sync Split-Button & Dropdown */
-.gem-sync-anchor {
-  position: relative;
-}
-
-.gem-sync-split {
-  display: flex;
-  align-items: stretch;
-  width: 100%;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--gem-surface-2, rgba(255, 255, 255, 0.08));
-}
-
-.gem-sync-split .gem-sync-main {
-  flex: 1;
-  border-radius: 0;
-  justify-content: center;
-}
-
-.gem-sync-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 10px;
-  border: none;
-  border-left: 1px solid var(--gem-border, rgba(255, 255, 255, 0.12));
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.gem-sync-chevron:hover {
-  background: var(--hover-bg);
-}
-
-.gem-sync-dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  z-index: 60;
-  background: var(--gem-surface-1, #1e1f20);
-  border: 1px solid var(--gem-border, rgba(255, 255, 255, 0.14));
-  border-radius: 12px;
-  padding: 6px;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.36);
-}
-
-.gem-sync-dropdown-section {
-  font-size: 11px;
-  font-weight: 600;
-  opacity: 0.6;
-  padding: 4px 8px;
-}
-
-.gem-sync-dropdown-item {
-  display: flex;
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.gem-sync-dropdown-item:hover {
-  background: color-mix(in srgb, var(--gem-sys-color--primary) 14%, transparent);
-}
-
-.gem-sync-dropdown-divider {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--gem-border, rgba(255, 255, 255, 0.12));
-}
 
 /* Search Trigger & Search Modal */
 .gem-search-modal-backdrop {
@@ -2513,14 +1981,6 @@ select optgroup {
   font-size: 15px;
 }
 
-.gem-search-modal-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--gem-border, rgba(255, 255, 255, 0.1));
-}
-
 .gem-search-modal-body {
   flex: 1;
   overflow-y: auto;
@@ -2534,97 +1994,7 @@ select optgroup {
   font-size: 13px;
 }
 
-.gem-search-modal-results {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.gem-search-modal-hit.selected {
-  background: color-mix(in srgb, var(--gem-sys-color--primary) 16%, transparent);
-}
-
-.gem-hit-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.gem-hit-date {
-  font-size: 11px;
-  opacity: 0.65;
-}
-
-.gem-search-modal-footer {
-  display: flex;
-  justify-content: space-between;
-  padding: 8px 14px;
-  font-size: 11px;
-  opacity: 0.65;
-  border-top: 1px solid var(--gem-border, rgba(255, 255, 255, 0.1));
-}
-
 /* Chat Info & Export Popovers */
-.gem-info-anchor,
-.gem-export-anchor {
-  position: relative;
-}
-
-.gem-info-popover,
-.gem-export-popover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 80;
-  width: 340px;
-  background: var(--gem-surface-1, #1e1f20);
-  border: 1px solid var(--gem-border, rgba(255, 255, 255, 0.15));
-  border-radius: 14px;
-  padding: 14px 16px;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.42);
-}
-
-.gem-info-popover-head,
-.gem-export-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
-  font-size: 13px;
-  margin-bottom: 10px;
-}
-
-.gem-info-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  font-size: 12px;
-}
-
-.gem-info-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.gem-info-label {
-  opacity: 0.65;
-  flex-shrink: 0;
-}
-
-.gem-info-val {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  text-align: right;
-  word-break: break-all;
-}
-
-.gem-info-val.mono {
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 11px;
-}
 
 .gem-info-link {
   display: inline-flex;
@@ -2632,38 +2002,6 @@ select optgroup {
   gap: 4px;
   color: var(--gem-sys-color--primary);
   text-decoration: none;
-}
-
-.gem-export-opt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  margin-bottom: 6px;
-  cursor: pointer;
-}
-
-.gem-export-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.gem-export-btn {
-  width: 100%;
-  text-align: left;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--gem-border, rgba(255, 255, 255, 0.14));
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.gem-export-btn:hover {
-  background: color-mix(in srgb, var(--gem-sys-color--primary) 14%, transparent);
 }
 
 /* Graph Chat Preview Sheet (Desktop Card + Mobile Bottom Sheet) */
@@ -2815,27 +2153,6 @@ select optgroup {
   gap: 12px;
 }
 
-.media-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--gem-sys-color--on-surface-strong);
-}
-
-.media-title-wrap h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.media-count-badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--gem-sys-color--on-surface-variant);
-  background: var(--gem-sys-color--surface-container-high);
-}
-
 .media-filter-pills {
   display: flex;
   flex-wrap: wrap;
@@ -2894,19 +2211,6 @@ select optgroup {
   padding: 2px;
   display: flex;
   align-items: center;
-}
-
-.media-provider-select {
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface);
-  border-radius: 999px;
-  padding: 6px 12px;
-  font-size: 12.5px;
-  max-width: 220px;
-  min-width: 0;
-  outline: none;
-  cursor: pointer;
 }
 
 .media-content {
@@ -3271,35 +2575,6 @@ select optgroup {
   }
 }
 
-.gem-stats-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
-}
-
-.gem-stats-title-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.gem-stats-title-group h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.gem-stats-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .gem-stats-segmented {
   display: inline-flex;
   background: var(--gem-sys-color--surface-container);
@@ -3329,29 +2604,6 @@ select optgroup {
   background: var(--gem-sys-color--primary-container);
   color: var(--gem-sys-color--on-primary-container);
   font-weight: 500;
-}
-
-.gem-stats-select {
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface);
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 10px;
-  padding: 6px 10px;
-  font-size: 12px;
-  outline: none;
-}
-
-.gem-stats-reset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container-high);
-  color: var(--gem-sys-color--on-surface);
-  border-radius: 10px;
-  padding: 5px 10px;
-  font-size: 12px;
-  cursor: pointer;
 }
 
 .gem-stats-kpi-grid {
@@ -3982,30 +3234,6 @@ select optgroup {
 }
 
 /* AI Settings & Native Composer Integration */
-.ai-preset-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ai-preset-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: 9999px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
-}
-
-.ai-preset-btn:hover {
-  background: var(--hover-bg);
-  border-color: var(--gem-sys-color--primary);
-}
 
 .ai-profile-card {
   display: flex;
@@ -4107,53 +3335,6 @@ select optgroup {
   }
 }
 
-.gem-composer-pill-select,
-.gem-composer-pill-input,
-.gem-composer-pill-toggle {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 9999px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface);
-  color: var(--gem-sys-color--on-surface-variant);
-  font-family: inherit;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  outline: none;
-  cursor: pointer;
-  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill), color var(--gem-transition-pill);
-}
-
-.gem-composer-pill-input {
-  width: 130px;
-  cursor: text;
-}
-
-.gem-composer-pill-toggle.active {
-  background: var(--gem-sys-color--primary-container);
-  color: var(--gem-sys-color--on-primary-container);
-  border-color: transparent;
-}
-
-.gem-composer-pill-select:hover,
-.gem-composer-pill-toggle:hover {
-  background: var(--hover-bg);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.ai-session-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  max-width: 724px;
-  margin: 0 auto 18px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
-}
-
 .ai-citations-wrap {
   margin-top: 14px;
   display: flex;
@@ -4252,147 +3433,7 @@ select optgroup {
   margin-top: 3px;
 }
 
-.ai-annotation-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
 /* Unified Sync Submenus & Services Tabs */
-.gem-sync-provider-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.gem-sync-provider-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.gem-sync-provider-trigger.active svg {
-  transform: rotate(180deg);
-}
-
-.gem-sync-submenu {
-  display: flex;
-  flex-direction: column;
-  padding-left: 12px;
-  margin: 2px 0 4px 6px;
-  border-left: 1px solid var(--gem-sys-color--outline-variant);
-}
-
-.gem-sync-dropdown-muted {
-  opacity: 0.65;
-}
-
-.services-connected-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.service-account-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container-low);
-  color: var(--gem-sys-color--on-surface);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.service-account-chip.active {
-  border-color: var(--gem-sys-color--primary);
-}
-
-.service-chip-badge {
-  font-size: 10px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--gem-sys-color--surface-container-high);
-}
-
-.service-chip-badge.gemini {
-  color: var(--tone-1);
-}
-
-.service-chip-badge.chatgpt {
-  color: var(--tone-2);
-}
-
-.services-tab-bar {
-  display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  gap: 4px;
-  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
-  padding-bottom: 8px;
-}
-
-.services-tab-bar::-webkit-scrollbar {
-  display: none;
-}
-
-.services-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.services-tab-btn:hover {
-  background: var(--gem-sys-color--surface-container-low);
-  color: var(--gem-sys-color--on-surface);
-}
-
-.services-tab-btn.active {
-  background: var(--gem-sys-color--secondary-container);
-  color: var(--gem-sys-color--on-secondary-container);
-}
-
-.services-tab-count {
-  font-size: 11px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--active-bg);
-}
-
-.services-tab-panel > .gemini-sync-card {
-  border: none;
-  padding: 4px 0 0;
-  background: transparent;
-}
-
-.services-coming-soon {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--gem-sys-color--surface-container-low);
-  color: var(--gem-sys-color--on-surface-variant);
-  font-size: 13px;
-}
-
-.services-coming-soon p {
-  margin: 4px 0 0;
-}
 
 /* AI Settings Provider Submenu */
 .ai-add-service-wrap {
@@ -4463,87 +3504,6 @@ select optgroup {
 }
 
 /* Accounts Health Modal */
-.health-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.health-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.health-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--gem-sys-color--outline-variant);
-  background: var(--gem-sys-color--surface-container-low);
-}
-
-.health-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.health-card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.health-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--gem-sys-color--on-surface-variant);
-}
-
-.health-card-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.health-card-message {
-  font-size: 12.5px;
-  color: var(--gem-sys-color--on-surface-variant);
-  line-height: 1.4;
-}
-
-.health-card-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.status-pill.health-warn {
-  color: var(--gem-sys-color--primary);
-  border-color: color-mix(in srgb, var(--gem-sys-color--primary) 35%, transparent);
-  background: color-mix(in srgb, var(--gem-sys-color--primary) 12%, transparent);
-}
-
-.status-pill.health-err {
-  color: var(--gem-sys-color--error);
-  border-color: color-mix(in srgb, var(--gem-sys-color--error) 35%, transparent);
-  background: color-mix(in srgb, var(--gem-sys-color--error) 12%, transparent);
-}
-
-.gem-status-warn {
-  color: var(--gem-sys-color--primary);
-}
-
-.gem-status-err {
-  color: var(--gem-sys-color--error);
-}
 
 /* ==========================================================================
    Projects, Passports, Semantic Zoom & Synthesis Modal
@@ -4581,8 +3541,7 @@ select optgroup {
   cursor: not-allowed;
 }
 
-.proj-filter-chip,
-.proj-edge-chip {
+.proj-filter-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4596,22 +3555,10 @@ select optgroup {
   transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
 }
 
-.proj-filter-chip.active,
-.proj-edge-chip.active {
+.proj-filter-chip.active {
   background: var(--gem-sys-color--secondary-container);
   color: var(--gem-sys-color--on-secondary-container);
   border-color: var(--gem-sys-color--primary);
-}
-
-.proj-edge-chips-bar {
-  position: absolute;
-  top: 62px;
-  left: 16px;
-  z-index: 6;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-width: calc(100% - 32px);
 }
 
 .proj-status-dot {
@@ -4998,18 +3945,6 @@ select optgroup {
 .proj-synth-subchats {
   font-size: 12px;
   color: var(--gem-sys-color--on-surface-low);
-}
-
-.proj-info-section {
-  align-items: flex-start;
-  padding-bottom: 8px;
-  margin-bottom: 2px;
-  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
-}
-
-.proj-info-val {
-  flex: 1;
-  min-width: 0;
 }
 
 .cli-agent-bar {

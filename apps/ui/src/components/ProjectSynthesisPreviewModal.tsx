@@ -14,7 +14,7 @@ interface ProjectSynthesisPreviewModalProps {
   open: boolean;
   client: ApiClient;
   existingProjects: ProjectNode[];
-  chatNodes: GraphNode[];
+  chatNodes: Pick<GraphNode, "chat_id" | "title" | "custom_title">[];
   onClose: () => void;
   onApplied: () => void;
 }
@@ -155,17 +155,23 @@ export function ProjectSynthesisPreviewModal({
     : [];
 
   return (
-    <div className="gem-modal-scrim" onClick={onClose}>
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        // A click outside must not throw away a proposal that took minutes to make.
+        if (e.target === e.currentTarget && !preview) onClose();
+      }}
+    >
       <div
         className="proj-synth-modal"
         role="dialog"
-        aria-label="AI-синтез проектов"
+        aria-label="Разбор чатов по проектам"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="proj-synth-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} />
-            <strong>AI-синтез проектов (Map-Reduce)</strong>
+            <strong>Разобрать чаты по проектам</strong>
           </div>
           <button type="button" className="gem-icon-btn-xs" onClick={onClose}>
             <X size={16} />
@@ -181,7 +187,7 @@ export function ProjectSynthesisPreviewModal({
               onClick={() => void handleExtractPassports()}
             >
               {extracting ? <Loader2 size={14} className="spin" /> : null}
-              <span>1. Обновить паспорта чатов</span>
+              <span>1. Прочитать новые чаты</span>
             </button>
 
             <button
@@ -191,14 +197,14 @@ export function ProjectSynthesisPreviewModal({
               onClick={() => void handleSynthesizePreview()}
             >
               {synthesizing ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-              <span>2. Синтезировать проекты</span>
+              <span>2. Предложить проекты</span>
             </button>
           </div>
 
           {extracting && extractProg && (
             <div className="proj-synth-progress">
               <div className="proj-field-hint">
-                Извлечение паспортов: {extractProg.processed} / {extractProg.total}
+                Прочитано чатов: {extractProg.processed} / {extractProg.total}
               </div>
               <div className="proj-progress-bar">
                 <div
@@ -216,7 +222,7 @@ export function ProjectSynthesisPreviewModal({
 
           {extractReport && (
             <div className="status-banner">
-              Паспорта обновлены: обработано {extractReport.processed}, пропущено{" "}
+              Чаты прочитаны: обработано {extractReport.processed}, пропущено{" "}
               {extractReport.skipped}, ошибок {extractReport.errors}.
             </div>
           )}
@@ -227,7 +233,7 @@ export function ProjectSynthesisPreviewModal({
             <div className="status-banner">
               Применено: создано проектов {applyReport.created_projects.length}, привязано
               чатов {applyReport.assigned_chats}, разовых {applyReport.marked_one_off},
-              защищено ручных пинов {applyReport.skipped_manual_chats}.
+              не тронуто закреплённых вручную {applyReport.skipped_manual_chats}.
               {applyReport.warnings && applyReport.warnings.length > 0 && (
                 <ul style={{ margin: "6px 0 0 16px", color: "#f59e0b", fontSize: 12 }}>
                   {applyReport.warnings.map((w, i) => (
@@ -239,8 +245,8 @@ export function ProjectSynthesisPreviewModal({
           )}
 
           <div className="proj-field-hint">
-            Вручную закреплённые чаты (pinned) и вручную отредактированные паспорта проектов
-            применением затронуты не будут.
+            Чаты, которые вы сами отнесли к проекту, и проекты, которые вы правили вручную,
+            не изменятся.
           </div>
 
           {preview && (
@@ -329,7 +335,7 @@ export function ProjectSynthesisPreviewModal({
 
               {existingAssignments.length > 0 && (
                 <section className="proj-synth-section">
-                  <h4>Привязки к существующим проектам ({existingAssignments.length})</h4>
+                  <h4>Чаты для существующих проектов ({existingAssignments.length})</h4>
                   {existingAssignments.map(({ a, idx }) => (
                     <label key={`${a.chat_id}_${idx}`} className="ai-batch-row">
                       <input
@@ -367,7 +373,7 @@ export function ProjectSynthesisPreviewModal({
                       onChange={(e) => setApplyMerges(e.target.checked)}
                     />
                     <strong>
-                      Предложенные слияния ({preview.merge_suggestions.length})
+                      Предлагаю объединить ({preview.merge_suggestions.length})
                     </strong>
                   </label>
                   {preview.merge_suggestions.map((m, i) => (
@@ -382,7 +388,7 @@ export function ProjectSynthesisPreviewModal({
 
               {preview.one_off_chat_ids.length > 0 && (
                 <section className="proj-synth-section">
-                  <h4>Разовые вопросы (one-off: {preview.one_off_chat_ids.length})</h4>
+                  <h4>Разовые вопросы ({preview.one_off_chat_ids.length})</h4>
                   {preview.one_off_chat_ids.map((cid) => (
                     <label key={cid} className="ai-batch-row">
                       <input

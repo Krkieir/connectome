@@ -230,11 +230,11 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
       <div className="gemini-sync-header">
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Sparkles size={16} />
-          <strong>Нейросети и API (RAG / Синтез / Векторы)</strong>
+          <strong>Подключённые модели</strong>
         </div>
         {embStatus && (
           <span className="stat-label">
-            Векторы ({embStatus.model_name}): {embStatus.embedded_chats}/{embStatus.total_chats}
+            Поиск по смыслу, обработано: {embStatus.embedded_chats}/{embStatus.total_chats}
           </span>
         )}
       </div>
@@ -246,7 +246,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           onClick={() => setProviderMenuOpen((v) => !v)}
         >
           <Plus size={14} />
-          <span>Добавить сервис / API</span>
+          <span>Добавить модель</span>
           <ChevronDown size={14} />
         </button>
 
@@ -315,7 +315,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
             <button
               type="button"
               className="icon-btn"
-              title="Удалить профиль"
+              title="Удалить"
               onClick={() =>
                 setAiConfig({
                   ...aiConfig,
@@ -411,7 +411,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
       {aiConfig.profiles.length > 0 && (
         <div className="ai-profile-grid">
           <div>
-            <span className="stat-label">Основная модель (чат / синтез)</span>
+            <span className="stat-label">Основная модель</span>
             <select
               className="ai-select"
               value={aiConfig.roles.chat_profile_id ?? ""}
@@ -422,7 +422,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                 })
               }
             >
-              <option value="">Первый профиль</option>
+              <option value="">Первая в списке</option>
               {aiConfig.profiles.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name} ({p.default_model})
@@ -432,7 +432,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           </div>
 
           <div>
-            <span className="stat-label">Быстрая (теги / Map-фильтр)</span>
+            <span className="stat-label">Быстрая, для тегов и отбора чатов</span>
             <select
               className="ai-select"
               value={aiConfig.roles.fast_profile_id ?? ""}
@@ -453,7 +453,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           </div>
 
           <div>
-            <span className="stat-label">Эмбеддинги</span>
+            <span className="stat-label">Поиск по смыслу</span>
             <div style={{ display: "flex", gap: 6 }}>
               <select
                 className="ai-select"
@@ -485,7 +485,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
                   }
                 }}
               >
-                <option value="">Выкл. (FTS5)</option>
+                <option value="">Выключен, только по словам</option>
                 {aiConfig.profiles.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -533,11 +533,11 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
               }))
             }
           />
-          <span>Авто-обработка новых чатов после синка (эмбеддинги, паспорт, маршрутизация без перезаписи ручных пинов)</span>
+          <span>После обновления разбирать новые чаты: готовить к поиску по смыслу и предлагать проект. Проекты, выбранные вами, не меняются</span>
         </label>
         {aiConfig.profiles.some((p) => p.name.toLowerCase().includes("opencode")) && (
           <div style={{ fontSize: 11, color: "#f59e0b", padding: "6px 8px", borderRadius: 6, border: "1px solid rgba(245,158,11,0.3)" }}>
-            Приватность OpenCode: используйте только zero-retention модели. Перед отправкой личных или state-чатов убедитесь, что провайдер не сохраняет историю. Если локальный OpenCode CLI недоступен, запустите <code>opencode serve</code>.
+            Приватность OpenCode: используйте только zero-retention модели. Перед отправкой личных чатов убедитесь, что провайдер не сохраняет историю. Если локальный OpenCode CLI недоступен, запустите <code>opencode serve</code>.
           </div>
         )}
       </div>
@@ -549,7 +549,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           disabled={busy}
           onClick={() => void handleSave()}
         >
-          <span>Сохранить AI API</span>
+          <span>Сохранить</span>
         </button>
         <button
           type="button"
@@ -567,7 +567,7 @@ export function AiSettingsSection({ client }: { client: ApiClient }) {
           onClick={() => void handleRebuildEmbeddings()}
         >
           <Database size={14} />
-          <span>Индексировать векторы</span>
+          <span>Подготовить чаты к поиску по смыслу</span>
         </button>
       </div>
 

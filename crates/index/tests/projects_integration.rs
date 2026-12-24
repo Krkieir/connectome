@@ -629,3 +629,60 @@ fn regression_same_week_unrelated_chats_with_2char_units_do_not_link() {
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn archive_stats_can_be_limited_to_one_project() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "connectome_project_stats_test_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let store = ArchiveStore::new(temp_root.join("archive"));
+    store.ensure_layout().unwrap();
+
+    let inside = make_chat_at("s1", "Inside", "In the project", 1_700_000_000);
+    let outside = make_chat_at("s2", "Outside", "Not in the project", 1_700_100_000);
+    for c in [&inside, &outside] {
+        store.write_chat(c).unwrap();
+    }
+    let db = IndexDb::open_in_memory().unwrap();
+    sync_from_archive(&db, &store).unwrap();
+
+    let project = create_project(
+        &db,
+        &CreateProjectInput {
+            name: "Project".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    pin_chat_to_project(
+        &db,
+        &project.id,
+        &inside.id,
+        ProjectLinkRole::Primary,
+        None,
+        true,
+    )
+    .unwrap();
+
+    let chats_for = |project_id: Option<&str>| {
+        connectome_index::get_archive_stats(
+            &db,
+            &connectome_index::StatsQuery {
+                project_id: project_id.map(str::to_string),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .overview
+        .total_chats
+    };
+    assert_eq!(chats_for(Some(&project.id)), 1);
+    assert_eq!(chats_for(Some("missing")), 0);
+    assert_eq!(chats_for(None), 2);
+    // An empty filter value from the UI means no filter.
+    assert_eq!(chats_for(Some("")), 2);
+
+    let _ = fs::remove_dir_all(&temp_root);
+}

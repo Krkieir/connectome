@@ -124,7 +124,7 @@ export function ProjectPicker({
         type="button"
         className={compact ? "btn-secondary proj-picker-btn-sm" : "btn-secondary"}
         onClick={() => setOpen((o) => !o)}
-        title="Закрепить чат в проекте (ручной pin)"
+        title="Выбрать проект для этого чата"
       >
         <FolderKanban size={14} />
         <span>{label}</span>

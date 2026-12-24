@@ -43,3 +43,12 @@ export function dateGroupLabel(iso: string, now = new Date()): string {
   const label = month.charAt(0).toUpperCase() + month.slice(1);
   return date.getFullYear() === now.getFullYear() ? label : `${label} ${date.getFullYear()}`;
 }
+
+/** Сколько времени прошло: «только что», «5 мин назад», «3 ч назад», дальше по дням */
+export function formatAgo(iso: string, now = new Date()): string {
+  const minutes = Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000);
+  if (minutes < 1) return "только что";
+  if (minutes < 60) return `${minutes} мин назад`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} ч назад`;
+  return formatRelativeDay(iso, now);
+}
