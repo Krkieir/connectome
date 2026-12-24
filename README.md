@@ -1,15 +1,365 @@
-# Connectome (`aichatparse`)
+<div align="center">
 
-Локальная offline-first и cross-platform система для полной выгрузки, структурированного хранения, поиска и визуализации истории чатов из веб-интерфейсов нейросетей.
+<img src="./apps/ui/public/connectome-mark.png" alt="Connectome logo" width="124" height="124" />
 
-Архитектурная спецификация: [ARCHITECTURE.md](./ARCHITECTURE.md).
+# Connectome
 
-## Структура
+**Локальная offline-first система для выгрузки, хранения, AI-анализа и визуализации истории диалогов с нейросетями**
 
-- `crates/core` (`connectome-core`) — доменная модель (`ChatDocument`, `MessageNode`, `ChatAnnotation`, `Manifest`), атомарный File-First I/O, парсеры, синхронизация и экспорт в Markdown.
-- `crates/widgets` (`connectome-widgets`) — Vendor Harvester, HTML-рерайтер, изолированный Axum-сервер виджетов (отдельный origin + `sandbox="allow-scripts allow-same-origin"` + `connect-src 'none'`).
-- `crates/index` (`connectome-index`) — локальный индекс `cache.sqlite` (external-content FTS5 `unicode61 remove_diacritics 0`, File Watcher, расчёт графа, трейт `EmbeddingEngine`).
-- `crates/mcp` (`connectome-mcp`) — встроенный MCP-сервер (`stdio` и `HTTP/SSE`).
-- `crates/server` (`connectome-server`) — опциональный headless Axum веб-сервер (`rust-embed` UI + `/api/v1/ingest`).
-- `apps/ui` (`connectome-ui`) + `apps/desktop` (`connectome-desktop`) — десктопное приложение на Tauri v2.
-- `extractors/bulk-cdp` — сборщик истории через Chrome DevTools Protocol (TypeScript + Playwright).
+[![Rust 1.85+](https://img.shields.io/badge/Rust-1.85%2B-111111?style=flat-square&logo=rust&logoColor=white)](./Cargo.toml)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-1f1f1f?style=flat-square&logo=tauri&logoColor=white)](./apps/desktop/tauri.conf.json)
+[![React 19](https://img.shields.io/badge/React-19-2b2b2b?style=flat-square&logo=react&logoColor=white)](./apps/ui/package.json)
+[![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5%20%2B%20Vectors-383838?style=flat-square&logo=sqlite&logoColor=white)](./crates/index/schema.sql)
+[![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20HTTP-454545?style=flat-square)](./crates/mcp/src/lib.rs)
+[![License: MIT](https://img.shields.io/badge/License-MIT-555555?style=flat-square)](./Cargo.toml)
+
+<p>
+  <a href="#интерфейс">Интерфейс</a> •
+  <a href="#возможности">Возможности</a> •
+  <a href="#провайдеры">Провайдеры</a> •
+  <a href="#архитектура">Архитектура</a> •
+  <a href="#быстрый-старт">Быстрый старт</a> •
+  <a href="#mcp-сервер">MCP</a> •
+  <a href="#документация">Документация</a>
+</p>
+
+</div>
+
+---
+
+**Connectome** (`aichatparse`) собирает ваши чаты из веб-интерфейсов ИИ в единый долговечный **File-First** архив, строит пересобираемый локальный индекс с гибридным поиском и графом связей, изолированно рендерит интерактивные HTML/SVG/Canvas-виджеты и предоставляет доступ к базе знаний через десктопное приложение, PWA веб-сервер и встроенный MCP-сервер.
+
+> **Главный принцип:** `<ARCHIVE_DIR>` содержит только независимые JSON-файлы, Markdown-файлы LLM Wiki и неизменяемые бинарники с именами по SHA-256. База данных `cache.sqlite` и её WAL-журналы живут строго вне архива, поэтому папку можно безопасно синхронизировать через **Filen** или **Syncthing**.
+
+<p align="center">
+  <img src="./docs/screenshots/home.png" alt="Connectome — главная страница с 3D-полем чатов в тёмной теме" width="100%" />
+</p>
+
+---
+
+## Интерфейс
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/chat.png" alt="Просмотр диалога: Thinking, формулы KaTeX и таблицы" />
+      <br /><sub><b>Диалог</b> — сворачиваемые рассуждения, формулы KaTeX и таблицы</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/chat-widget.png" alt="Изолированный офлайн Canvas-виджет и вложения" />
+      <br /><sub><b>Виджеты и медиа</b> — изолированный офлайн Canvas (<code>connect-src 'none'</code>)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/stats.png" alt="Статистика архива и тепловая карта активности" />
+      <br /><sub><b>Статистика</b> — тепловая карта за 53 недели, динамика и ритм по часам</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/media.png" alt="Медиа-галерея архива" />
+      <br /><sub><b>Медиа-галерея</b> — все вложения архива с фильтрацией по провайдерам</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Посмотреть светлую тему (<code>BrainField</code>)</b></summary>
+<p align="center">
+  <img src="./docs/screenshots/home-light.png" alt="Connectome — главная страница в светлой теме" width="100%" />
+</p>
+</details>
+
+<p align="center">
+  <sub><i>Все скриншоты сняты на демонстрационном архиве с синтетическими данными — без персональной информации.</i></sub>
+</p>
+
+---
+
+## Возможности
+
+| Направление | Что умеет система |
+| --- | --- |
+| **Полная сохранность диалогов** | Деревья сообщений и ветвления (`BTreeMap`), блоки рассуждений `Thinking`, вложения, документы, immersive-карточки и интерактивные виджеты. Неожиданные поля провайдера не отбрасываются, а сохраняются в `unknown_blocks`. |
+| **Безопасные правки пользователя** | Жёсткое разделение `chats/` (владеет импортёр) и `annotations/` (теги, заметки, пины, кастомные названия, ручные рёбра графа). Повторная синхронизация никогда не перезаписывает ваши заметки. |
+| **Вечный офлайн для виджетов** | `Vendor Harvester` выкачивает внешние CDN-скрипты и стили в `assets/vendor/<sha256>`, переписывает ссылки через `lol_html` и рендерит HTML/SVG/Canvas в изолированном HTTP-origin (`127.0.0.1:0` + токен + `connect-src 'none'`). |
+| **Поиск, граф и 3D-поле** | Гибридный поиск (SQLite FTS5 с нормализацией `ё → е` + векторные эмбеддинги с RRF), WebGL-граф связей (`sigma.js` + `graphology` + ForceAtlas2) с сообществами и мостами, а также интерактивное 3D-поле чатов `BrainField`. |
+| **Контуры и LLM Wiki** | 4-слойные проекты, паспорта чатов, многослойные контуры (`project` / `sphere` / `state`), Inbox и компактный индекс `wiki/{INDEX,LOG}.md`. Ручные привязки (`is_manual=1`) имеют приоритет при конфликтах. |
+| **Встроенный AI-слой** | Универсальный `LlmClient` (OpenAI-compatible / Anthropic / Gemini + SSE, Ollama / LM Studio, OpenCode zero-retention), RAG-ответы, автономный агент, пакетная разметка, Scoped Map-Reduce и продолжение диалогов. |
+| **Мультиплатформенность** | Автономный десктоп на **Tauri v2**, единый **React 19** UI в монохромной графитовой теме (светлая/тёмная) и один нативный бинарник `connectome-server` со встроенным PWA-интерфейсом (`rust-embed`). |
+| **Интеграция с агентами** | Встроенный **MCP-сервер** (`stdio` и Bearer-защищённый Streamable HTTP `POST /mcp`) с общим реестром инструментов, ресурсами и промптами. По умолчанию — только чтение. |
+
+---
+
+## Провайдеры
+
+| Провайдер | Прямой клиент / Импорт | CDP-адаптер (`bulk-cdp`) | Авторизация |
+| --- | --- | --- | --- |
+| **Google Gemini** | HTTP-синхронизация (`batchexecute`, курсор, fallback страниц, вложения), Fast Delta Sync | Да (RPC + DOM-fallback для Canvas/виджетов) | Встроенный WebView, серверный CDP-логин, мультиаккаунты (`email`) |
+| **ChatGPT** | Прямой клиент + импорт JSON-экспорта | Да | WebView, серверный CDP-логин, автоопределение email |
+| **DeepSeek** | Прямой клиент + импорт JSON-экспорта | Да | WebView, серверный CDP-логин, автоопределение аккаунта |
+| **Perplexity** | Прямой клиент + импорт JSON-экспорта | Да | WebView, серверный CDP-логин, автоопределение аккаунта |
+| **MyActivity** | Гибридная синхронизация и импорт `MyActivity.json` | — | Через профили Google-аккаунтов |
+| **Antigravity** | Read-only импорт из `transcript_full.jsonl` и `conversation_summaries.db` | — | Локальное чтение (без сети) |
+
+> Для провайдеров с защитой Cloudflare/CAPTCHA реализована честная детекция и автоматическая пауза синхронизации — пароли не хранятся, обход капч не выполняется.
+
+---
+
+## Архитектура
+
+```mermaid
+flowchart LR
+    subgraph Sources["Источники данных"]
+        P["Gemini / ChatGPT / DeepSeek / Perplexity"]
+        CDP["bulk-cdp (Playwright CDP)"]
+        AG["MyActivity / Antigravity"]
+    end
+
+    subgraph Core["Хранение и обработка"]
+        ARC["ARCHIVE_DIR (File-First JSON + SHA-256)"]
+        IDX["LOCAL_CACHE_DIR (cache.sqlite v7 + FTS5 + векторы)"]
+        WGT["WidgetServer (127.0.0.1:0 + CSP)"]
+        AI["connectome-ai (LLM, RAG, Wiki, инструменты)"]
+    end
+
+    subgraph Clients["Интерфейсы"]
+        DT["connectome-desktop (Tauri v2)"]
+        SRV["connectome-server (REST / SSE / PWA)"]
+        MCP["connectome-mcp (stdio / POST /mcp)"]
+    end
+
+    P --> ARC
+    CDP --> ARC
+    AG --> ARC
+    ARC <-->|"ArchiveWatcher (500 мс) + sync"| IDX
+    ARC --> WGT
+    IDX <--> AI
+    ARC <--> AI
+    IDX --> DT
+    WGT --> DT
+    IDX --> SRV
+    WGT --> SRV
+    AI --> SRV
+    AI --> MCP
+    IDX --> MCP
+```
+
+<details>
+<summary><b>Структура данных на диске (<code>&lt;ARCHIVE_DIR&gt;</code> vs <code>&lt;LOCAL_CACHE_DIR&gt;</code>)</b></summary>
+
+```text
+<ARCHIVE_DIR>/                        # Синхронизируется через Filen / Syncthing
+├── manifest.json                     # Метаданные и версия схемы архива
+├── chats/<provider>_<id>.json        # Дерево сообщений (обновляет только импортёр)
+├── annotations/<provider>_<id>.json  # Теги, заметки, пины, ручные связи графа
+├── projects/<id>.json                # File-First контуры (project / sphere / state)
+├── passports/<chat_id>.json          # Структурированные паспорта чатов
+├── wiki/
+│   ├── INDEX.md                      # Компактная карта контуров, кластеров и мостов
+│   └── LOG.md                        # Журнал решений и правок
+├── assets/
+│   ├── media/<sha256>.<ext>          # Вложения и сгенерированные файлы (immutable)
+│   └── vendor/<sha256>.<ext>         # Локальный кэш CDN-зависимостей (immutable)
+└── widgets/<sha256>.html             # Автономные HTML/SVG/JS-виджеты (immutable)
+
+<LOCAL_CACHE_DIR>/                    # Строго локально (НЕ класть в облако)
+├── cache.sqlite                      # Индекс v7 (пересобирается с нуля из ARCHIVE_DIR)
+├── config.json                       # archive_dir, Bearer-токен, auth_enabled
+├── ai_config.json                    # Провайдеры LLM и эмбеддингов
+├── google_accounts.json              # Профили и сессии аккаунтов
+├── gemini_list_cursor.json           # Курсор инкрементальной синхронизации
+├── connectome-server.log             # Лог headless-сервера
+└── raw_archive/                      # Опциональные дампы .raw.json.zst
+```
+
+</details>
+
+---
+
+## Быстрый старт
+
+### Требования
+
+- **Rust** `1.85+` (edition `2024`)
+- **Node.js** + `npm` (для сборки UI и `bulk-cdp`)
+- Опционально: системный **Google Chrome / Chromium** для `bulk-cdp` и серверного CDP-логина
+
+### 1. Установка зависимостей и сборка UI
+
+> [!IMPORTANT]
+> Собирайте `apps/ui` **до** компиляции `connectome-server` — бинарник встраивает `apps/ui/dist` через `rust-embed`.
+
+```bash
+npm --prefix apps/ui install
+npm --prefix apps/ui run build
+```
+
+### 2. Headless веб-сервер (REST / SSE / PWA)
+
+```bash
+cargo run -p connectome-server -- \
+  --archive-dir ./.archive \
+  --cache-dir ./.local_cache
+```
+
+По умолчанию сервер слушает `http://127.0.0.1:8080` и автоматически включает авторизацию по Bearer-токену (токен генерируется и выводится в лог при запуске, сохраняется в `<LOCAL_CACHE_DIR>/config.json`). Для доверенной локальной среды можно передать `--no-auth`.
+
+### 3. Десктопное приложение (Tauri v2)
+
+```bash
+# Проверка компиляции
+cargo check -p connectome-desktop
+
+# Релизная сборка со встроенным UI
+cargo build --release -p connectome-desktop --features tauri/custom-protocol
+```
+
+### 4. Сборщик истории `bulk-cdp` (Playwright + Chrome CDP)
+
+```bash
+npm --prefix extractors/bulk-cdp install
+npm --prefix extractors/bulk-cdp run build
+
+# Инкрементальный сбор из открытого Chrome (--remote-debugging-port=9222)
+node extractors/bulk-cdp/dist/index.js \
+  --cdp-url http://127.0.0.1:9222 \
+  --provider gemini \
+  --out ./.archive \
+  --cache ./.local_cache
+
+# Интерактивный вход для серверного режима (gemini | chatgpt | deepseek | perplexity)
+node extractors/bulk-cdp/dist/index.js --login --provider gemini
+```
+
+Подробнее о режимах, чекпоинтах и дампе фикстур — в [extractors/bulk-cdp/README.md](./extractors/bulk-cdp/README.md).
+
+---
+
+## MCP-сервер
+
+Connectome работает как MCP-сервер (JSON-RPC 2.0) в двух режимах:
+
+- **Локально (`stdio`)** — бинарник `connectome-mcp` (логи строго в `stderr`, `stdout` — только протокол).
+- **Удалённо (`Streamable HTTP`)** — эндпоинт `POST /mcp` в `connectome-server` за Bearer-авторизацией.
+
+Оба режима по умолчанию запущены в **read-only**. Для включения инструментов записи передайте `--allow-write` (для `connectome-mcp`) или `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1` (для `connectome-server`).
+
+```json
+{
+  "mcpServers": {
+    "connectome": {
+      "command": "connectome-mcp",
+      "args": [
+        "--archive-dir", "/path/to/archive",
+        "--cache-dir", "/path/to/cache"
+      ]
+    }
+  }
+}
+```
+
+<details>
+<summary><b>Доступные инструменты (30), ресурсы (5) и промпты (3)</b></summary>
+
+**Чтение и поиск (16, включены всегда):**
+`search_chats`, `read_chat`, `list_tags`, `list_recent_chats`, `get_archive_stats`, `get_related_chats`, `get_graph_overview`, `list_projects`, `get_project`, `list_project_chats`, `list_inbox_chats`, `get_chat_project_context`, `list_all_passports`, `list_chats_needing_passport`, `get_wiki_index`, `sync_index`.
+
+**Запись и пересборка (14, только с `--allow-write`):**
+`add_tags`, `remove_tags`, `set_custom_title`, `append_note`, `add_manual_link`, `remove_manual_link`, `upsert_chat_passports`, `apply_project_plan`, `assign_chat_to_project`, `update_project`, `merge_projects`, `mark_chat_one_off`, `rebuild_graph`, `append_wiki_log`.
+
+**Ресурсы:**
+- `connectome://stats` — сводная статистика архива (`application/json`)
+- `connectome://projects` — все контуры (`project` / `sphere` / `state`)
+- `connectome://passports` — паспорта и фасеты чатов
+- `connectome://wiki/index` — индекс LLM Wiki (`text/markdown`)
+- `connectome://wiki/log` — журнал решений и правок (`text/markdown`)
+
+**Промпты:** `inbox_triage`, `project_synthesis`, `weekly_digest`.
+
+</details>
+
+---
+
+## Конфигурация
+
+| Переменная / флаг | Где используется | Назначение |
+| --- | --- | --- |
+| `CONNECTOME_ARCHIVE_DIR` / `--archive-dir` | `server`, `mcp` | Путь к File-First архиву (`<ARCHIVE_DIR>`) |
+| `CONNECTOME_CACHE_DIR` / `--cache-dir` | `server`, `mcp` | Путь к локальному кэшу (`<LOCAL_CACHE_DIR>`) |
+| `CONNECTOME_HOST` / `--host` | `server` | Адрес прослушивания (по умолчанию `127.0.0.1`) |
+| `CONNECTOME_PORT` / `--port` | `server` | Порт HTTP-сервера (по умолчанию `8080`) |
+| `CONNECTOME_TOKEN` | `server` | Фиксированный Bearer-токен (иначе генерируется автоматически) |
+| `--no-auth` | `server` | Отключить Bearer-авторизацию |
+| `CONNECTOME_MCP_ALLOW_WRITE` / `--mcp-allow-write` | `server` | Разрешить write-инструменты в `POST /mcp` (`1`, `true`, `yes`) |
+| `--allow-write` | `mcp` | Разрешить write-инструменты в `stdio`-режиме |
+| `CONNECTOME_CDP_URL` | `server`, `bulk-cdp` | URL запущенного Chrome DevTools Protocol |
+| `CONNECTOME_CHROME_PATH` | `server`, `bulk-cdp` | Явный путь к исполняемому файлу Chrome/Chromium |
+| `CONNECTOME_CDP_PROFILE_DIR` | `server`, `bulk-cdp` | Директория профиля браузера для CDP-логина |
+| `CONNECTOME_CDP_HELPER` | `server` | Явный путь к скрипту CDP-хелпера (`login.ts` → `dist/index.js`) |
+
+---
+
+## Структура репозитория
+
+| Путь | Пакет | Описание |
+| --- | --- | --- |
+| [`crates/core`](./crates/core) | `connectome-core` | Доменная модель (`ChatDocument`, `ChatAnnotation`, `Manifest`), атомарный I/O (`write_atomic`), парсеры, клиенты синхронизации, `AutoSync`, экспорт в Markdown и HTML |
+| [`crates/widgets`](./crates/widgets) | `connectome-widgets` | Vendor Harvester, HTML-рерайтер (`lol_html`), изолированный Axum-сервер виджетов (`127.0.0.1:0` + токен + CSP) |
+| [`crates/index`](./crates/index) | `connectome-index` | `cache.sqlite` v7, FTS5 (`ё → е`), `ArchiveWatcher` (debounce 500 мс), File-First синхронизация контуров, граф на `rayon`, векторные эмбеддинги, статистика и медиа |
+| [`crates/ai`](./crates/ai) | `connectome-ai` | Универсальный `LlmClient`, общий реестр инструментов для агента и MCP, LLM Wiki, RAG, пакетная разметка, Scoped Map-Reduce и пайплайн контуров |
+| [`crates/mcp`](./crates/mcp) | `connectome-mcp` | JSON-RPC 2.0 MCP-сервер (`stdio` и общий обработчик для `POST /mcp`) |
+| [`crates/server`](./crates/server) | `connectome-server` | Headless Axum REST/SSE сервер, `AutoSyncScheduler`, Bearer-авторизация, серверный CDP-логин, встроенный UI (`rust-embed`) |
+| [`apps/ui`](./apps/ui) | `connectome-ui` | React 19 + TypeScript + Vite + Sigma.js WebGL-граф, `BrainField`, двойной транспорт (`TauriApiClient` / `HttpApiClient`), PWA |
+| [`apps/desktop`](./apps/desktop) | `connectome-desktop` | Оболочка Tauri v2, протокол `archive-media://`, встроенное окно Gemini с тихим авто-сохранением и WebView-авторизацией |
+| [`extractors/bulk-cdp`](./extractors/bulk-cdp) | `@ai-archive/bulk-cdp` | TypeScript + Playwright сборщик истории по CDP с адаптерами Gemini, ChatGPT, DeepSeek, Perplexity и хелпером `--login` |
+
+---
+
+## Безопасность и надёжность
+
+- **Никакой телеметрии** — внешний трафик возникает только при явной синхронизации, скачивании вложений, работе Vendor Harvester и запросах к настроенным вами LLM API.
+- **Атомарная запись** — все изменения в архиве и конфигах выполняются через `.<name>.tmp` → `sync_all()` → `rename()`.
+- **Валидация путей** — относительные пути архива проверяются через `ArchiveStore::resolve_safe`.
+- **Изоляция виджетов** — `<iframe sandbox="allow-scripts allow-same-origin">` на отдельном локальном origin с `connect-src 'none'` и `X-Content-Type-Options: nosniff`.
+- **Детерминированное хеширование** — `content_hash` считается по каноническому представлению с `BTreeMap` без `updated_at`.
+- **Bearer-авторизация** — включена по умолчанию в `connectome-server` (с поддержкой `?token=` для `EventSource`, `<img>` и `<iframe>`).
+
+---
+
+## Разработка и проверка
+
+<details>
+<summary><b>Команды верификации перед завершением изменений</b></summary>
+
+```bash
+# UI
+npm --prefix apps/ui run typecheck && npm --prefix apps/ui run build
+
+# CDP-экстрактор
+npm --prefix extractors/bulk-cdp run typecheck
+npm --prefix extractors/bulk-cdp run build
+npm --prefix extractors/bulk-cdp test
+
+# Rust workspace (headless)
+cargo test --workspace --exclude connectome-desktop
+
+# Desktop (при изменениях в apps/desktop или общих крейтах)
+cargo check -p connectome-desktop
+```
+
+</details>
+
+---
+
+## Документация
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — подробная архитектура, спецификация модулей и статус реализации по фазам.
+- [AGENTS.md](./AGENTS.md) — команды, карта кода, инварианты и границы для разработчиков и AI-агентов.
+- [crates/index/schema.sql](./crates/index/schema.sql) — SQL-схема индекса `cache.sqlite` v7 (FTS5, граф, проекты, паспорта, векторы).
+- [extractors/bulk-cdp/README.md](./extractors/bulk-cdp/README.md) — документация по CDP-экстрактору и выгрузке тест-фикстур.
+
+---
+
+<div align="center">
+  <sub>Распространяется под лицензией MIT • Сделано для локального владения своими знаниями</sub>
+</div>
