@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FileUp, FolderOpen, RefreshCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppConfig, ChatDocument } from "../api/types";
@@ -23,6 +23,18 @@ export function SettingsModal({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canClose, onClose]);
 
   const handlePickArchiveDir = async () => {
     setError(null);
@@ -82,7 +94,12 @@ export function SettingsModal({
   };
 
   return (
-    <div className="modal-backdrop">
+    <div
+      className="modal-backdrop"
+      onClick={(e) => {
+        if (canClose && e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="modal-panel">
         <div className="modal-header">
           <h2>Настройки и архив</h2>

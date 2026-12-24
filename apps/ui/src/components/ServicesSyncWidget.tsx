@@ -121,7 +121,13 @@ export function ServicesSyncWidget({
                 >
                   {desc?.label ?? acc.provider}
                 </span>
-                <span>{acc.label === desc?.label ? acc.source : acc.label}</span>
+                <span>
+                  {acc.label === desc?.label
+                    ? acc.source
+                    : desc && acc.label.startsWith(`${desc.label} (`) && acc.label.endsWith(")")
+                      ? acc.label.slice(desc.label.length + 2, -1)
+                      : acc.label}
+                </span>
               </button>
             );
           })}
@@ -306,7 +312,7 @@ export function ServicesSyncWidget({
               onChange={(e) =>
                 void updateAutoSync({ interval_minutes: Number(e.target.value) })
               }
-              style={{ fontSize: 12, padding: "2px 6px", borderRadius: 6 }}
+              style={{ fontSize: 12, padding: "4px 28px 4px 10px", borderRadius: 6 }}
             >
               <option value={5}>Каждые 5 мин</option>
               <option value={15}>Каждые 15 мин</option>

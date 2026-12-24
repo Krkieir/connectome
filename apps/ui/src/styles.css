@@ -477,6 +477,13 @@ html, body, #root {
   border: none;
   border-bottom: 1px solid var(--gem-sys-color--outline-variant);
   vertical-align: top;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.markdown-body th:first-child,
+.markdown-body td:first-child {
+  min-width: 120px;
 }
 
 .markdown-body th {
@@ -2569,11 +2576,11 @@ select optgroup {
   top: calc(100% + 8px);
   right: 0;
   z-index: 80;
-  width: 310px;
+  width: 340px;
   background: var(--gem-surface-1, #1e1f20);
   border: 1px solid var(--gem-border, rgba(255, 255, 255, 0.15));
   border-radius: 14px;
-  padding: 12px;
+  padding: 14px 16px;
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.42);
 }
 
@@ -4286,23 +4293,31 @@ select optgroup {
 
 .services-tab-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 4px;
   border-bottom: 1px solid var(--gem-sys-color--outline-variant);
   padding-bottom: 8px;
+}
+
+.services-tab-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .services-tab-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 5px;
+  padding: 6px 10px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -4952,6 +4967,9 @@ select optgroup {
 
 .proj-info-section {
   align-items: flex-start;
+  padding-bottom: 8px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
 }
 
 .proj-info-val {
