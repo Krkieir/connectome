@@ -53,6 +53,8 @@ import type {
   ChatDocument,
   ChatGptAuthStatus,
   ChatSummaryItem,
+  CliAgentId,
+  CliAgentsView,
   GeminiAuthStatus,
   GeminiPaneRequest,
   GeminiSyncProgress,
@@ -73,6 +75,7 @@ import {
 import { ChatInfoPopover } from "./components/ChatInfoPopover";
 import { SearchModal } from "./components/SearchModal";
 import { SyncProgressPanel } from "./components/SyncProgressPanel";
+import { CliAgentBar } from "./components/CliAgentBar";
 import { ChatPill } from "./components/ChatPill";
 import { ChatView } from "./components/ChatView";
 import { GeminiPane } from "./components/GeminiPane";
@@ -139,6 +142,10 @@ export function App() {
   const [aiHomeMode, setAiHomeMode] = useState<
     "auto" | "rag" | "synthesize" | "batch_tag"
   >("auto");
+  /** CLI agent that answers instead of the built-in AI; `null` means the built-in one. */
+  const [cliAgent, setCliAgent] = useState<CliAgentId | null>(null);
+  const [cliModel, setCliModel] = useState("");
+  const [cliView, setCliView] = useState<CliAgentsView | null>(null);
   const [aiScopeTag, setAiScopeTag] = useState("");
   const [aiOnlyUser, setAiOnlyUser] = useState(false);
   const [aiTargetTag, setAiTargetTag] = useState("");
@@ -488,16 +495,86 @@ export function App() {
     }
   };
 
+  const refreshCliAgents = useCallback(async () => {
+    setCliView(await client.getCliAgents());
+  }, [client]);
+
+  useEffect(() => {
+    // Without a server token the agents are off, so there is nothing to offer.
+    refreshCliAgents().catch(() => setCliView(null));
+  }, [refreshCliAgents]);
+
+  const cliStatus = cliView?.agents.find((a) => a.id === cliAgent) ?? null;
+  const cliInUse = cliStatus !== null && (!activeChatData || chatComposerMode === "ai");
+
+  const chooseEngine = (value: string) => {
+    setCliModel("");
+    setCliAgent((cliView?.agents.find((a) => `cli:${a.id}` === value)?.id) ?? null);
+  };
+
+  const cliEngineOptions = cliView && (
+    <optgroup label="CLI на компьютере">
+      {cliView.agents.map((a) => (
+        <option key={a.id} value={`cli:${a.id}`}>
+          {a.label}
+          {!a.installed ? " (не установлен)" : !a.logged_in ? " (нужен вход)" : ""}
+        </option>
+      ))}
+    </optgroup>
+  );
+
+  const cliModelSelect = cliStatus && cliStatus.models.length > 0 && (
+    <select
+      className="gem-composer-pill-select"
+      value={cliModel}
+      onChange={(e) => setCliModel(e.target.value)}
+      title={`Модель ${cliStatus.label}`}
+    >
+      <option value="">Модель по умолчанию</option>
+      {cliStatus.models.map((m) => (
+        <option key={m} value={m}>
+          {m}
+        </option>
+      ))}
+    </select>
+  );
+
   const handleComposerSubmit = async () => {
     const text = composerText.trim();
     if (!text) return;
+    if (cliInUse && !(cliStatus.installed && cliStatus.logged_in)) {
+      showComposerNotice(
+        cliStatus.installed ? `Сначала войдите в ${cliStatus.label}` : `Сначала установите ${cliStatus.label}`,
+      );
+      return;
+    }
 
     if (activeChatData) {
       if (chatComposerMode === "ai") {
         if (aiContinueBusy) return;
         setAiContinueBusy(true);
-        showComposerNotice("Генерация ответа AI...");
+        showComposerNotice(
+          cliStatus ? `${cliStatus.label} отвечает...` : "Генерация ответа AI...",
+        );
         try {
+          if (cliStatus) {
+            const res = await client.cliAgentChat({
+              agent: cliStatus.id,
+              message: text,
+              model: cliModel || null,
+              chat_id: activeChatData.chat.id,
+              target_node_id: currentBranchLeafId,
+            });
+            setComposerText("");
+            void refreshLists();
+            await openChat(res.chat_id);
+            showComposerNotice(
+              res.forked_from
+                ? `Чат форкнут в Connectome, ответил ${cliStatus.label}`
+                : `Ответ ${cliStatus.label} сохранён в чат`,
+            );
+            return;
+          }
           const isForked =
             typeof activeChatData.chat.metadata === "object" &&
             activeChatData.chat.metadata !== null &&
@@ -573,7 +650,7 @@ export function App() {
     }
 
     if (aiStreaming) return;
-    if (aiHomeMode === "batch_tag") {
+    if (!cliStatus && aiHomeMode === "batch_tag") {
       const tag = aiTargetTag.trim();
       if (!tag) {
         showComposerNotice("Укажите целевой #тег рядом со строкой ввода");
@@ -618,7 +695,7 @@ export function App() {
     }));
 
     setAiBatchTag(null);
-    setAiStatusText(null);
+    setAiStatusText(cliStatus ? `${cliStatus.label} отвечает...` : null);
     setAiTurns((prev) => [
       ...prev,
       { id: userTurnId, role: "user", content: text },
@@ -636,7 +713,26 @@ export function App() {
         );
       };
 
-      if (aiHomeMode === "auto") {
+      if (cliStatus) {
+        const res = await client.cliAgentChat(
+          {
+            agent: cliStatus.id,
+            message: text,
+            model: cliModel || null,
+            chat_id: aiSessionChatId,
+          },
+          onDelta,
+        );
+        setAiTurns((prev) =>
+          prev.map((t) =>
+            t.id === assistantTurnId
+              ? { ...t, content: res.assistant_content, model: res.model }
+              : t,
+          ),
+        );
+        setAiSessionChatId(res.chat_id);
+        void refreshLists();
+      } else if (aiHomeMode === "auto") {
         const res = await client.aiAgent(
           {
             message: text,
@@ -2149,13 +2245,25 @@ export function App() {
                 </div>
               )}
 
+              {cliInUse && !(cliStatus.installed && cliStatus.logged_in) && cliView && (
+                <CliAgentBar
+                  key={cliStatus.id}
+                  client={client}
+                  view={cliView}
+                  agent={cliStatus}
+                  onRefresh={refreshCliAgents}
+                />
+              )}
+
               <div className="gem-composer-capsule">
                 <textarea
                   className="gem-composer-textarea"
                   rows={1}
                   value={composerText}
                   placeholder={
-                    activeChatData
+                    cliInUse
+                      ? `Сообщение для ${cliStatus.label}...`
+                      : activeChatData
                       ? chatComposerMode === "ai"
                         ? activeChatData.chat.provider === "connectome"
                           ? "Продолжите переписку с AI..."
@@ -2208,6 +2316,18 @@ export function App() {
                               : "Заметка"}
                           </span>
                         </button>
+                        {chatComposerMode === "ai" && cliView && (
+                          <select
+                            className="gem-composer-pill-select"
+                            value={cliStatus ? `cli:${cliStatus.id}` : ""}
+                            onChange={(e) => chooseEngine(e.target.value)}
+                            title="Кто отвечает"
+                          >
+                            <option value="">Модель из настроек</option>
+                            {cliEngineOptions}
+                          </select>
+                        )}
+                        {chatComposerMode === "ai" && cliModelSelect}
                         {geminiChatId(activeChatData.chat) && (
                           <button
                             type="button"
@@ -2228,24 +2348,29 @@ export function App() {
                       <>
                         <select
                           className="gem-composer-pill-select"
-                          value={aiHomeMode}
-                          onChange={(e) =>
+                          value={cliStatus ? `cli:${cliStatus.id}` : aiHomeMode}
+                          onChange={(e) => {
+                            chooseEngine(e.target.value);
+                            if (e.target.value.startsWith("cli:")) return;
                             setAiHomeMode(
                               e.target.value as
                                 | "auto"
                                 | "rag"
                                 | "synthesize"
                                 | "batch_tag",
-                            )
-                          }
+                            );
+                          }}
                         >
                           <option value="auto">Агент (Авто)</option>
                           <option value="rag">Быстрый поиск (RAG)</option>
                           <option value="synthesize">Синтез (Map-Reduce)</option>
                           <option value="batch_tag">Тегировать по теме</option>
+                          {cliEngineOptions}
                         </select>
 
-                        {aiHomeMode === "batch_tag" ? (
+                        {cliStatus ? (
+                          cliModelSelect
+                        ) : aiHomeMode === "batch_tag" ? (
                           <input
                             className="gem-composer-pill-input"
                             value={aiTargetTag}

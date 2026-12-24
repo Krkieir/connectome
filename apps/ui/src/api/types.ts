@@ -703,6 +703,35 @@ export interface ContinueChatResponse {
   model: string;
 }
 
+export type CliAgentId = "antigravity" | "codex" | "claude_code";
+
+export interface CliAgentStatus {
+  id: CliAgentId;
+  label: string;
+  installed: boolean;
+  version: string | null;
+  logged_in: boolean;
+  /** Empty when the agent has no way to list its models. */
+  models: string[];
+  install_command: string;
+  login_command: string;
+}
+
+export interface CliAgentsView {
+  /** Installing and signing in are available (desktop app only). */
+  can_manage: boolean;
+  can_install: boolean;
+  agents: CliAgentStatus[];
+}
+
+export interface CliChatRequest {
+  agent: CliAgentId;
+  message: string;
+  model?: string | null;
+  chat_id?: string | null;
+  target_node_id?: string | null;
+}
+
 export interface EmbeddingStatus {
   model_name: string;
   embedded_chats: number;

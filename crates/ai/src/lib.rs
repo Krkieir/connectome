@@ -1,4 +1,5 @@
 pub mod auto_process;
+pub mod cli_agents;
 pub mod client;
 pub mod config;
 pub mod error;
@@ -9,6 +10,10 @@ pub mod tools;
 pub mod wiki;
 
 pub use auto_process::{AutoProcessReport, process_synced_chats};
+pub use cli_agents::{
+    CliAgent, CliAgentStatus, CliAgentsView, CliChatRequest, cli_agent_chat, install_cli_agent,
+    list_cli_agents, open_cli_agent_login,
+};
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
     AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, EmbeddingConfig,

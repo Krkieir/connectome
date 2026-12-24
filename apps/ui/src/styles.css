@@ -5011,3 +5011,30 @@ select optgroup {
   flex: 1;
   min-width: 0;
 }
+
+.cli-agent-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 16px;
+  background: var(--gem-sys-color--surface);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 12px;
+}
+
+.cli-agent-bar-text {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cli-agent-bar-error {
+  color: var(--gem-sys-color--error, #f2b8b5);
+}

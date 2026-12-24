@@ -14,6 +14,9 @@ pub enum AiError {
     #[error("AI configuration error: {0}")]
     Config(String),
 
+    #[error("{0}")]
+    Agent(String),
+
     #[error("LLM provider error ({status}): {message}")]
     Provider { status: u16, message: String },
 

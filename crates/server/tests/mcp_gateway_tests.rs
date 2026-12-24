@@ -199,3 +199,22 @@ async fn gateway_is_off_without_authentication() {
     let (st, _) = send(&app, "POST", "/api/v1/mcp/servers/mock/probe", json!({}), false).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn cli_agents_need_authentication_and_reject_unknown_ids() {
+    let chat = json!({ "agent": "codex", "message": "hi" });
+    let (open, _) = state("cli_noauth", true).await;
+    let app = build_router(open);
+    let (st, _) = send(&app, "GET", "/api/v1/ai/cli", Value::Null, false).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = send(&app, "POST", "/api/v1/ai/cli/chat", chat, false).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (closed, _) = state("cli_auth", false).await;
+    let app = build_router(closed);
+    let bad = json!({ "agent": "calc.exe", "message": "hi" });
+    let (st, _) = send(&app, "POST", "/api/v1/ai/cli/chat", bad, false).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, _) = send(&app, "POST", "/api/v1/ai/cli/install", json!({}), false).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}

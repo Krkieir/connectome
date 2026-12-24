@@ -16,6 +16,7 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 
 use client::McpClient;
+pub(crate) use client::resolve_command;
 pub use config::{McpGatewayConfig, McpServerConfig, McpTransport, SECRET_MASK};
 
 /// Set for spawned servers. A `connectome-mcp` that sees it runs without a gateway, otherwise a

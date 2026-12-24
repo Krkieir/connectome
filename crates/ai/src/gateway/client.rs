@@ -336,7 +336,7 @@ async fn read_stdout(
 
 /// `CreateProcess` only finds `.exe` files, while `npx`, `uvx` wrappers etc. are `.cmd` shims.
 /// Rust escapes arguments for `.cmd`/`.bat` safely once the full path is known.
-fn resolve_command(command: &str, path_var: Option<&std::ffi::OsStr>) -> PathBuf {
+pub(crate) fn resolve_command(command: &str, path_var: Option<&std::ffi::OsStr>) -> PathBuf {
     let direct = PathBuf::from(command);
     if !cfg!(windows) || direct.extension().is_some() {
         return direct;

@@ -6,6 +6,10 @@ import type {
   AgentRequest,
   AgentResponse,
   AiConfig,
+  CliAgentId,
+  CliAgentStatus,
+  CliAgentsView,
+  CliChatRequest,
   McpGatewayConfig,
   McpGatewayView,
   McpToolInfo,
@@ -187,6 +191,14 @@ export interface ApiClient {
   saveMcpServers(config: McpGatewayConfig): Promise<McpGatewayView>;
   probeMcpServer(id: string): Promise<McpToolInfo[]>;
   listAiModels(profile: AiProviderProfile): Promise<string[]>;
+  getCliAgents(): Promise<CliAgentsView>;
+  installCliAgent(agent: CliAgentId): Promise<CliAgentStatus>;
+  /** Opens the agent's own sign-in in a console window. */
+  loginCliAgent(agent: CliAgentId): Promise<void>;
+  cliAgentChat(
+    req: CliChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse>;
   aiAgent(
     req: AgentRequest,
     onDelta?: (delta: string) => void,
@@ -746,6 +758,32 @@ export class TauriApiClient implements ApiClient {
 
   listAiModels(profile: AiProviderProfile): Promise<string[]> {
     return invoke<string[]>("list_ai_models", { profile });
+  }
+
+  getCliAgents(): Promise<CliAgentsView> {
+    return invoke<CliAgentsView>("get_cli_agents");
+  }
+
+  installCliAgent(agent: CliAgentId): Promise<CliAgentStatus> {
+    return invoke<CliAgentStatus>("install_cli_agent", { agent });
+  }
+
+  loginCliAgent(agent: CliAgentId): Promise<void> {
+    return invoke<void>("login_cli_agent", { agent });
+  }
+
+  async cliAgentChat(
+    req: CliChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse> {
+    const unlisten = onDelta
+      ? await listen<string>("ai-stream-delta", (e) => onDelta(e.payload))
+      : null;
+    try {
+      return await invoke<ContinueChatResponse>("cli_agent_chat", { req });
+    } finally {
+      unlisten?.();
+    }
   }
 
   async aiAgent(
@@ -1626,6 +1664,25 @@ export class HttpApiClient implements ApiClient {
       method: "POST",
       body: JSON.stringify({ profile }),
     });
+  }
+
+  getCliAgents(): Promise<CliAgentsView> {
+    return this.request<CliAgentsView>("/api/v1/ai/cli");
+  }
+
+  installCliAgent(): Promise<CliAgentStatus> {
+    return Promise.reject(new Error("Установка доступна только в десктопном приложении"));
+  }
+
+  loginCliAgent(): Promise<void> {
+    return Promise.reject(new Error("Вход доступен только в десктопном приложении"));
+  }
+
+  cliAgentChat(
+    req: CliChatRequest,
+    onDelta?: (delta: string) => void,
+  ): Promise<ContinueChatResponse> {
+    return this.postSse<ContinueChatResponse>("/api/v1/ai/cli/chat", req, onDelta);
   }
 
   aiAgent(

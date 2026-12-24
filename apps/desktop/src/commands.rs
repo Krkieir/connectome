@@ -2116,6 +2116,44 @@ pub async fn probe_mcp_server(
 }
 
 #[tauri::command]
+pub async fn get_cli_agents() -> Result<connectome_ai::CliAgentsView, String> {
+    Ok(connectome_ai::list_cli_agents(true).await)
+}
+
+#[tauri::command]
+pub async fn install_cli_agent(
+    agent: connectome_ai::CliAgent,
+) -> Result<connectome_ai::CliAgentStatus, String> {
+    connectome_ai::install_cli_agent(agent).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn login_cli_agent(agent: connectome_ai::CliAgent) -> Result<(), String> {
+    connectome_ai::open_cli_agent_login(agent).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cli_agent_chat(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    req: connectome_ai::CliChatRequest,
+) -> Result<connectome_ai::ContinueChatResponse, String> {
+    let (workspace, store, db) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (rt.local_cache_dir.join("cli_workspace"), store, rt.db.clone())
+    };
+    connectome_ai::cli_agent_chat(&store, &db, &workspace, &req, |delta| {
+        let _ = app.emit("ai-stream-delta", delta);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn ai_agent(
     state: State<'_, AppState>,
     app: AppHandle,

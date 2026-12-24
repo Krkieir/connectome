@@ -997,6 +997,66 @@ where
     })
 }
 
+/// Appends a finished exchange to a chat: forks chats of other providers, creates one without `chat_id`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_exchange(
+    store: &ArchiveStore,
+    db: &IndexDb,
+    chat_id: Option<&str>,
+    target_node_id: Option<&str>,
+    user_message: &str,
+    assistant_message: String,
+    model: String,
+    metadata: Value,
+) -> Result<ContinueChatResponse, AiError> {
+    let (mut doc, forked_from) = match chat_id {
+        None => {
+            let title = derive_chat_title(user_message);
+            (ChatDocument::new_connectome(title, Some(model.clone()))?, None)
+        }
+        Some(id) => {
+            let path = store.resolve_safe(&format!("chats/{id}.json"))?;
+            let src: ChatDocument = serde_json::from_slice(&fs::read(path)?)?;
+            if src.provider == Provider::Connectome {
+                (src, None)
+            } else {
+                let (forked, edge) = fork_chat(&src, target_node_id, None)?;
+                let mut ann = load_or_default_annotation(store, &forked.id)?;
+                ann.manual_links.push(edge);
+                ann.updated_at = Utc::now();
+                save_annotation(store, &forked.id, &ann)?;
+                (forked, Some(src.id))
+            }
+        }
+    };
+    let user_node_id = doc.append_message(
+        target_node_id,
+        Role::User,
+        user_message.to_string(),
+        None,
+        Value::Null,
+    )?;
+    let assistant_node_id = doc.append_message(
+        Some(&user_node_id),
+        Role::Assistant,
+        assistant_message.clone(),
+        None,
+        metadata,
+    )?;
+    doc.model = Some(model.clone());
+    let out_path = store.resolve_safe(&format!("chats/{}.json", doc.id))?;
+    write_atomic(&out_path, &serde_json::to_vec_pretty(&doc)?)?;
+    sync_from_archive(db, store)?;
+    Ok(ContinueChatResponse {
+        chat_id: doc.id,
+        forked_from,
+        user_node_id,
+        assistant_node_id,
+        assistant_content: assistant_message,
+        model,
+    })
+}
+
 async fn retrieve_hits_for_scope(
     config: &AiConfig,
     db: &IndexDb,

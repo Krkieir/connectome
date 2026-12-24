@@ -10,8 +10,9 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use chrono::Utc;
 use connectome_ai::{
     AgentRequest, AiConfig, AiProviderProfile, AskRequest, BatchTagApplyRequest, BatchTagCandidate,
-    BatchTagPreviewRequest, ChatActionRequest, ChatActionResponse, ContinueChatRequest, LlmClient,
-    SynthesizeRequest, agent_turn, apply_batch_tag, ask_archive, continue_connectome_chat,
+    BatchTagPreviewRequest, ChatActionRequest, ChatActionResponse, CliAgentsView, CliChatRequest,
+    ContinueChatRequest, LlmClient, SynthesizeRequest, agent_turn, apply_batch_tag, ask_archive,
+    cli_agent_chat, continue_connectome_chat, list_cli_agents,
     persist_connectome_exchange_auto_title, preview_batch_tag, rebuild_embeddings, run_chat_action,
     synthesize_scope,
 };
@@ -139,6 +140,60 @@ pub async fn ai_agent_sse(
                 let _ = tx.send(Ok(Event::default().event("error").data(payload))).await;
             }
         }
+    });
+
+    let stream = async_stream_from_rx(rx);
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+}
+
+/// CLI agents use the accounts signed in on this computer. CORS is permissive, so without a token
+/// any web page could spend them.
+fn require_auth_for_cli(
+    state: &AppState,
+) -> Result<(), (StatusCode, Json<crate::routes::api::ApiErrorBody>)> {
+    if state.auth_token.is_some() {
+        Ok(())
+    } else {
+        Err(api_err(
+            StatusCode::FORBIDDEN,
+            "CLI agents are disabled while the server runs without authentication",
+        ))
+    }
+}
+
+/// Installing and signing in need the computer itself, so only the desktop app offers them.
+pub async fn get_cli_agents(State(state): State<AppState>) -> ApiResult<CliAgentsView> {
+    require_auth_for_cli(&state)?;
+    Ok(Json(list_cli_agents(false).await))
+}
+
+pub async fn cli_agent_chat_sse(
+    State(state): State<AppState>,
+    Json(req): Json<CliChatRequest>,
+) -> Result<
+    Sse<impl Stream<Item = Result<Event, Infallible>>>,
+    (StatusCode, Json<crate::routes::api::ApiErrorBody>),
+> {
+    require_auth_for_cli(&state)?;
+    let (store, db) = require_store_and_db(&state).await?;
+    let workspace = state.runtime.read().await.local_cache_dir.join("cli_workspace");
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
+
+    tokio::spawn(async move {
+        let tx_delta = tx.clone();
+        let chat = cli_agent_chat(&store, &db, &workspace, &req, |delta| {
+            let payload = serde_json::json!({ "delta": delta }).to_string();
+            let _ = tx_delta.try_send(Ok(Event::default().event("delta").data(payload)));
+        });
+        let event = match chat.await {
+            Ok(resp) => serde_json::to_string(&resp)
+                .map(|json| Event::default().event("done").data(json))
+                .unwrap_or_default(),
+            Err(err) => Event::default()
+                .event("error")
+                .data(serde_json::json!({ "error": err.to_string() }).to_string()),
+        };
+        let _ = tx.send(Ok(event)).await;
     });
 
     let stream = async_stream_from_rx(rx);

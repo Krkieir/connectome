@@ -212,6 +212,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/ai/config", get(ai::get_ai_config).post(ai::save_ai_config))
         .route("/ai/models", post(ai::list_ai_models))
         .route("/ai/agent", post(ai::ai_agent_sse))
+        .route("/ai/cli", get(ai::get_cli_agents))
+        .route("/ai/cli/chat", post(ai::cli_agent_chat_sse))
         .route("/ai/ask", post(ai::ai_ask_sse))
         .route("/ai/synthesize", post(ai::ai_synthesize_sse))
         .route("/ai/batch-tag/preview", post(ai::ai_batch_tag_preview))
