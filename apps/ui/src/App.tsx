@@ -970,6 +970,30 @@ export function App() {
     }
   };
 
+  /** Sources outside the Gemini pipeline: Antigravity, DeepSeek, Perplexity. */
+  const handleSyncProvider = async (provider: string, fullResync = false) => {
+    setSyncMenuOpen(false);
+    setSyncProviderSubmenu(null);
+    if (!config?.archive_dir) {
+      setShowSettings(true);
+      return;
+    }
+    if (syncing) {
+      await client.cancelProviderSync(provider).catch(() => {});
+      return;
+    }
+    setErrorMsg(null);
+    setSyncProgress(null);
+    setSyncing(true);
+    try {
+      // Progress and completion arrive through onSyncProgress.
+      await client.startProviderSync(provider, fullResync);
+    } catch (err) {
+      setSyncing(false);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleSyncButton = async (
     source: SyncSource = "all",
     mode: SyncMode = "smart",
@@ -996,6 +1020,13 @@ export function App() {
       return;
     }
     if (!auth?.authenticated) {
+      if (
+        source === "all" &&
+        providersSnapshot.accounts.some((a) => a.provider === "antigravity")
+      ) {
+        await handleSyncProvider("antigravity", mode === "full");
+        return;
+      }
       setShowSettings(true);
       return;
     }
@@ -1326,6 +1357,8 @@ export function App() {
                               onClick={() => {
                                 if (prov.id === "chatgpt") {
                                   void handleSyncChatGpt(false);
+                                } else if (prov.id !== "gemini") {
+                                  void handleSyncProvider(prov.id);
                                 } else {
                                   void handleSyncButton(
                                     src.id as SyncSource,

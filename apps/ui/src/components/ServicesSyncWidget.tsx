@@ -24,6 +24,7 @@ export function ServicesSyncWidget({
   const [activeTab, setActiveTab] = useState<string>("gemini");
   const [autoSync, setAutoSync] = useState<AutoSyncStatus | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const refreshSummary = async () => {
     try {
@@ -76,6 +77,19 @@ export function ServicesSyncWidget({
       // Ignore error
     } finally {
       setAutoBusy(false);
+    }
+  };
+
+  const handleAntigravityImport = async (full: boolean) => {
+    setAutoBusy(true);
+    setImportError(null);
+    try {
+      await client.startProviderSync("antigravity", full);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoBusy(false);
+      handleFinished();
     }
   };
 
@@ -192,15 +206,7 @@ export function ServicesSyncWidget({
                 type="button"
                 className="btn-primary"
                 disabled={!archiveReady || autoBusy}
-                onClick={() => {
-                  setAutoBusy(true);
-                  void client
-                    .startProviderSync("antigravity", false)
-                    .finally(() => {
-                      setAutoBusy(false);
-                      handleFinished();
-                    });
-                }}
+                onClick={() => void handleAntigravityImport(false)}
               >
                 <RefreshCw size={14} />
                 <span>Импорт изменений</span>
@@ -209,19 +215,12 @@ export function ServicesSyncWidget({
                 type="button"
                 className="btn-secondary"
                 disabled={!archiveReady || autoBusy}
-                onClick={() => {
-                  setAutoBusy(true);
-                  void client
-                    .startProviderSync("antigravity", true)
-                    .finally(() => {
-                      setAutoBusy(false);
-                      handleFinished();
-                    });
-                }}
+                onClick={() => void handleAntigravityImport(true)}
               >
                 <span>Полный переимпорт</span>
               </button>
             </div>
+            {importError && <div className="error-banner">{importError}</div>}
           </div>
         )}
 

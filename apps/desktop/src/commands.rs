@@ -1249,6 +1249,20 @@ async fn run_desktop_unified_sync(
         .into_keys()
         .collect();
 
+    // Local and fast, so it runs before the network sources. Indexes its own changes.
+    if sync_all && let Some(ag_dir) = connectome_core::default_antigravity_dir() {
+        let ag =
+            run_desktop_antigravity_sync(&app, &db, &store, ag_dir, mode == SyncMode::Full).await;
+        counters.imported += ag.imported;
+        counters.updated += ag.updated;
+        counters.skipped += ag.skipped;
+        counters.errors += ag.errors;
+        counters.total_chats += ag.total;
+        if let Some(err) = ag.last_error {
+            counters.last_error = Some(format!("Antigravity: {err}"));
+        }
+    }
+
     if run_gemini {
         for (idx, account) in accounts.iter_mut().enumerate() {
             if state.sync_cancel.load(Ordering::Relaxed) {
