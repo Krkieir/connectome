@@ -138,7 +138,7 @@ connectome/
 
 ## 4. `crates/ai` — LLM-слой и пайплайн проектов
 - `client.rs`: универсальный `LlmClient` (OpenAI-compatible / Anthropic / Gemini с поддержкой SSE-стриминга).
-- `config.rs`: конфигурация провайдеров и моделей (`ai_config.json`).
+- `config.rs`: провайдеры, которых добавил пользователь (совместимые с OpenAI, Anthropic или Gemini), их модели и роли моделей (`ai_config.json`). Встроенных моделей нет; модель для одного запроса задаёт `ModelChoice`.
 - `pipelines.rs`: RAG-поиск и ответы (`/ai/ask`), автономный агент (`/ai/agent`), пакетная разметка тегами (preview/apply), синтез по выборке (Scoped Map-Reduce), действия над чатом, форки и продолжение диалога (`continue_connectome_chat`).
 - `projects_pipeline.rs`: пайплайн извлечения паспортов чатов, маршрутизации и синтеза многослойных проектов/контуров v7 (`project` / `sphere` / `state`).
 

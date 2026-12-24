@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    AiConfig, AiError, ChatMessage, EmbeddingConfig, LlmClient, LlmRequest, McpGateway,
+    AiConfig, AiError, ChatMessage, EmbeddingConfig, LlmClient, LlmRequest, McpGateway, ModelChoice,
     gateway::tool_result_to_text,
 };
 
@@ -64,6 +64,9 @@ pub struct AskRequest {
     pub only_user_messages: bool,
     #[serde(default = "default_max_context_chats")]
     pub max_context_chats: usize,
+    /// Answers instead of the model from the settings.
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
 }
 
 fn default_true() -> bool {
@@ -90,6 +93,9 @@ pub struct BatchTagPreviewRequest {
     pub target_tag: String,
     #[serde(default = "default_max_candidates")]
     pub max_candidates: usize,
+    /// Answers instead of the model from the settings.
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
 }
 
 fn default_max_candidates() -> usize {
@@ -125,6 +131,9 @@ pub struct SynthesizeRequest {
     pub query_hint: Option<String>,
     #[serde(default = "default_max_synthesize_chats")]
     pub max_chats: usize,
+    /// Answers instead of the model from the settings.
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
 }
 
 fn default_max_synthesize_chats() -> usize {
@@ -177,6 +186,9 @@ pub struct ContinueChatRequest {
     pub user_message: String,
     #[serde(default)]
     pub new_title: Option<String>,
+    /// Answers instead of the model from the settings.
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1351,6 +1363,9 @@ pub struct AgentRequest {
     pub history: Vec<ChatMessage>,
     #[serde(default)]
     pub only_user_messages: bool,
+    /// Answers instead of the model from the settings.
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1543,6 +1558,7 @@ where
                         topic: topic.clone(),
                         target_tag: target_tag.clone(),
                         max_candidates: 50,
+                        model: None,
                     },
                 )
                 .await?;
@@ -1634,6 +1650,7 @@ where
                         scope,
                         query_hint,
                         max_chats: 40,
+                        model: None,
                     },
                     on_delta,
                 )

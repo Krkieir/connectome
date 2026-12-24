@@ -530,8 +530,15 @@ export interface AiProviderProfile {
   kind: AiProviderKind;
   base_url: string;
   api_key?: string | null;
+  /** Models of this provider the user picked for Connectome. */
+  models: string[];
+  /** One of `models`, or empty. */
   default_model: string;
-  embedding_model?: string | null;
+}
+
+export interface ModelChoice {
+  profile_id: string;
+  model: string;
 }
 
 export type EmbeddingConfig =
@@ -613,6 +620,8 @@ export interface AskRequest {
   history?: AiChatMessage[];
   only_user_messages?: boolean;
   max_context_chats?: number;
+  /** Answers instead of the main model from the settings. */
+  model?: ModelChoice | null;
 }
 
 export interface VerifiedCitation {
@@ -638,12 +647,16 @@ export interface SynthesizeRequest {
   scope?: AskScope;
   query_hint?: string | null;
   max_chats?: number;
+  /** Answers instead of the main model from the settings. */
+  model?: ModelChoice | null;
 }
 
 export interface BatchTagPreviewRequest {
   topic: string;
   target_tag: string;
   max_candidates?: number;
+  /** Answers instead of the main model from the settings. */
+  model?: ModelChoice | null;
 }
 
 export interface BatchTagCandidate {
@@ -693,6 +706,8 @@ export interface ContinueChatRequest {
   target_node_id?: string | null;
   user_message: string;
   new_title?: string | null;
+  /** Answers instead of the main model from the settings. */
+  model?: ModelChoice | null;
 }
 
 export interface ContinueChatResponse {
@@ -747,6 +762,8 @@ export interface AgentRequest {
   scope?: AskScope;
   history?: AiChatMessage[];
   only_user_messages?: boolean;
+  /** Answers instead of the main model from the settings. */
+  model?: ModelChoice | null;
 }
 
 export type AgentResultKind =

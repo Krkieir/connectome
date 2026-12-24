@@ -29,6 +29,7 @@ import {
 } from "./api/client";
 import type {
   AccountHealthStatus,
+  AiConfig,
   AppConfig,
   AskScope,
   AutoSyncStatus,
@@ -45,7 +46,13 @@ import type {
   ProvidersSnapshot,
   TagCount,
 } from "./api/types";
-import { agentChoices, GEMINI_LIMIT, GEMINI_LIMIT_DETAILS } from "./components/agents";
+import {
+  agentChoices,
+  defaultAgent,
+  GEMINI_LIMIT,
+  GEMINI_LIMIT_DETAILS,
+  modelOf,
+} from "./components/agents";
 import { AiHomeSessionView, type AiSessionTurn } from "./components/AiHomeSessionView";
 import { type ArchiveMode, ArchiveModeSwitch, ArchiveView } from "./components/ArchiveView";
 import { ChatPanel, type ChatPanelTab } from "./components/ChatPanel";
@@ -63,7 +70,7 @@ import { Menu, MenuItem } from "./components/Menu";
 import { ProjectDetailDrawer } from "./components/ProjectDetailDrawer";
 import { ProjectSynthesisPreviewModal } from "./components/ProjectSynthesisPreviewModal";
 import { SearchModal } from "./components/SearchModal";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar, type SourceStatus } from "./components/Sidebar";
 import { SourcesModal } from "./components/SourcesModal";
 import { SyncProgressPanel } from "./components/SyncProgressPanel";
@@ -120,7 +127,8 @@ export function App() {
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Dialogs
-  const [showSettings, setShowSettings] = useState(false);
+  /** The open settings section; `null` while the settings are closed. */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const [showSources, setShowSources] = useState(false);
   /** `pick` copies the chosen chat as context for Gemini instead of opening it. */
   const [palette, setPalette] = useState<{ text: string; pick: boolean } | null>(null);
@@ -154,7 +162,8 @@ export function App() {
   // AI
   const [composerText, setComposerText] = useState("");
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
-  const [aiOptions, setAiOptions] = useState<AiOptions>(DEFAULT_AI_OPTIONS);
+  const [chosenOptions, setAiOptions] = useState<AiOptions>(DEFAULT_AI_OPTIONS);
+  const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [cliView, setCliView] = useState<CliAgentsView | null>(null);
   const [replyBusy, setReplyBusy] = useState(false);
   const [aiTurns, setAiTurns] = useState<AiSessionTurn[]>([]);
@@ -239,6 +248,14 @@ export function App() {
     setCliView(await client.getCliAgents());
   }, [client]);
 
+  const refreshAiConfig = useCallback(async () => {
+    setAiConfig(await client.getAiConfig());
+  }, [client]);
+
+  useEffect(() => {
+    refreshAiConfig().catch(() => setAiConfig(null));
+  }, [refreshAiConfig]);
+
   useEffect(() => {
     // Without a server token the agents are off, so there is nothing to offer.
     refreshCliAgents().catch(() => setCliView(null));
@@ -250,7 +267,7 @@ export function App() {
       .then((cfg) => {
         setConfig(cfg);
         if (!cfg.archive_dir) {
-          setShowSettings(true);
+          setSettingsTab("general");
           return;
         }
         void refreshLists();
@@ -464,10 +481,24 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [composerNotice]);
 
+  const choices = useMemo(() => agentChoices(aiConfig, cliView), [aiConfig, cliView]);
+  /** A model removed from the settings gives way to the main one. */
+  const aiOptions = useMemo<AiOptions>(
+    () =>
+      choices.some((c) => c.id === chosenOptions.agent)
+        ? chosenOptions
+        : { ...chosenOptions, agent: defaultAgent(aiConfig), cliModel: "" },
+    [choices, chosenOptions, aiConfig],
+  );
+  const model = modelOf(aiOptions.agent);
   const cliAgent = findCliAgent(aiOptions, cliView);
   const asksGemini = aiOptions.agent === "gemini";
   /** A CLI agent that still has to be set up cannot answer; the bar above the input says how. */
   const agentReady = () => {
+    if (aiOptions.agent === null) {
+      notify("Выберите, кто отвечает, или добавьте модель в настройках");
+      return false;
+    }
     if (!cliAgent || (cliAgent.installed && cliAgent.logged_in)) return true;
     notify(
       cliAgent.installed ? `Сначала войдите в ${cliAgent.label}` : `Сначала установите ${cliAgent.label}`,
@@ -508,6 +539,7 @@ export function App() {
           message: text,
           chat_id: chat.id,
           persist: true,
+          model,
           history: Object.values(chat.nodes)
             .filter((n) => n.content_md.trim().length > 0)
             .slice(-12)
@@ -522,6 +554,7 @@ export function App() {
           chat_id: chat.id,
           target_node_id: currentBranchLeafId,
           user_message: text,
+          model,
         });
         answeredIn = res.chat_id;
         copied = Boolean(res.forked_from);
@@ -569,6 +602,7 @@ export function App() {
           topic: text,
           target_tag: tag,
           max_candidates: 50,
+          model,
         });
         if (current()) setAiBatchTag({ topic: text, tag, candidates });
       } catch (err) {
@@ -626,6 +660,7 @@ export function App() {
             scope,
             history,
             only_user_messages: aiOptions.onlyUser,
+            model,
           },
           onDelta,
           (status) => current() && setAiStatusText(status),
@@ -656,6 +691,7 @@ export function App() {
                   history,
                   only_user_messages: aiOptions.onlyUser,
                   max_context_chats: 10,
+                  model,
                 },
                 onDelta,
               )
@@ -666,6 +702,7 @@ export function App() {
                   persist: true,
                   scope,
                   max_chats: 40,
+                  model,
                 },
                 onDelta,
               );
@@ -831,7 +868,7 @@ export function App() {
 
   const syncAll = async () => {
     if (!config?.archive_dir) {
-      setShowSettings(true);
+      setSettingsTab("general");
       return;
     }
     if (syncBusy) {
@@ -963,7 +1000,7 @@ export function App() {
 
   const handleFixtureImported = useCallback(
     (doc: ChatDocument) => {
-      setShowSettings(false);
+      setSettingsTab(null);
       void refreshLists();
       void openChat(doc.id);
     },
@@ -1037,6 +1074,8 @@ export function App() {
     client,
     options: aiOptions,
     onOptionsChange: setAiOptions,
+    choices,
+    onAddModel: () => setSettingsTab("ai"),
     cliView,
     onRefreshCli: refreshCliAgents,
     tags,
@@ -1102,9 +1141,9 @@ export function App() {
         onSortIntoProjects={() => setShowSynthesis(true)}
         onSync={() => void syncAll()}
         onOpenSources={() =>
-          config?.archive_dir ? setShowSources(true) : setShowSettings(true)
+          config?.archive_dir ? setShowSources(true) : setSettingsTab("general")
         }
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => setSettingsTab("general")}
         onMenuOpenChange={trackMenu}
       />
 
@@ -1150,9 +1189,9 @@ export function App() {
                   }
                 >
                   {(close) =>
-                    agentChoices(cliView).map((c) => (
+                    choices.map((c) => (
                       <MenuItem
-                        key={c.label}
+                        key={c.id}
                         label={c.label}
                         hint={c.hint}
                         checked={c.id === "gemini"}
@@ -1457,7 +1496,7 @@ export function App() {
               light={theme === "light"}
               covered={
                 palette !== null ||
-                showSettings ||
+                settingsTab !== null ||
                 showSources ||
                 showSynthesis ||
                 newProjectName !== null ||
@@ -1611,20 +1650,22 @@ export function App() {
           }}
           onOpenSettings={() => {
             setShowSources(false);
-            setShowSettings(true);
+            setSettingsTab("general");
           }}
           onClose={() => setShowSources(false)}
         />
       )}
 
-      {showSettings && (
+      {settingsTab && (
         <SettingsModal
+          initialTab={settingsTab}
+          onAiConfigSaved={setAiConfig}
           config={config}
           client={client}
           theme={theme}
           canClose={Boolean(config?.archive_dir)}
           onThemeChange={changeTheme}
-          onClose={() => setShowSettings(false)}
+          onClose={() => setSettingsTab(null)}
           onConfigUpdated={(cfg) => {
             setConfig(cfg);
             void refreshLists();
@@ -1682,6 +1723,7 @@ export function App() {
               void refreshLists();
               void refreshSources();
               refreshCliAgents().catch(() => setCliView(null));
+              refreshAiConfig().catch(() => setAiConfig(null));
             }}
           >
             <input

@@ -1,9 +1,9 @@
 import type { ReactNode, RefObject } from "react";
-import { Info, Loader2, Mic, MicOff, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
+import { Info, Loader2, Mic, MicOff, Plus, Search, SendHorizontal, SlidersHorizontal } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
-import { agentChoices, type AgentId, GEMINI_LIMIT_DETAILS } from "./agents";
+import { type AgentChoice, type AgentId, GEMINI_LIMIT_DETAILS, modelOf } from "./agents";
 import { CliAgentBar } from "./CliAgentBar";
 import { Menu } from "./Menu";
 import { Select } from "./Select";
@@ -12,7 +12,8 @@ export type AiMode = "auto" | "rag" | "synthesize" | "batch_tag";
 
 export interface AiOptions {
   mode: AiMode;
-  agent: AgentId;
+  /** `null` until the user picks one: then the main model answers. */
+  agent: AgentId | null;
   cliModel: string;
   scopeTag: string;
   onlyUser: boolean;
@@ -43,8 +44,10 @@ export function findCliAgent(options: AiOptions, view: CliAgentsView | null): Cl
 function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
   if (options.agent === "gemini") return "Gemini";
   if (agent) return options.cliModel ? `${agent.label}, ${options.cliModel}` : agent.label;
-  if (inChat) return "";
-  const parts: string[] = [];
+  const model = modelOf(options.agent)?.model;
+  if (!model) return "Выбрать модель";
+  if (inChat) return model;
+  const parts: string[] = [model];
   if (options.mode !== "auto") {
     parts.push(MODES.find((m) => m.id === options.mode)?.label ?? "");
   }
@@ -60,15 +63,24 @@ function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boole
 interface AiOptionsMenuProps {
   options: AiOptions;
   onChange: (next: AiOptions) => void;
+  choices: AgentChoice[];
+  onAddModel: () => void;
   cliView: CliAgentsView | null;
   tags: TagCount[];
   /** In a chat only the choice of who answers makes sense. */
   inChat?: boolean;
 }
 
-function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiOptionsMenuProps) {
+function AiOptionsMenu({
+  options,
+  onChange,
+  choices,
+  onAddModel,
+  cliView,
+  tags,
+  inChat = false,
+}: AiOptionsMenuProps) {
   const agent = findCliAgent(options, cliView);
-  const choices = agentChoices(cliView);
   const text = summary(options, agent, inChat);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
 
@@ -78,15 +90,15 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
       align="left"
       role="dialog"
       title="Как отвечать"
-      buttonClassName={`ct-options-btn ${text ? "on" : ""}`}
+      buttonClassName="ct-options-btn"
       trigger={
         <>
           <SlidersHorizontal size={16} />
-          {text && <span>{text}</span>}
+          <span>{text}</span>
         </>
       }
     >
-      {() => (
+      {(close) => (
         <div className="ct-options">
           <label className="field-group">
             <span>Кто отвечает</span>
@@ -96,13 +108,31 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
                 set({ agent: choices.find((c) => c.id === value)?.id ?? null, cliModel: "" })
               }
             >
+              {options.agent === null && (
+                <option value="" disabled>
+                  Не выбран
+                </option>
+              )}
               {choices.map((c) => (
-                <option key={c.label} value={c.id ?? ""} title={c.hint}>
+                <option key={c.id} value={c.id} title={c.hint}>
                   {c.label}
                 </option>
               ))}
             </Select>
           </label>
+          {!choices.some((c) => modelOf(c.id)) && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                close();
+                onAddModel();
+              }}
+            >
+              <Plus size={15} />
+              <span>Добавить свою модель</span>
+            </button>
+          )}
           {options.agent === "gemini" && (
             <p className="ct-agent-note">
               <Info size={15} aria-hidden="true" />
@@ -122,7 +152,7 @@ function AiOptionsMenu({ options, onChange, cliView, tags, inChat = false }: AiO
               </Select>
             </label>
           )}
-          {!inChat && options.agent === null && (
+          {!inChat && modelOf(options.agent) && (
             <>
               <div className="ct-option-list" role="radiogroup" aria-label="Способ ответа">
                 {MODES.map((m) => (
@@ -191,6 +221,8 @@ interface DockProps {
   client: ApiClient;
   options: AiOptions;
   onOptionsChange: (next: AiOptions) => void;
+  choices: AgentChoice[];
+  onAddModel: () => void;
   cliView: CliAgentsView | null;
   onRefreshCli: () => Promise<void>;
   tags: TagCount[];
@@ -247,6 +279,8 @@ export function HomeBar({ onOpen, ...dock }: DockProps & { onOpen: (text: string
         <AiOptionsMenu
           options={dock.options}
           onChange={dock.onOptionsChange}
+          choices={dock.choices}
+          onAddModel={dock.onAddModel}
           cliView={dock.cliView}
           tags={dock.tags}
         />
@@ -300,6 +334,8 @@ export function Composer({
           <AiOptionsMenu
             options={dock.options}
             onChange={dock.onOptionsChange}
+            choices={dock.choices}
+            onAddModel={dock.onAddModel}
             cliView={dock.cliView}
             tags={dock.tags}
             inChat={inChat}

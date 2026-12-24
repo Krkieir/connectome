@@ -1,18 +1,29 @@
 import { useEffect, useState } from "react";
-import { FileUp, FolderOpen, Moon, RefreshCw, Sun, X } from "lucide-react";
+import {
+  FileUp,
+  FolderOpen,
+  Moon,
+  Plug,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Wrench,
+  X,
+} from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { AppConfig, ChatDocument } from "../api/types";
+import type { AiConfig, AppConfig, ChatDocument } from "../api/types";
 import type { ThemeMode } from "../utils/palette";
 import { AiSettingsSection } from "./AiSettingsSection";
 import { McpGatewaySection } from "./McpGatewaySection";
 
-type SettingsTab = "general" | "ai" | "mcp" | "service";
+export type SettingsTab = "general" | "ai" | "mcp" | "service";
 
-const TABS: { id: SettingsTab; label: string }[] = [
-  { id: "general", label: "Общие" },
-  { id: "ai", label: "Модели AI" },
-  { id: "mcp", label: "MCP-серверы" },
-  { id: "service", label: "Обслуживание" },
+const TABS: { id: SettingsTab; label: string; icon: typeof Plug }[] = [
+  { id: "general", label: "Общие", icon: SlidersHorizontal },
+  { id: "ai", label: "Модели AI", icon: Sparkles },
+  { id: "mcp", label: "MCP-серверы", icon: Plug },
+  { id: "service", label: "Обслуживание", icon: Wrench },
 ];
 
 export function SettingsModal({
@@ -20,21 +31,25 @@ export function SettingsModal({
   client,
   theme,
   canClose,
+  initialTab,
   onThemeChange,
   onClose,
   onConfigUpdated,
   onFixtureImported,
+  onAiConfigSaved,
 }: {
   config: AppConfig | null;
   client: ApiClient;
   theme: ThemeMode;
   canClose: boolean;
+  initialTab: SettingsTab;
   onThemeChange: (theme: ThemeMode, origin: HTMLElement) => void;
   onClose: () => void;
   onConfigUpdated: (cfg: AppConfig) => void;
   onFixtureImported: (doc: ChatDocument) => void;
+  onAiConfigSaved: (config: AiConfig) => void;
 }) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -99,13 +114,15 @@ export function SettingsModal({
       }}
     >
       <div
-        className="modal-panel ct-settings"
+        className={`modal-panel ct-settings ${canClose ? "" : "first-run"}`}
         role="dialog"
         aria-modal="true"
         aria-label="Настройки"
       >
         <div className="modal-header">
-          <h2>{canClose ? "Настройки" : "Где хранить архив?"}</h2>
+          <h2>
+            {canClose ? TABS.find((t) => t.id === tab)?.label : "Где хранить архив?"}
+          </h2>
           {canClose && (
             <button type="button" className="gem-icon-btn" onClick={onClose} title="Закрыть">
               <X size={18} />
@@ -128,13 +145,14 @@ export function SettingsModal({
                     setError(null);
                   }}
                 >
+                  <t.icon size={16} aria-hidden="true" />
                   {t.label}
                 </button>
               ))}
             </nav>
           )}
 
-          <div className="settings-body">
+          <div className="settings-body" key={tab}>
             {tab === "general" && (
               <>
                 <div className="ct-setting">
@@ -157,7 +175,7 @@ export function SettingsModal({
                   </div>
                 </div>
                 {canClose && (
-                  <div className="ct-setting">
+                  <div className="ct-setting ct-setting-row">
                     <h3>Тема</h3>
                     <div className="ct-segmented" role="group" aria-label="Тема">
                       <button
@@ -184,7 +202,7 @@ export function SettingsModal({
               </>
             )}
 
-            {tab === "ai" && <AiSettingsSection client={client} />}
+            {tab === "ai" && <AiSettingsSection client={client} onSaved={onAiConfigSaved} />}
             {tab === "mcp" && <McpGatewaySection client={client} config={config} />}
 
             {tab === "service" && (

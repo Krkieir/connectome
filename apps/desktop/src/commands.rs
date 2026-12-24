@@ -2171,7 +2171,9 @@ pub async fn ai_agent(
             rt.db.clone(),
         )
     };
-    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path)
+        .map_err(|e| e.to_string())?
+        .with_model(req.model.as_ref());
     connectome_ai::agent_turn(
         &cfg,
         &store,
@@ -2203,7 +2205,9 @@ pub async fn ai_ask(
             rt.db.clone(),
         )
     };
-    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path)
+        .map_err(|e| e.to_string())?
+        .with_model(req.model.as_ref());
     let mut resp = connectome_ai::ask_archive(&cfg, &db, &req, |delta| {
         let _ = app.emit("ai-stream-delta", delta);
     })
@@ -2247,7 +2251,9 @@ pub async fn ai_synthesize(
             rt.db.clone(),
         )
     };
-    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path)
+        .map_err(|e| e.to_string())?
+        .with_model(req.model.as_ref());
     let mut resp = connectome_ai::synthesize_scope(&cfg, &db, &req, |delta| {
         let _ = app.emit("ai-stream-delta", delta);
     })
@@ -2286,7 +2292,9 @@ pub async fn ai_batch_tag_preview(
         let rt = state.runtime.read().await;
         (desktop_ai_config_path(&rt.local_cache_dir), rt.db.clone())
     };
-    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path)
+        .map_err(|e| e.to_string())?
+        .with_model(req.model.as_ref());
     connectome_ai::preview_batch_tag(&cfg, &db, &req)
         .await
         .map_err(|e| e.to_string())
@@ -2417,7 +2425,9 @@ pub async fn ai_continue_chat(
             rt.db.clone(),
         )
     };
-    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path).map_err(|e| e.to_string())?;
+    let cfg = connectome_ai::AiConfig::load_or_default(&cfg_path)
+        .map_err(|e| e.to_string())?
+        .with_model(req.model.as_ref());
     connectome_ai::continue_connectome_chat(&cfg, &store, &db, &req, |delta| {
         let _ = app.emit("ai-stream-delta", delta);
     })

@@ -105,7 +105,7 @@ pub async fn ai_agent_sse(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<crate::routes::api::ApiErrorBody>),
 > {
-    let cfg = load_ai_config(&state).await?;
+    let cfg = load_ai_config(&state).await?.with_model(req.model.as_ref());
     let (store, db) = require_store_and_db(&state).await?;
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
@@ -207,7 +207,7 @@ pub async fn ai_ask_sse(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<crate::routes::api::ApiErrorBody>),
 > {
-    let cfg = load_ai_config(&state).await?;
+    let cfg = load_ai_config(&state).await?.with_model(req.model.as_ref());
     let (store_opt, db) = {
         let rt = state.runtime.read().await;
         (rt.store.clone(), rt.db.clone())
@@ -266,7 +266,7 @@ pub async fn ai_synthesize_sse(
     Sse<impl Stream<Item = Result<Event, Infallible>>>,
     (StatusCode, Json<crate::routes::api::ApiErrorBody>),
 > {
-    let cfg = load_ai_config(&state).await?;
+    let cfg = load_ai_config(&state).await?.with_model(req.model.as_ref());
     let (store_opt, db) = {
         let rt = state.runtime.read().await;
         (rt.store.clone(), rt.db.clone())
@@ -322,7 +322,7 @@ pub async fn ai_batch_tag_preview(
     State(state): State<AppState>,
     Json(req): Json<BatchTagPreviewRequest>,
 ) -> ApiResult<Vec<BatchTagCandidate>> {
-    let cfg = load_ai_config(&state).await?;
+    let cfg = load_ai_config(&state).await?.with_model(req.model.as_ref());
     let db = state.runtime.read().await.db.clone();
     let res = preview_batch_tag(&cfg, &db, &req)
         .await
@@ -427,7 +427,7 @@ pub async fn ai_continue_chat_sse(
     (StatusCode, Json<crate::routes::api::ApiErrorBody>),
 > {
     req.chat_id = chat_id;
-    let cfg = load_ai_config(&state).await?;
+    let cfg = load_ai_config(&state).await?.with_model(req.model.as_ref());
     let (store, db) = require_store_and_db(&state).await?;
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 

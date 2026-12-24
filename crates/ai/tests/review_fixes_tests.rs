@@ -227,7 +227,7 @@ async fn post_sync_processing_is_opt_in_and_keeps_manual_pins() {
             base_url: spawn_fake_llm(),
             api_key: None,
             default_model: "fake".to_string(),
-            embedding_model: None,
+            models: Vec::new(),
         }],
         ..Default::default()
     };

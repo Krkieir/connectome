@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Copy, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppConfig, McpServerConfig, McpToolInfo } from "../api/types";
+import { Menu, MenuItem } from "./Menu";
 
 /** Editable form of a server: lists and maps are kept as raw text while the user types. */
 interface Draft {
@@ -98,10 +99,12 @@ export function McpGatewaySection({
   config: AppConfig | null;
 }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [openKey, setOpenKey] = useState<number | null>(null);
   const [active, setActive] = useState(true);
   const [canEditStdio, setCanEditStdio] = useState(false);
   const [toolsByKey, setToolsByKey] = useState<Record<number, McpToolInfo[]>>({});
   const [loaded, setLoaded] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,8 +128,12 @@ export function McpGatewaySection({
     };
   }, [client]);
 
+  const edit = (change: (prev: Draft[]) => Draft[]) => {
+    setDirty(true);
+    setDrafts(change);
+  };
   const patch = (key: number, change: Partial<Draft>) =>
-    setDrafts((prev) => prev.map((d) => (d.key === key ? { ...d, ...change } : d)));
+    edit((prev) => prev.map((d) => (d.key === key ? { ...d, ...change } : d)));
 
   const run = async (job: () => Promise<void>) => {
     setBusy(true);
@@ -144,6 +151,7 @@ export function McpGatewaySection({
   const save = async () => {
     const view = await client.saveMcpServers({ servers: drafts.map(toServer) });
     setDrafts(view.config.servers.map((s, i) => toDraft(s, drafts[i]?.key)));
+    setDirty(false);
   };
 
   const handleSave = () =>
@@ -187,208 +195,302 @@ export function McpGatewaySection({
 
   const locked = busy || !active || !loaded;
 
+  const add = (kind: Draft["kind"]) => {
+    const draft = emptyDraft(kind);
+    edit((prev) => [...prev, draft]);
+    setOpenKey(draft.key);
+  };
+
   return (
-    <div className="gemini-sync-card">
-      <div className="gemini-sync-header">
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Plug size={16} />
-          <strong>Внешние MCP-серверы (шлюз)</strong>
-        </div>
-      </div>
-      <p className="stat-label">
-        Разрешённые инструменты доступны через MCP Connectome (agy, Claude и другие клиенты) под
-        именами вида «сервер__инструмент». Настройки и ключи хранятся в локальном кэше, не в архиве.
-      </p>
+    <>
       {!active && (
         <div className="error-banner">
           Шлюз выключен: сервер запущен без авторизации (--no-auth).
         </div>
       )}
+      {error && <div className="error-banner">{error}</div>}
+      {status && <div className="status-banner">{status}</div>}
 
-      {drafts.map((d) => {
-        const stdioLocked = d.kind === "stdio" && !canEditStdio;
-        const known = toolsByKey[d.key] ?? [];
-        const rows: McpToolInfo[] = [
-          ...known,
-          ...d.enabledTools
-            .filter((name) => !known.some((t) => t.name === name))
-            .map((name) => ({ name, description: "", read_only_hint: false })),
-        ];
-        return (
-          <div key={d.key} className="ai-profile-card">
-            <div className="ai-profile-head">
-              <input
-                className="ai-profile-name"
-                value={d.id}
-                placeholder="id, например github"
-                aria-label="Идентификатор сервера"
-                disabled={locked || stdioLocked}
-                onChange={(e) => patch(d.key, { id: e.target.value })}
-              />
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={locked || !d.id.trim()}
-                onClick={() => void handleProbe(d)}
-              >
-                <RefreshCw size={13} />
-                <span>Инструменты</span>
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Удалить сервер"
-                disabled={locked}
-                onClick={() => setDrafts((prev) => prev.filter((x) => x.key !== d.key))}
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-
-            <div className="mcp-server-fields">
-              {d.kind === "stdio" ? (
+      <section className="ct-setting">
+        <div className="ct-setting-head">
+          <h3>Внешние серверы</h3>
+          {canEditStdio ? (
+            <Menu
+              title="Добавить сервер"
+              buttonClassName="btn-secondary"
+              trigger={
                 <>
-                  <input
-                    className="ai-input"
-                    value={d.command}
-                    placeholder="Команда, например npx"
-                    aria-label="Команда"
-                    disabled={locked || stdioLocked}
-                    onChange={(e) => patch(d.key, { command: e.target.value })}
+                  <Plus size={15} />
+                  <span>Добавить</span>
+                </>
+              }
+            >
+              {(close) => (
+                <>
+                  <MenuItem
+                    label="Команда на этом компьютере"
+                    hint="stdio, например npx"
+                    disabled={locked}
+                    onClick={() => {
+                      close();
+                      add("stdio");
+                    }}
                   />
-                  <input
-                    className="ai-input"
-                    value={d.cwd}
-                    placeholder="Рабочая папка (опц.)"
-                    aria-label="Рабочая папка"
-                    disabled={locked || stdioLocked}
-                    onChange={(e) => patch(d.key, { cwd: e.target.value })}
-                  />
-                  <textarea
-                    className="ai-input"
-                    rows={3}
-                    value={d.args}
-                    placeholder="Аргументы, по одному на строку"
-                    aria-label="Аргументы"
-                    disabled={locked || stdioLocked}
-                    onChange={(e) => patch(d.key, { args: e.target.value })}
+                  <MenuItem
+                    label="Сервер по адресу"
+                    hint="HTTP"
+                    disabled={locked}
+                    onClick={() => {
+                      close();
+                      add("http");
+                    }}
                   />
                 </>
-              ) : (
-                <input
-                  className="ai-input"
-                  value={d.url}
-                  placeholder="https://example.com/mcp"
-                  aria-label="URL"
-                  disabled={locked}
-                  onChange={(e) => patch(d.key, { url: e.target.value })}
-                />
               )}
-              <textarea
-                className="ai-input"
-                rows={3}
-                value={d.secrets}
-                spellCheck={false}
-                placeholder={
-                  d.kind === "stdio"
-                    ? "Переменные окружения: ИМЯ=значение"
-                    : "HTTP-заголовки: Authorization=Bearer ..."
-                }
-                aria-label={d.kind === "stdio" ? "Переменные окружения" : "HTTP-заголовки"}
-                disabled={locked || stdioLocked}
-                onChange={(e) => patch(d.key, { secrets: e.target.value })}
-              />
-            </div>
-            {stdioLocked && (
-              <span className="stat-label">
-                Команды запуска нельзя менять через веб: используйте десктоп или mcp_servers.json.
-              </span>
-            )}
+            </Menu>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={locked}
+              onClick={() => add("http")}
+            >
+              <Plus size={15} />
+              <span>Добавить</span>
+            </button>
+          )}
+        </div>
+        <p>
+          Их инструменты доступны через MCP Connectome под именами вида «сервер__инструмент».
+          Настройки и ключи хранятся на этом компьютере, не в архиве.
+        </p>
 
-            <div className="mcp-check-list">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={d.enabled}
-                  disabled={locked}
-                  onChange={(e) => patch(d.key, { enabled: e.target.checked })}
-                />
-                <span>Включён</span>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={d.exposeToAgent}
-                  disabled={locked}
-                  onChange={(e) => patch(d.key, { exposeToAgent: e.target.checked })}
-                />
-                <span>
-                  Доступен встроенному агенту Connectome (он читает чаты из архива, поэтому не
-                  включайте для опасных инструментов)
-                </span>
-              </label>
-            </div>
-
-            {rows.length > 0 && (
-              <div className="mcp-check-list mcp-tool-list">
-                {rows.map((t) => (
-                  <label key={t.name} title={t.description}>
-                    <input
-                      type="checkbox"
-                      checked={d.enabledTools.includes(t.name)}
-                      disabled={locked}
-                      onChange={(e) => toggleTool(d, t.name, e.target.checked)}
-                    />
-                    <span>
-                      <code>{t.name}</code>
-                      {t.read_only_hint && <small> только чтение (по данным сервера)</small>}
-                      {t.description && <small> {t.description.slice(0, 140)}</small>}
+        {drafts.length > 0 && (
+          <div className="ct-source-list ct-provider-list">
+            {drafts.map((d) => {
+              const open = openKey === d.key;
+              const stdioLocked = d.kind === "stdio" && !canEditStdio;
+              const known = toolsByKey[d.key] ?? [];
+              const rows: McpToolInfo[] = [
+                ...known,
+                ...d.enabledTools
+                  .filter((name) => !known.some((t) => t.name === name))
+                  .map((name) => ({ name, description: "", read_only_hint: false })),
+              ];
+              return (
+                <div key={d.key} className={`ct-source ${open ? "open" : ""}`}>
+                  <button
+                    type="button"
+                    className="ct-provider-head"
+                    aria-expanded={open}
+                    onClick={() => setOpenKey(open ? null : d.key)}
+                  >
+                    <span className="ct-menu-item-text">
+                      <strong>{d.id || "Новый сервер"}</strong>
+                      <small>
+                        {[
+                          d.kind === "stdio" ? "Команда" : "HTTP",
+                          d.enabled ? null : "Выключен",
+                          `Разрешено инструментов: ${d.enabledTools.length}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
                     </span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+                    <ChevronDown size={16} aria-hidden="true" />
+                  </button>
 
-      <div className="settings-actions">
-        <button
-          type="button"
-          className="btn-primary"
-          disabled={locked}
-          onClick={() => void handleSave()}
-        >
-          <span>Сохранить MCP</span>
-        </button>
-        {canEditStdio && (
+                  {open && (
+                    <div className="ct-provider-body">
+                      {stdioLocked && (
+                        <p>
+                          Команды запуска нельзя менять через веб: используйте десктоп или
+                          mcp_servers.json.
+                        </p>
+                      )}
+                      <div className="ct-provider-fields">
+                        <label className="field-group">
+                          <span>Идентификатор</span>
+                          <input
+                            value={d.id}
+                            placeholder="Например, github"
+                            spellCheck={false}
+                            disabled={locked || stdioLocked}
+                            onChange={(e) => patch(d.key, { id: e.target.value })}
+                          />
+                        </label>
+                        {d.kind === "stdio" ? (
+                          <>
+                            <label className="field-group">
+                              <span>Команда</span>
+                              <input
+                                value={d.command}
+                                placeholder="Например, npx"
+                                spellCheck={false}
+                                disabled={locked || stdioLocked}
+                                onChange={(e) => patch(d.key, { command: e.target.value })}
+                              />
+                            </label>
+                            <label className="field-group">
+                              <span>Аргументы, по одному на строку</span>
+                              <textarea
+                                rows={3}
+                                value={d.args}
+                                spellCheck={false}
+                                disabled={locked || stdioLocked}
+                                onChange={(e) => patch(d.key, { args: e.target.value })}
+                              />
+                            </label>
+                          </>
+                        ) : (
+                          <label className="field-group">
+                            <span>Адрес</span>
+                            <input
+                              value={d.url}
+                              placeholder="https://example.com/mcp"
+                              spellCheck={false}
+                              disabled={locked}
+                              onChange={(e) => patch(d.key, { url: e.target.value })}
+                            />
+                          </label>
+                        )}
+                        <label className={`field-group ${d.kind === "http" ? "wide" : ""}`}>
+                          <span>
+                            {d.kind === "stdio" ? "Переменные окружения" : "HTTP-заголовки"}
+                          </span>
+                          <textarea
+                            rows={3}
+                            value={d.secrets}
+                            spellCheck={false}
+                            placeholder={
+                              d.kind === "stdio" ? "ИМЯ=значение" : "Authorization=Bearer ..."
+                            }
+                            disabled={locked || stdioLocked}
+                            onChange={(e) => patch(d.key, { secrets: e.target.value })}
+                          />
+                        </label>
+                        {d.kind === "stdio" && (
+                          <label className="field-group wide">
+                            <span>Рабочая папка, необязательно</span>
+                            <input
+                              value={d.cwd}
+                              spellCheck={false}
+                              disabled={locked || stdioLocked}
+                              onChange={(e) => patch(d.key, { cwd: e.target.value })}
+                            />
+                          </label>
+                        )}
+                      </div>
+
+                      <label className="ct-setting-row">
+                        <span>Включён</span>
+                        <span className="ct-switch">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            checked={d.enabled}
+                            disabled={locked}
+                            onChange={(e) => patch(d.key, { enabled: e.target.checked })}
+                          />
+                        </span>
+                      </label>
+                      <label className="ct-setting-row">
+                        <span>
+                          Доступен моделям в Connectome
+                          <small>
+                            Они читают чаты из архива, поэтому не включайте для опасных инструментов
+                          </small>
+                        </span>
+                        <span className="ct-switch">
+                          <input
+                            type="checkbox"
+                            role="switch"
+                            checked={d.exposeToAgent}
+                            disabled={locked}
+                            onChange={(e) => patch(d.key, { exposeToAgent: e.target.checked })}
+                          />
+                        </span>
+                      </label>
+
+                      <div className="field-group">
+                        <span>Разрешённые инструменты</span>
+                        {rows.length > 0 && (
+                          <div className="ct-check-list">
+                            {rows.map((t) => (
+                              <label key={t.name} title={t.description}>
+                                <input
+                                  type="checkbox"
+                                  checked={d.enabledTools.includes(t.name)}
+                                  disabled={locked}
+                                  onChange={(e) => toggleTool(d, t.name, e.target.checked)}
+                                />
+                                <span>
+                                  {t.name}
+                                  {t.read_only_hint && (
+                                    <small>Только чтение, по данным сервера</small>
+                                  )}
+                                  {t.description && <small>{t.description.slice(0, 140)}</small>}
+                                </span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                        <div className="ct-setting-actions">
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={locked || !d.id.trim()}
+                            onClick={() => void handleProbe(d)}
+                          >
+                            <RefreshCw size={15} className={busy ? "spin" : ""} />
+                            <span>Сохранить и загрузить список</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="ct-setting-actions">
+                        <button
+                          type="button"
+                          className="ct-text-btn ct-remove"
+                          disabled={locked}
+                          onClick={() => edit((prev) => prev.filter((x) => x.key !== d.key))}
+                        >
+                          <Trash2 size={14} />
+                          Удалить сервер
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {dirty && (
           <button
             type="button"
-            className="btn-secondary"
+            className="btn-primary"
             disabled={locked}
-            onClick={() => setDrafts((prev) => [...prev, emptyDraft("stdio")])}
+            onClick={() => void handleSave()}
           >
-            <Plus size={14} />
-            <span>Команда (stdio)</span>
+            <span>Сохранить</span>
           </button>
         )}
+      </section>
+
+      <section className="ct-setting">
+        <h3>Подключить Connectome к другому агенту</h3>
+        <p>Вставьте этот конфиг в agy, Claude или другой клиент MCP, и он сможет искать в архиве.</p>
         <button
           type="button"
           className="btn-secondary"
-          disabled={locked}
-          onClick={() => setDrafts((prev) => [...prev, emptyDraft("http")])}
+          disabled={busy}
+          onClick={() => void handleCopy()}
         >
-          <Plus size={14} />
-          <span>HTTP-сервер</span>
+          <Copy size={15} />
+          <span>Скопировать конфиг</span>
         </button>
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void handleCopy()}>
-          <Copy size={14} />
-          <span>Конфиг для agy</span>
-        </button>
-      </div>
-
-      {status && <div className="status-banner">{status}</div>}
-      {error && <div className="error-banner">{error}</div>}
-    </div>
+      </section>
+    </>
   );
 }

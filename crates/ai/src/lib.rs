@@ -16,7 +16,7 @@ pub use cli_agents::{
 };
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
-    AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, EmbeddingConfig,
+    AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, EmbeddingConfig, ModelChoice,
     is_zero_retention_opencode_model,
 };
 pub use error::AiError;

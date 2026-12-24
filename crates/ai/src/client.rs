@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -69,6 +69,60 @@ impl LlmClient {
         &self.profile
     }
 
+    /// The address requests are built on. Anthropic and Gemini addresses are commonly given
+    /// without the API version, OpenAI-compatible ones include whatever version they need.
+    fn api_base(&self) -> String {
+        let base = self.profile.base_url.trim().trim_end_matches('/');
+        let version = match self.profile.kind {
+            AiProviderKind::OpenAiCompatible => {
+                return base.trim_end_matches("/chat/completions").to_string();
+            }
+            AiProviderKind::Anthropic => "v1",
+            AiProviderKind::Gemini => "v1beta",
+        };
+        let base = base.trim_end_matches("/messages");
+        let last = base.rsplit('/').next().unwrap_or_default();
+        let versioned = last
+            .strip_prefix('v')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        if versioned { base.to_string() } else { format!("{base}/{version}") }
+    }
+
+    /// The key goes in a header, never in the address: addresses end up in error messages.
+    /// It is optional, because local and self-hosted servers often have none.
+    fn with_auth(&self, rb: RequestBuilder) -> RequestBuilder {
+        let rb = match self.profile.kind {
+            AiProviderKind::Anthropic => rb.header("anthropic-version", "2023-06-01"),
+            _ => rb,
+        };
+        let key = self.profile.api_key.as_deref().map(str::trim).unwrap_or_default();
+        if key.is_empty() {
+            return rb;
+        }
+        match self.profile.kind {
+            AiProviderKind::OpenAiCompatible => rb.bearer_auth(key),
+            AiProviderKind::Anthropic => rb.header("x-api-key", key),
+            AiProviderKind::Gemini => rb.header("x-goog-api-key", key),
+        }
+    }
+
+    /// Sends a request and repeats it without the optional parameters the model refuses:
+    /// which ones it takes differs between models of the same provider.
+    async fn post(&self, url: String, mut payload: Value) -> Result<Response, AiError> {
+        loop {
+            let resp = self.with_auth(self.http.post(&url)).json(&payload).send().await?;
+            let status = resp.status();
+            if status.is_success() {
+                return Ok(resp);
+            }
+            let message = resp.text().await.unwrap_or_default();
+            let bad_request = matches!(status.as_u16(), 400 | 422);
+            if !bad_request || !drop_refused_param(&mut payload, &message) {
+                return Err(AiError::Provider { status: status.as_u16(), message });
+            }
+        }
+    }
+
     pub async fn complete(&self, req: &LlmRequest) -> Result<LlmResponse, AiError> {
         match self.profile.kind {
             AiProviderKind::OpenAiCompatible => self.complete_openai(req).await,
@@ -93,14 +147,10 @@ impl LlmClient {
     }
 
     pub async fn list_models(&self) -> Result<Vec<String>, AiError> {
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         match self.profile.kind {
             AiProviderKind::OpenAiCompatible => {
-                let mut rb = self.http.get(format!("{base}/models"));
-                if let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    rb = rb.bearer_auth(key);
-                }
-                let resp = rb.send().await?;
+                let resp = self.with_auth(self.http.get(format!("{base}/models"))).send().await?;
                 let body = check_json_response(resp).await?;
                 let mut models: Vec<String> = body["data"]
                     .as_array()
@@ -112,14 +162,8 @@ impl LlmClient {
                 Ok(models)
             }
             AiProviderKind::Anthropic => {
-                let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-                    return Err(AiError::Config("Anthropic API key is required".into()));
-                };
                 let resp = self
-                    .http
-                    .get(format!("{base}/models"))
-                    .header("x-api-key", key)
-                    .header("anthropic-version", "2023-06-01")
+                    .with_auth(self.http.get(format!("{base}/models?limit=1000")))
                     .send()
                     .await?;
                 let body = check_json_response(resp).await?;
@@ -133,12 +177,8 @@ impl LlmClient {
                 Ok(models)
             }
             AiProviderKind::Gemini => {
-                let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-                    return Err(AiError::Config("Gemini API key is required".into()));
-                };
                 let resp = self
-                    .http
-                    .get(format!("{base}/models?key={key}"))
+                    .with_auth(self.http.get(format!("{base}/models?pageSize=1000")))
                     .send()
                     .await?;
                 let body = check_json_response(resp).await?;
@@ -162,18 +202,14 @@ impl LlmClient {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         match self.profile.kind {
             AiProviderKind::OpenAiCompatible => {
                 let payload = json!({
                     "model": model,
                     "input": texts,
                 });
-                let mut rb = self.http.post(format!("{base}/embeddings")).json(&payload);
-                if let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) {
-                    rb = rb.bearer_auth(key);
-                }
-                let resp = rb.send().await?;
+                let resp = self.post(format!("{base}/embeddings"), payload).await?;
                 let body = check_json_response(resp).await?;
                 let data = body["data"].as_array().ok_or_else(|| AiError::Provider {
                     status: 500,
@@ -195,9 +231,6 @@ impl LlmClient {
                 Ok(out)
             }
             AiProviderKind::Gemini => {
-                let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-                    return Err(AiError::Config("Gemini API key is required".into()));
-                };
                 let model_path = if model.starts_with("models/") {
                     model.to_string()
                 } else {
@@ -213,10 +246,7 @@ impl LlmClient {
                     })
                     .collect();
                 let resp = self
-                    .http
-                    .post(format!("{base}/{model_path}:batchEmbedContents?key={key}"))
-                    .json(&json!({ "requests": requests }))
-                    .send()
+                    .post(format!("{base}/{model_path}:batchEmbedContents"), json!({ "requests": requests }))
                     .await?;
                 let body = check_json_response(resp).await?;
                 let embeddings = body["embeddings"]
@@ -244,7 +274,7 @@ impl LlmClient {
     }
 
     async fn complete_openai(&self, req: &LlmRequest) -> Result<LlmResponse, AiError> {
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let mut payload = json!({
             "model": req.model,
             "messages": req.messages,
@@ -260,14 +290,7 @@ impl LlmClient {
             payload["response_format"] = json!({ "type": "json_object" });
         }
 
-        let mut rb = self
-            .http
-            .post(format!("{base}/chat/completions"))
-            .json(&payload);
-        if let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) {
-            rb = rb.bearer_auth(key);
-        }
-        let resp = rb.send().await?;
+        let resp = self.post(format!("{base}/chat/completions"), payload).await?;
         let body = check_json_response(resp).await?;
         let content = body["choices"][0]["message"]["content"]
             .as_str()
@@ -281,7 +304,7 @@ impl LlmClient {
     where
         F: FnMut(&str) + Send,
     {
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let mut payload = json!({
             "model": req.model,
             "messages": req.messages,
@@ -294,22 +317,7 @@ impl LlmClient {
             payload["max_tokens"] = json!(max);
         }
 
-        let mut rb = self
-            .http
-            .post(format!("{base}/chat/completions"))
-            .json(&payload);
-        if let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) {
-            rb = rb.bearer_auth(key);
-        }
-        let mut resp = rb.send().await?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(AiError::Provider {
-                status,
-                message: text,
-            });
-        }
+        let mut resp = self.post(format!("{base}/chat/completions"), payload).await?;
 
         let mut full = String::new();
         let mut buf = String::new();
@@ -341,10 +349,7 @@ impl LlmClient {
     }
 
     async fn complete_anthropic(&self, req: &LlmRequest) -> Result<LlmResponse, AiError> {
-        let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-            return Err(AiError::Config("Anthropic API key is required".into()));
-        };
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let (system, messages) = split_system_messages(&req.messages);
         let mut payload = json!({
             "model": req.model,
@@ -359,12 +364,7 @@ impl LlmClient {
         }
 
         let resp = self
-            .http
-            .post(format!("{base}/messages"))
-            .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&payload)
-            .send()
+            .post(format!("{base}/messages"), payload)
             .await?;
         let body = check_json_response(resp).await?;
         let content = body["content"]
@@ -386,10 +386,7 @@ impl LlmClient {
     where
         F: FnMut(&str) + Send,
     {
-        let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-            return Err(AiError::Config("Anthropic API key is required".into()));
-        };
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let (system, messages) = split_system_messages(&req.messages);
         let mut payload = json!({
             "model": req.model,
@@ -405,21 +402,8 @@ impl LlmClient {
         }
 
         let mut resp = self
-            .http
-            .post(format!("{base}/messages"))
-            .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&payload)
-            .send()
+            .post(format!("{base}/messages"), payload)
             .await?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(AiError::Provider {
-                status,
-                message: text,
-            });
-        }
 
         let mut full = String::new();
         let mut buf = String::new();
@@ -449,16 +433,10 @@ impl LlmClient {
     }
 
     async fn complete_gemini(&self, req: &LlmRequest) -> Result<LlmResponse, AiError> {
-        let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-            return Err(AiError::Config("Gemini API key is required".into()));
-        };
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let payload = build_gemini_payload(req);
         let resp = self
-            .http
-            .post(format!("{base}/models/{}:generateContent?key={key}", req.model))
-            .json(&payload)
-            .send()
+            .post(format!("{base}/models/{}:generateContent", req.model), payload)
             .await?;
         let body = check_json_response(resp).await?;
         let content = body["candidates"][0]["content"]["parts"]
@@ -478,28 +456,14 @@ impl LlmClient {
     where
         F: FnMut(&str) + Send,
     {
-        let Some(key) = self.profile.api_key.as_deref().filter(|k| !k.is_empty()) else {
-            return Err(AiError::Config("Gemini API key is required".into()));
-        };
-        let base = self.profile.base_url.trim_end_matches('/');
+        let base = self.api_base();
         let payload = build_gemini_payload(req);
         let mut resp = self
-            .http
             .post(format!(
-                "{base}/models/{}:streamGenerateContent?alt=sse&key={key}",
+                "{base}/models/{}:streamGenerateContent?alt=sse",
                 req.model
-            ))
-            .json(&payload)
-            .send()
+            ), payload)
             .await?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(AiError::Provider {
-                status,
-                message: text,
-            });
-        }
 
         let mut full = String::new();
         let mut buf = String::new();
@@ -529,6 +493,22 @@ impl LlmClient {
             model: req.model.clone(),
         })
     }
+}
+
+/// Changes the parameter named in the provider's error. `false` when there is nothing to change.
+fn drop_refused_param(payload: &mut Value, message: &str) -> bool {
+    let Some(map) = payload.as_object_mut() else {
+        return false;
+    };
+    if message.contains("max_completion_tokens")
+        && let Some(max) = map.remove("max_tokens")
+    {
+        map.insert("max_completion_tokens".into(), max);
+        return true;
+    }
+    ["temperature", "response_format"]
+        .into_iter()
+        .any(|name| message.contains(name) && map.remove(name).is_some())
 }
 
 fn split_system_messages(messages: &[ChatMessage]) -> (String, Vec<ChatMessage>) {

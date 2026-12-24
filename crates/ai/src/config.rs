@@ -22,9 +22,19 @@ pub struct AiProviderProfile {
     pub base_url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
+    /// Models of this provider the user picked for Connectome.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Used when a role names only the provider; always one of `models`, or empty.
+    #[serde(default)]
     pub default_model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub embedding_model: Option<String>,
+}
+
+/// The model picked for a single request instead of the one assigned in the settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub profile_id: String,
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,8 +97,63 @@ impl AiConfig {
             return Ok(Self::default());
         }
         let bytes = fs::read(path)?;
-        let cfg: Self = serde_json::from_slice(&bytes)?;
+        let mut cfg: Self = serde_json::from_slice(&bytes)?;
+        cfg.normalize();
         Ok(cfg)
+    }
+
+    /// Reads configs written before `models` existed and drops references to removed
+    /// providers and models.
+    fn normalize(&mut self) {
+        for p in &mut self.profiles {
+            let mut models: Vec<String> = Vec::new();
+            for m in &p.models {
+                let m = m.trim();
+                if !m.is_empty() && !models.iter().any(|x| x == m) {
+                    models.push(m.to_string());
+                }
+            }
+            p.models = models;
+            let default_model = p.default_model.trim().to_string();
+            p.default_model = if p.models.contains(&default_model) {
+                default_model
+            } else if let Some(first) = p.models.first() {
+                first.clone()
+            } else {
+                if !default_model.is_empty() {
+                    p.models.push(default_model.clone());
+                }
+                default_model
+            };
+        }
+
+        let profiles = &self.profiles;
+        let fix_role = |profile_id: &mut Option<String>, model: &mut Option<String>| {
+            let profile = profiles.iter().find(|p| Some(&p.id) == profile_id.as_ref());
+            if profile.is_none() {
+                *profile_id = None;
+            }
+            if !profile.is_some_and(|p| model.as_ref().is_some_and(|m| p.models.contains(m))) {
+                *model = None;
+            }
+        };
+        let roles = &mut self.roles;
+        fix_role(&mut roles.chat_profile_id, &mut roles.chat_model);
+        fix_role(&mut roles.fast_profile_id, &mut roles.fast_model);
+        if let EmbeddingConfig::Http { profile_id, model } = &roles.embeddings
+            && (model.trim().is_empty() || !profiles.iter().any(|p| &p.id == profile_id))
+        {
+            roles.embeddings = EmbeddingConfig::Off;
+        }
+    }
+
+    /// The config for one request, answered by `choice` when the user picked a model for it.
+    pub fn with_model(mut self, choice: Option<&ModelChoice>) -> Self {
+        if let Some(c) = choice {
+            self.roles.chat_profile_id = Some(c.profile_id.clone());
+            self.roles.chat_model = Some(c.model.clone());
+        }
+        self
     }
 
     pub fn save(&self, path: &Path) -> Result<(), AiError> {
@@ -130,6 +195,7 @@ impl AiConfig {
                 profile.api_key = None;
             }
         }
+        out.normalize();
         out
     }
 
@@ -163,8 +229,9 @@ impl AiConfig {
                 .ok_or_else(|| AiError::Config(format!("AI profile not found: {pid}")))?
         } else {
             self.profiles
-                .first()
-                .ok_or_else(|| AiError::Config("No AI provider profiles configured".into()))?
+                .iter()
+                .find(|p| !p.models.is_empty() || !p.default_model.is_empty())
+                .ok_or_else(|| AiError::Config("No AI models configured".into()))?
         };
         let model = model_override
             .map(str::trim)
