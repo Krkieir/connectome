@@ -8,6 +8,7 @@ use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue, ORIGIN, REF
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::session_identity::{apply_identity, is_same_login};
 use crate::{
     CHROME_USER_AGENT, ChatGptChatSummary, CoreError, ParsedChatGptConversation,
     parse_chatgpt_conversation, parse_chatgpt_conversation_list, write_atomic,
@@ -16,6 +17,8 @@ use crate::{
 use super::validate_media_response;
 
 const CHATGPT_BASE_URL: &str = "https://chatgpt.com";
+const SESSION_COOKIE_PREFIXES: &[&str] =
+    &["__Secure-next-auth.session-token", "next-auth.session-token"];
 const PAGE_SIZE: usize = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,7 +71,14 @@ pub fn save_chatgpt_session_file(
 ) -> Result<(), String> {
     fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
     let path = local_cache_dir.join("chatgpt_session.json");
-    let existing = load_chatgpt_session_file(local_cache_dir);
+    // A different login must not inherit the previous account's email/label.
+    let existing = load_chatgpt_session_file(local_cache_dir).filter(|e| {
+        is_same_login(
+            SESSION_COOKIE_PREFIXES,
+            (&e.cookie_header, e.access_token.as_deref()),
+            (cookie_header, access_token),
+        )
+    });
     let data = ChatGptSessionFile {
         cookie_header: cookie_header.trim().to_string(),
         access_token: access_token
@@ -96,22 +106,7 @@ pub fn update_chatgpt_session_identity(
     let Some(mut data) = load_chatgpt_session_file(local_cache_dir) else {
         return false;
     };
-    let clean_email = email.map(str::trim).filter(|s| !s.is_empty());
-    let clean_label = label.map(str::trim).filter(|s| !s.is_empty());
-    let mut changed = false;
-    if let Some(em) = clean_email
-        && data.email.as_deref() != Some(em)
-    {
-        data.email = Some(em.to_string());
-        changed = true;
-    }
-    let next_lbl = clean_label.or(clean_email);
-    if let Some(lbl) = next_lbl
-        && data.label.as_deref().map(str::trim).unwrap_or("").is_empty()
-    {
-        data.label = Some(lbl.to_string());
-        changed = true;
-    }
+    let changed = apply_identity(&mut data.email, &mut data.label, email, label);
     if !changed {
         return false;
     }
@@ -181,6 +176,15 @@ impl ChatGptSyncClient {
             return Ok(tok.clone());
         }
         Ok(self.fetch_session_info().await?.access_token)
+    }
+
+    /// Checks the login against the backend API. Works for token-only sessions, where
+    /// `/api/auth/session` cannot be used because there are no cookies.
+    pub async fn verify_access_token(&self) -> Result<(), CoreError> {
+        let token = self.resolve_access_token().await?;
+        let url =
+            format!("{CHATGPT_BASE_URL}/backend-api/conversations?offset=0&limit=1&order=updated");
+        self.get_authed_json(&url, &token).await.map(|_| ())
     }
 
     pub async fn fetch_session_info(&self) -> Result<ChatGptSessionInfo, CoreError> {

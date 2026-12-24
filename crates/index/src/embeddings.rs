@@ -263,11 +263,14 @@ pub fn get_embedding_status(db: &IndexDb, model_name: &str) -> Result<EmbeddingS
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn vector_search(
     db: &IndexDb,
     query_vec: &[f32],
     model_name: &str,
     provider: Option<&str>,
+    account_id: Option<&str>,
+    project_id: Option<&str>,
     tags: &[String],
     role_filter: Option<&str>,
     limit: usize,
@@ -290,6 +293,21 @@ pub fn vector_search(
     if let Some(prov) = provider.filter(|p| !p.is_empty()) {
         sql.push_str(" AND c.provider = ?");
         params.push(SqlValue::Text(prov.to_string()));
+    }
+    if let Some(acc) = account_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(lbl) = acc.strip_prefix("label:") {
+            sql.push_str(" AND c.account_label = ?");
+            params.push(SqlValue::Text(lbl.to_string()));
+        } else {
+            sql.push_str(" AND c.account_id = ?");
+            params.push(SqlValue::Text(acc.to_string()));
+        }
+    }
+    if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.chat_id = c.chat_id AND cp.project_id = ?)",
+        );
+        params.push(SqlValue::Text(pid.to_string()));
     }
     if let Some(role) = role_filter.filter(|r| !r.is_empty()) {
         sql.push_str(" AND e.role = ?");
@@ -391,6 +409,8 @@ pub fn hybrid_search(
             v,
             m,
             query.provider.as_deref(),
+            query.account_id.as_deref(),
+            query.project_id.as_deref(),
             &query.tags,
             role_filter,
             fetch_limit,

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -110,6 +111,52 @@ pub fn save_auto_sync_config(
     Ok(normalized)
 }
 
+const SYNC_HISTORY_FILE: &str = "sync_history.json";
+
+fn sync_history_key(archive_root: &Path, source: &str) -> String {
+    format!("{}|{source}", archive_root.display())
+}
+
+fn load_sync_history(local_cache_dir: &Path) -> BTreeMap<String, bool> {
+    fs::read(local_cache_dir.join(SYNC_HISTORY_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// True when an earlier sync of `source` into this archive walked the whole remote history and
+/// saved every chat. Only then may a delta sync stop at the first run of unchanged chats:
+/// otherwise older chats missed by an interrupted sync would never be fetched.
+pub fn is_sync_history_complete(local_cache_dir: &Path, archive_root: &Path, source: &str) -> bool {
+    load_sync_history(local_cache_dir)
+        .get(&sync_history_key(archive_root, source))
+        .copied()
+        .unwrap_or(false)
+}
+
+/// Set to `false` before the first chat of a run is written, and to `true` once the run has
+/// finished without errors or cancellation.
+pub fn set_sync_history_complete(
+    local_cache_dir: &Path,
+    archive_root: &Path,
+    source: &str,
+    complete: bool,
+) {
+    let mut history = load_sync_history(local_cache_dir);
+    if history.insert(sync_history_key(archive_root, source), complete) == Some(complete) {
+        return;
+    }
+    let saved = fs::create_dir_all(local_cache_dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| serde_json::to_vec_pretty(&history).map_err(|e| e.to_string()))
+        .and_then(|bytes| {
+            write_atomic(&local_cache_dir.join(SYNC_HISTORY_FILE), &bytes).map_err(|e| e.to_string())
+        });
+    if let Err(err) = saved {
+        tracing::warn!("Failed to save sync history marker: {err}");
+    }
+}
+
 /// Returns true when a sync error indicates auth expiration, CAPTCHA, rate limit, or Cloudflare challenge,
 /// in which case background AutoSyncScheduler must auto-pause instead of hammering the provider.
 pub fn is_auto_pause_error(err: &str) -> bool {
@@ -189,6 +236,21 @@ mod tests {
         assert!(es.triggered());
         es.reset();
         assert!(!es.triggered());
+    }
+
+    #[test]
+    fn sync_history_is_tracked_per_archive_and_source() {
+        let dir = std::env::temp_dir().join(format!("connectome_hist_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (a, b) = (Path::new("/archive/a"), Path::new("/archive/b"));
+        assert!(!is_sync_history_complete(&dir, a, "chatgpt:x"));
+        set_sync_history_complete(&dir, a, "chatgpt:x", true);
+        assert!(is_sync_history_complete(&dir, a, "chatgpt:x"));
+        assert!(!is_sync_history_complete(&dir, b, "chatgpt:x"));
+        assert!(!is_sync_history_complete(&dir, a, "chatgpt:y"));
+        set_sync_history_complete(&dir, a, "chatgpt:x", false);
+        assert!(!is_sync_history_complete(&dir, a, "chatgpt:x"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

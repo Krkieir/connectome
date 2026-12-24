@@ -176,6 +176,15 @@ fn url_encode_component(input: &str) -> String {
     out
 }
 
+/// Result of listing chats.
+#[derive(Debug, Clone, Default)]
+pub struct GeminiChatListing {
+    pub chats: Vec<GeminiChatSummary>,
+    /// False when Google stopped returning pages before the end of the history. True when the
+    /// end was reached or the caller stopped the listing itself.
+    pub complete: bool,
+}
+
 pub struct GeminiSyncClient {
     http: reqwest::Client,
     http_media: reqwest::Client,
@@ -369,6 +378,7 @@ impl GeminiSyncClient {
     {
         self.list_chats_with_early_stop(tokens, start_cursor, on_cursor, on_progress, |_| false)
             .await
+            .map(|listing| listing.chats)
     }
 
     pub async fn list_chats_with_early_stop<F, C, S>(
@@ -378,7 +388,7 @@ impl GeminiSyncClient {
         mut on_cursor: C,
         mut on_progress: F,
         mut should_stop_page: S,
-    ) -> Result<Vec<GeminiChatSummary>, CoreError>
+    ) -> Result<GeminiChatListing, CoreError>
     where
         C: FnMut(Option<&str>, usize, usize),
         F: FnMut(usize),
@@ -386,6 +396,8 @@ impl GeminiSyncClient {
     {
         let mut all_chats = Vec::new();
         let mut seen_ids = HashSet::new();
+        let mut pinned_ok = true;
+        let mut reached_end = false;
 
         // 1. Fetch pinned chats first ([page_size, cursor, [1, null, 1]])
         let mut pinned_cursor: Option<String> = None;
@@ -396,6 +408,7 @@ impl GeminiSyncClient {
                 None => json!([100, null, [1, null, 1]]),
             };
             let Ok(raw_text) = self.post_batchexecute("MaZiqc", &payload, tokens).await else {
+                pinned_ok = false;
                 break;
             };
             let parsed = parse_batchexecute_response(&raw_text);
@@ -488,6 +501,7 @@ impl GeminiSyncClient {
                 }
             }
 
+            let page_loaded = !frames.is_empty();
             let mut page_next_cursor: Option<String> = None;
             let mut found_in_page = 0usize;
             let mut page_items = Vec::new();
@@ -528,6 +542,7 @@ impl GeminiSyncClient {
                     total_listed = all_chats.len(),
                     "Gemini delta sync early-stop triggered"
                 );
+                reached_end = true;
                 break;
             }
 
@@ -535,13 +550,19 @@ impl GeminiSyncClient {
                 Some(next) if found_in_page > 0 && seen_cursors.insert(next.clone()) => {
                     cursor = Some(next);
                 }
-                _ => break,
+                next => {
+                    reached_end = page_loaded && next.is_none();
+                    break;
+                }
             }
 
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
 
-        Ok(all_chats)
+        Ok(GeminiChatListing {
+            chats: all_chats,
+            complete: pinned_ok && reached_end,
+        })
     }
 
     pub async fn fetch_chat(

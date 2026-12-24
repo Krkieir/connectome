@@ -1,3 +1,4 @@
+pub mod auto_process;
 pub mod client;
 pub mod config;
 pub mod error;
@@ -7,6 +8,7 @@ pub mod projects_pipeline;
 pub mod tools;
 pub mod wiki;
 
+pub use auto_process::{AutoProcessReport, process_synced_chats};
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
     AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, EmbeddingConfig,

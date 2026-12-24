@@ -132,6 +132,9 @@ pub struct ApplySynthesisReport {
     pub merged_projects: usize,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// Projects that this run deleted (cleared auto projects and merge sources).
+    #[serde(default)]
+    pub removed_project_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -317,6 +320,8 @@ pub fn apply_project_synthesis(
     let mut temp_to_real: HashMap<String, String> = HashMap::new();
     let mut touched_projects: HashSet<String> = HashSet::new();
 
+    let project_ids_before: Vec<String> = list_projects(db)?.into_iter().map(|p| p.id).collect();
+
     if req.replace_auto_assignments {
         clear_auto_project_assignments(db)?;
     }
@@ -452,6 +457,13 @@ pub fn apply_project_synthesis(
             }
         }
     }
+
+    let project_ids_after: HashSet<String> = list_projects(db)?.into_iter().map(|p| p.id).collect();
+    report.removed_project_ids = project_ids_before
+        .into_iter()
+        .chain(report.created_projects.iter().map(|p| p.id.clone()))
+        .filter(|id| !project_ids_after.contains(id))
+        .collect();
 
     report.warnings = validate_project_plan_quality(db, &req.plan);
     Ok(report)
@@ -1063,7 +1075,7 @@ pub fn parse_synthesis_preview_json(
     Ok(preview)
 }
 
-async fn extract_single_passport(
+pub(crate) async fn extract_single_passport(
     config: &AiConfig,
     db: &IndexDb,
     chat_id: &str,

@@ -51,10 +51,10 @@ export function AccountsHealthModal({
     void runHealthCheck();
   }, [client]);
 
-  const handleReauth = async (provider: string) => {
+  const handleReauth = async (provider: string, accountId: string) => {
     setError(null);
     try {
-      await client.openProviderLogin(provider);
+      await client.openProviderLogin(provider, accountId);
     } catch {
       onClose();
       onOpenSettings();
@@ -175,7 +175,7 @@ export function AccountsHealthModal({
                         <button
                           type="button"
                           className="btn-secondary"
-                          onClick={() => void handleReauth(item.provider)}
+                          onClick={() => void handleReauth(item.provider, item.id)}
                         >
                           <LogIn size={14} />
                           <span>

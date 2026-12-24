@@ -8,11 +8,14 @@ use reqwest::header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue, ORIGIN, REF
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::session_identity::{apply_identity, is_same_login};
 use crate::{
     CHROME_USER_AGENT, ChatDocument, CoreError, parse_deepseek_conversation, write_atomic,
 };
 
 const DEEPSEEK_BASE_URL: &str = "https://chat.deepseek.com";
+const SESSION_COOKIE_PREFIXES: &[&str] =
+    &["ds_session_id"];
 const PAGE_SIZE: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +36,11 @@ pub struct DeepSeekSessionFile {
 }
 
 impl DeepSeekSessionFile {
+    /// DeepSeek's API only accepts the Bearer `userToken`; cookies alone are not a login.
+    pub fn is_authenticated(&self) -> bool {
+        self.bearer_token.as_deref().is_some_and(|t| !t.trim().is_empty())
+    }
+
     pub fn effective_label(&self) -> String {
         self.label
             .as_deref()
@@ -75,7 +83,14 @@ pub fn save_deepseek_session_file(
 ) -> Result<(), String> {
     fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
     let path = local_cache_dir.join("deepseek_session.json");
-    let existing = load_deepseek_session_file(local_cache_dir);
+    // A different login must not inherit the previous account's email/label.
+    let existing = load_deepseek_session_file(local_cache_dir).filter(|e| {
+        is_same_login(
+            SESSION_COOKIE_PREFIXES,
+            (&e.cookie_header, e.bearer_token.as_deref()),
+            (cookie_header, bearer_token),
+        )
+    });
     let data = DeepSeekSessionFile {
         cookie_header: cookie_header.trim().to_string(),
         bearer_token: bearer_token
@@ -103,22 +118,7 @@ pub fn update_deepseek_session_identity(
     let Some(mut data) = load_deepseek_session_file(local_cache_dir) else {
         return false;
     };
-    let clean_email = email.map(str::trim).filter(|s| !s.is_empty());
-    let clean_label = label.map(str::trim).filter(|s| !s.is_empty());
-    let mut changed = false;
-    if let Some(em) = clean_email
-        && data.email.as_deref() != Some(em)
-    {
-        data.email = Some(em.to_string());
-        changed = true;
-    }
-    let next_lbl = clean_label.or(clean_email);
-    if let Some(lbl) = next_lbl
-        && data.label.as_deref().map(str::trim).unwrap_or("").is_empty()
-    {
-        data.label = Some(lbl.to_string());
-        changed = true;
-    }
+    let changed = apply_identity(&mut data.email, &mut data.label, email, label);
     if !changed {
         return false;
     }
@@ -134,6 +134,19 @@ pub fn remove_deepseek_session_file(local_cache_dir: &Path) -> Result<(), String
         fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// Extracts the token from the raw `localStorage.userToken` value, which is either
+/// `{"value":"<token>",...}`, a JSON string, or the bare token.
+pub fn parse_deepseek_user_token(raw: &str) -> Option<String> {
+    let token = match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(s)) => s,
+        Ok(Value::Object(map)) => map.get("value")?.as_str()?.to_string(),
+        Ok(_) => return None,
+        Err(_) => raw.to_string(),
+    };
+    let token = token.trim();
+    (!token.is_empty()).then(|| token.to_string())
 }
 
 fn is_challenge_body(body: &str) -> bool {
@@ -312,11 +325,18 @@ impl DeepSeekSyncClient {
                 .get("data")
                 .and_then(|d| d.get("biz_data"))
                 .unwrap_or(&Value::Null);
-            let sessions = biz
-                .get("chat_sessions")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            // DeepSeek reports failures as HTTP 200 without `chat_sessions`. An empty list here
+            // would look like a finished history.
+            let Some(sessions) = biz.get("chat_sessions").and_then(Value::as_array).cloned()
+            else {
+                let msg = json.get("msg").and_then(Value::as_str).unwrap_or("нет chat_sessions");
+                return Err(match json.get("code").and_then(Value::as_i64) {
+                    Some(40001..=40003) => CoreError::Auth(format!(
+                        "DeepSeek: сессия истекла ({msg}). Войдите заново через браузер/WebView."
+                    )),
+                    _ => CoreError::Sync(format!("DeepSeek вернул неожиданный список чатов: {msg}")),
+                });
+            };
             if sessions.is_empty() {
                 break;
             }

@@ -11,12 +11,12 @@ use connectome_core::{
     MarkdownExportOptions, MyActivityClient, ProvidersSnapshot, WidgetKind, WidgetRef,
     account_profile_dir, build_providers_snapshot, chat_matches_local_with_cached_media,
     check_all_accounts_health, collect_sync_accounts, detect_google_account_email,
-    export_chat_to_file, is_auto_pause_error, is_default_account_label, load_auto_sync_config,
+    export_chat_to_file, is_auto_pause_error, is_default_account_label, is_sync_history_complete, load_auto_sync_config,
     load_chatgpt_session_file, load_gemini_session_file, load_google_accounts,
     myactivity_entry_to_chat_document, next_new_account_id_and_label,
     parse_chatgpt_conversations_export, parse_gemini_fixture_json, remove_chatgpt_session_file,
     save_auto_sync_config, save_chatgpt_session_file, save_google_accounts,
-    set_account_myactivity_cookies, store_downloaded_attachment, summarize_google_accounts,
+    set_account_myactivity_cookies, set_sync_history_complete, store_downloaded_attachment, summarize_google_accounts,
     update_account_label_if_default, update_chatgpt_session_identity,
     upsert_google_account_cookies, write_atomic,
 };
@@ -1085,6 +1085,44 @@ struct DesktopSyncCounters {
     updated_ann_ids: Vec<String>,
 }
 
+/// Runs the optional AI processing of freshly synced chats in the background.
+pub(crate) fn spawn_auto_process(
+    app: &AppHandle,
+    db: &IndexDb,
+    store: &ArchiveStore,
+    chat_ids: Vec<String>,
+) {
+    if chat_ids.is_empty() {
+        return;
+    }
+    let (app, db, store) = (app.clone(), db.clone(), store.clone());
+    tauri::async_runtime::spawn(async move {
+        let cfg_path = {
+            let state = app.state::<AppState>();
+            let rt = state.runtime.read().await;
+            desktop_ai_config_path(&rt.local_cache_dir)
+        };
+        let result = match connectome_ai::AiConfig::load_or_default(&cfg_path) {
+            Ok(cfg) => connectome_ai::process_synced_chats(&cfg, &db, &store, &chat_ids).await,
+            Err(err) => Err(err),
+        };
+        match result {
+            Ok(report) if report.processed > 0 => {
+                let _ = app.emit(
+                    "archive-updated",
+                    IndexUpdateEvent {
+                        updated_chat_ids: chat_ids,
+                        removed_chat_ids: Vec::new(),
+                        updated_annotation_chat_ids: Vec::new(),
+                    },
+                );
+            }
+            Ok(_) => {}
+            Err(err) => warn!("Post-sync processing failed: {err}"),
+        }
+    });
+}
+
 fn sync_remote_pin(
     store: &ArchiveStore,
     db: &connectome_index::IndexDb,
@@ -1288,6 +1326,7 @@ async fn run_desktop_unified_sync(
         .await
         .map_err(|e| e.to_string())??;
 
+        spawn_auto_process(&app, &db, &store, counters.updated_ids.clone());
         let _ = app.emit(
             "archive-updated",
             IndexUpdateEvent {
@@ -1381,9 +1420,14 @@ async fn sync_single_desktop_gemini_account(
         last_error: counters.last_error.clone(),
     });
 
-    let mut early_stop = (mode == SyncMode::Smart)
+    // Stopping early is only safe once the whole history has been saved: after an interrupted
+    // sync, unchanged recent chats may be followed by older ones that were never fetched.
+    let history_source = format!("gemini:{}", account.id);
+    let history_complete =
+        is_sync_history_complete(local_cache_dir, store.root(), &history_source);
+    let mut early_stop = (mode == SyncMode::Smart && history_complete)
         .then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
-    let summaries = client
+    let listing = client
         .list_chats_with_early_stop(
             &tokens,
             None,
@@ -1431,6 +1475,10 @@ async fn sync_single_desktop_gemini_account(
         )
         .await
         .map_err(|e| e.to_string())?;
+
+    let summaries = listing.chats;
+    let errors_before = counters.errors;
+    set_sync_history_complete(local_cache_dir, store.root(), &history_source, false);
 
     counters.total_chats += summaries.len();
     let index_map = std::sync::Arc::new(GeminiIndexMap::default());
@@ -1637,6 +1685,13 @@ async fn sync_single_desktop_gemini_account(
         if auth_aborted || state.sync_cancel.load(Ordering::Relaxed) {
             break;
         }
+    }
+
+    if listing.complete
+        && counters.errors == errors_before
+        && !state.sync_cancel.load(Ordering::Relaxed)
+    {
+        set_sync_history_complete(local_cache_dir, store.root(), &history_source, true);
     }
 
     Ok(())
@@ -2589,9 +2644,10 @@ pub async fn start_chatgpt_sync(
         let _ = app.emit("gemini-sync-progress", &err_prog);
     }
 
-    res
+    res.map(|_| ())
 }
 
+/// Returns the last per-chat error, so that auto-sync can pause on auth/CAPTCHA failures.
 #[allow(clippy::too_many_arguments)]
 async fn run_desktop_chatgpt_sync(
     app: &AppHandle,
@@ -2602,7 +2658,7 @@ async fn run_desktop_chatgpt_sync(
     access_token: Option<&str>,
     user_agent: Option<&str>,
     full_resync: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let _ = app.emit(
         "gemini-sync-progress",
         GeminiSyncProgress {
@@ -2630,10 +2686,18 @@ async fn run_desktop_chatgpt_sync(
             .get_chat_sync_markers()
             .unwrap_or_default()
     };
+    let history_source = format!(
+        "chatgpt:{}",
+        load_chatgpt_session_file(local_cache_dir)
+            .map(|s| s.effective_label())
+            .unwrap_or_default()
+    );
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(local_cache_dir, store.root(), &history_source);
     let mut active_early_stop =
-        (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+        early_stop_allowed.then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
     let mut archived_early_stop =
-        (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+        early_stop_allowed.then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
     let chats = client
         .list_conversations_with_early_stop(&token, |is_archived, page_items| {
             let es = if is_archived {
@@ -2664,8 +2728,11 @@ async fn run_desktop_chatgpt_sync(
         .await
         .map_err(|e| e.to_string())?;
 
+    set_sync_history_complete(local_cache_dir, store.root(), &history_source, false);
+
     let total = chats.len();
     let mut synced = 0usize;
+    let mut changed_ids = Vec::new();
     let mut skipped = 0usize;
     let mut errors = 0usize;
     let mut last_error: Option<String> = None;
@@ -2746,6 +2813,7 @@ async fn run_desktop_chatgpt_sync(
                     last_error = Some(e.to_string());
                 } else {
                     synced += 1;
+                    changed_ids.push(chat_id);
                 }
             }
             Err(e) => {
@@ -2754,6 +2822,10 @@ async fn run_desktop_chatgpt_sync(
             }
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Acquire) {
+        set_sync_history_complete(local_cache_dir, store.root(), &history_source, true);
     }
 
     if synced > 0 {
@@ -2765,6 +2837,8 @@ async fn run_desktop_chatgpt_sync(
             }
         })
         .await;
+        let db = state.runtime.read().await.db.clone();
+        spawn_auto_process(app, &db, store, changed_ids);
     }
 
     let done_phase = if state.sync_cancel.load(Ordering::Acquire) {
@@ -2782,13 +2856,13 @@ async fn run_desktop_chatgpt_sync(
             skipped,
             errors,
             chat_title: None,
-            last_error,
+            last_error: last_error.clone(),
             provider: Some("chatgpt".to_string()),
             ..Default::default()
         },
     );
 
-    Ok(())
+    Ok(last_error)
 }
 
 #[tauri::command]
@@ -2819,6 +2893,8 @@ pub async fn import_chatgpt_json(
 
     let mut imported = 0usize;
     let mut skipped = 0usize;
+    // A failed write must still index the saved chats and resume the watcher below.
+    let mut write_error: Option<String> = None;
     for parsed in parsed_list {
         if let Ok(Some(ex)) = store.read_chat(&parsed.document.id)
             && chat_matches_local_with_cached_media(&ex, &parsed.document, &store)
@@ -2826,9 +2902,10 @@ pub async fn import_chatgpt_json(
             skipped += 1;
             continue;
         }
-        store
-            .write_chat(&parsed.document)
-            .map_err(|e| e.to_string())?;
+        if let Err(e) = store.write_chat(&parsed.document) {
+            write_error = Some(e.to_string());
+            break;
+        }
         imported += 1;
     }
 
@@ -2845,6 +2922,9 @@ pub async fn import_chatgpt_json(
 
     if let Some(w) = &state.runtime.read().await.watcher {
         w.set_paused(false);
+    }
+    if let Some(e) = write_error {
+        return Err(e);
     }
 
     Ok(ImportChatGptJsonResult { imported, skipped })
@@ -2899,6 +2979,8 @@ async fn import_desktop_generic_docs(
     let mut imported = 0usize;
     let mut skipped = 0usize;
     let mut updated_ids = Vec::new();
+    // A failed write must still index the saved chats and resume the watcher below.
+    let mut write_error: Option<String> = None;
     for doc in docs {
         if let Ok(Some(ex)) = store.read_chat(&doc.id)
             && ex.content_hash == doc.content_hash
@@ -2906,7 +2988,10 @@ async fn import_desktop_generic_docs(
             skipped += 1;
             continue;
         }
-        store.write_chat(&doc).map_err(|e| e.to_string())?;
+        if let Err(e) = store.write_chat(&doc) {
+            write_error = Some(e.to_string());
+            break;
+        }
         updated_ids.push(doc.id);
         imported += 1;
     }
@@ -2927,6 +3012,9 @@ async fn import_desktop_generic_docs(
 
     if let Some(w) = &state.runtime.read().await.watcher {
         w.set_paused(false);
+    }
+    if let Some(e) = write_error {
+        return Err(e);
     }
 
     Ok(ImportChatGptJsonResult { imported, skipped })
@@ -2949,11 +3037,12 @@ pub async fn check_providers_health(
 #[tauri::command]
 pub async fn open_provider_login(
     provider: String,
+    account_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     match provider.to_ascii_lowercase().as_str() {
-        "gemini" => open_gemini_login(Some("new".to_string()), app, state).await,
+        "gemini" => open_gemini_login(account_id.or_else(|| Some("new".to_string())), app, state).await,
         "chatgpt" => open_chatgpt_login(app, state).await,
         "deepseek" => crate::commands_ext::open_deepseek_login(app, state).await,
         "perplexity" => crate::commands_ext::open_perplexity_login(app, state).await,
@@ -3059,6 +3148,7 @@ async fn run_desktop_antigravity_sync(
     match res {
         Ok(Ok(report)) => {
             if !report.updated_chat_ids.is_empty() {
+                spawn_auto_process(app, db, store, report.updated_chat_ids.clone());
                 let _ = app.emit(
                     "archive-updated",
                     IndexUpdateEvent {
@@ -3149,9 +3239,11 @@ pub async fn trigger_auto_sync_now(
         status.paused_reason = None;
         status.consecutive_errors = 0;
     }
+    // Wake the scheduler: it sleeps indefinitely while auto-sync is paused.
+    state.auto_sync_notify.notify_waiters();
     let app_bg = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = run_desktop_auto_sync_cycle(&app_bg).await;
+        let _ = run_desktop_auto_sync_cycle(&app_bg, true).await;
     });
     Ok(state.auto_sync_status.read().await.clone())
 }
@@ -3160,6 +3252,8 @@ pub fn spawn_auto_sync_scheduler(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let state = app.state::<AppState>();
+            // Created before reading the status so that a change made in between is not missed.
+            let notified = state.auto_sync_notify.notified();
             let (enabled, interval_minutes, paused) = {
                 let s = state.auto_sync_status.read().await;
                 (
@@ -3173,7 +3267,7 @@ pub fn spawn_auto_sync_scheduler(app: AppHandle) {
                 if !enabled {
                     state.auto_sync_status.write().await.next_run_at = None;
                 }
-                state.auto_sync_notify.notified().await;
+                notified.await;
                 continue;
             }
 
@@ -3184,19 +3278,20 @@ pub fn spawn_auto_sync_scheduler(app: AppHandle) {
 
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {
-                    let _ = run_desktop_auto_sync_cycle(&app).await;
+                    let _ = run_desktop_auto_sync_cycle(&app, false).await;
                 }
-                _ = state.auto_sync_notify.notified() => {}
+                _ = notified => {}
             }
         }
     });
 }
 
-async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
+/// `manual` runs ("check now") are allowed while scheduled auto-sync is disabled.
+async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<(), String> {
     let state = app.state::<AppState>();
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let cfg = load_auto_sync_config(&cache_dir);
-    if !cfg.enabled {
+    if !manual && !cfg.enabled {
         return Ok(());
     }
     if state
@@ -3290,6 +3385,7 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
                     let _ = rebuild_graph_edges(&db_sync, &store_sync, &GraphConfig::default());
                 })
                 .await;
+                spawn_auto_process(app, &db, &store, counters.updated_ids.clone());
                 let _ = app.emit(
                     "archive-updated",
                     IndexUpdateEvent {
@@ -3325,7 +3421,10 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
         )
         .await
         {
-            Ok(()) => summary_parts.push("ChatGPT: ok".to_string()),
+            Ok(last_error) => {
+                pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                summary_parts.push("ChatGPT: ok".to_string());
+            }
             Err(e) => {
                 if is_auto_pause_error(&e) {
                     pause_err = Some(e.clone());
@@ -3365,7 +3464,10 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
         )
         .await
         {
-            Ok(()) => summary_parts.push("DeepSeek: ok".to_string()),
+            Ok(last_error) => {
+                pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                summary_parts.push("DeepSeek: ok".to_string());
+            }
             Err(e) => {
                 if is_auto_pause_error(&e) {
                     pause_err = Some(e.clone());
@@ -3392,7 +3494,10 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
         )
         .await
         {
-            Ok(()) => summary_parts.push("Perplexity: ok".to_string()),
+            Ok(last_error) => {
+                pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                summary_parts.push("Perplexity: ok".to_string());
+            }
             Err(e) => {
                 if is_auto_pause_error(&e) {
                     pause_err = Some(e.clone());
@@ -3409,6 +3514,8 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
         s.last_result = Some(format!("Авто-пауза: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);
         s.next_run_at = None;
+        // After a manual run the scheduler may be waiting for its next tick; make it re-check.
+        state.auto_sync_notify.notify_waiters();
     } else if let Some(err) = any_err {
         s.last_result = Some(format!("Ошибка: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);

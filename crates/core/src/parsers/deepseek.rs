@@ -346,7 +346,12 @@ pub fn parse_deepseek_conversation(raw: &Value) -> Result<ChatDocument, CoreErro
         }
     }
 
-    let active_leaf_id = nodes.keys().last().cloned();
+    // Ids are numeric strings, so map order ("10" < "2") says nothing about recency.
+    let active_leaf_id = nodes
+        .values()
+        .filter(|n| !n.children_ids.iter().any(|c| nodes.contains_key(c)))
+        .max_by_key(|n| (n.timestamp, n.id.parse::<u64>().ok(), n.id.as_str()))
+        .map(|n| n.id.clone());
     let mut doc = ChatDocument {
         schema_version: CURRENT_CHAT_SCHEMA,
         id: format!("deepseek_{ext_id}"),

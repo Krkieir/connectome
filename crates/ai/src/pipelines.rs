@@ -189,6 +189,39 @@ pub struct ContinueChatResponse {
     pub model: String,
 }
 
+/// Embeds one chat and replaces its stored vectors. Returns `false` when it has no text.
+pub(crate) async fn embed_chat(
+    client: &LlmClient,
+    db: &IndexDb,
+    model: &str,
+    chat_id: &str,
+    content_hash: &str,
+) -> Result<bool, AiError> {
+    let chunks = load_chat_chunks_for_embedding(db, chat_id, content_hash)?;
+    if chunks.is_empty() {
+        return Ok(false);
+    }
+    let mut records = Vec::with_capacity(chunks.len());
+    for batch in chunks.chunks(24) {
+        let texts: Vec<&str> = batch.iter().map(|c| c.text.as_str()).collect();
+        let vecs = client.embed(model, &texts).await?;
+        for (item, vec) in batch.iter().zip(vecs.into_iter()) {
+            if !vec.is_empty() {
+                records.push(EmbeddingRecord {
+                    chat_id: item.chat_id.clone(),
+                    node_id: item.node_id.clone(),
+                    chunk_idx: item.chunk_idx,
+                    role: item.role.clone(),
+                    content_hash: item.content_hash.clone(),
+                    vector: vec,
+                });
+            }
+        }
+    }
+    replace_chat_embeddings(db, chat_id, model, &records)?;
+    Ok(true)
+}
+
 /// Rebuilds missing vector embeddings for chats in `db` using the configured embedding profile.
 pub async fn rebuild_embeddings<F>(
     config: &AiConfig,
@@ -217,28 +250,9 @@ where
             break;
         }
         for (chat_id, content_hash) in pending {
-            let chunks = load_chat_chunks_for_embedding(db, &chat_id, &content_hash)?;
-            if chunks.is_empty() {
+            if !embed_chat(&client, db, model, &chat_id, &content_hash).await? {
                 continue;
             }
-            let mut records = Vec::with_capacity(chunks.len());
-            for batch in chunks.chunks(24) {
-                let texts: Vec<&str> = batch.iter().map(|c| c.text.as_str()).collect();
-                let vecs = client.embed(model, &texts).await?;
-                for (item, vec) in batch.iter().zip(vecs.into_iter()) {
-                    if !vec.is_empty() {
-                        records.push(EmbeddingRecord {
-                            chat_id: item.chat_id.clone(),
-                            node_id: item.node_id.clone(),
-                            chunk_idx: item.chunk_idx,
-                            role: item.role.clone(),
-                            content_hash: item.content_hash.clone(),
-                            vector: vec,
-                        });
-                    }
-                }
-            }
-            replace_chat_embeddings(db, &chat_id, model, &records)?;
             let status = get_embedding_status(db, model)?;
             on_progress(status.embedded_chats, status.total_chats);
         }
@@ -1047,47 +1061,35 @@ async fn retrieve_hits_for_scope(
             date_from,
             date_to,
         } => {
-            let mut hits = smart_search(
+            smart_search(
                 config,
                 db,
                 query,
                 provider.as_deref(),
+                account_id.as_deref(),
+                project_id.as_deref(),
                 tags,
                 date_from.as_deref(),
                 date_to.as_deref(),
                 role_filter,
-                if project_id.is_some() || account_id.is_some() {
-                    limit * 4
-                } else {
-                    limit
-                },
+                limit,
             )
-            .await?;
-            if let Some(acc) = account_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                hits.retain(|h| h.account_id.as_deref() == Some(acc));
-            }
-            if let Some(pid) = project_id.as_deref().filter(|s| !s.trim().is_empty()) {
-                let allowed: HashSet<String> = connectome_index::list_project_chats(db, pid)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|c| c.chat_id)
-                    .collect();
-                hits.retain(|h| allowed.contains(&h.chat_id));
-            }
-            hits.truncate(limit);
-            Ok(hits)
+            .await
         }
         AskScope::All => {
-            smart_search(config, db, query, None, &[], None, None, role_filter, limit).await
+            smart_search(config, db, query, None, None, None, &[], None, None, role_filter, limit).await
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn smart_search(
     config: &AiConfig,
     db: &IndexDb,
     query: &str,
     provider: Option<&str>,
+    account_id: Option<&str>,
+    project_id: Option<&str>,
     tags: &[String],
     date_from: Option<&str>,
     date_to: Option<&str>,
@@ -1118,7 +1120,8 @@ async fn smart_search(
     let full_sq = SearchQuery {
         query: query.to_string(),
         provider: provider.map(str::to_string),
-        account_id: None,
+        account_id: account_id.map(str::to_string),
+        project_id: project_id.map(str::to_string),
         tags: tags.to_vec(),
         date_from: date_from.map(str::to_string),
         date_to: date_to.map(str::to_string),
@@ -1142,7 +1145,8 @@ async fn smart_search(
         let kw_sq = SearchQuery {
             query: kw.clone(),
             provider: provider.map(str::to_string),
-            account_id: None,
+            account_id: account_id.map(str::to_string),
+            project_id: project_id.map(str::to_string),
             tags: tags.to_vec(),
             date_from: date_from.map(str::to_string),
             date_to: date_to.map(str::to_string),
@@ -1170,8 +1174,31 @@ async fn smart_search(
                 }
             })
             .collect();
+        let account_filter = account_id.map(str::trim).filter(|s| !s.is_empty());
+        let project_chats: Option<HashSet<String>> =
+            match project_id.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(pid) => Some(
+                    connectome_index::list_project_chats(db, pid)?
+                        .into_iter()
+                        .map(|c| c.chat_id)
+                        .collect(),
+                ),
+                None => None,
+            };
         let all_chats = db.list_chats(5000, 0)?;
         for c in all_chats {
+            if let Some(acc) = account_filter {
+                let matches = match acc.strip_prefix("label:") {
+                    Some(lbl) => c.account_label.as_deref() == Some(lbl),
+                    None => c.account_id.as_deref() == Some(acc),
+                };
+                if !matches {
+                    continue;
+                }
+            }
+            if project_chats.as_ref().is_some_and(|ids| !ids.contains(&c.chat_id)) {
+                continue;
+            }
             if let Some(p) = provider.filter(|s| !s.is_empty()) {
                 if c.provider != p {
                     continue;
@@ -1970,16 +1997,18 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
             on_status(&format!("Ищу в архиве: {}", queries.join(", ")));
 
             let mut combined: HashMap<String, SearchHit> = HashMap::new();
-            let (base_provider, base_tags, date_from, date_to) = match default_scope {
+            let (base_provider, base_account, base_project, base_tags, date_from, date_to) = match default_scope {
                 AskScope::Filtered {
                     provider,
-                    account_id: _,
-                    project_id: _,
+                    account_id,
+                    project_id,
                     tags,
                     date_from,
                     date_to,
                 } => (
                     provider.as_deref(),
+                    account_id.as_deref(),
+                    project_id.as_deref(),
                     if scope_tags.is_empty() {
                         tags.clone()
                     } else {
@@ -1988,7 +2017,7 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
                     date_from.as_deref(),
                     date_to.as_deref(),
                 ),
-                _ => (None, scope_tags, None, None),
+                _ => (None, None, None, scope_tags, None, None),
             };
 
             for q in &queries {
@@ -1997,6 +2026,8 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
                     db,
                     q,
                     base_provider,
+                    base_account,
+                    base_project,
                     &base_tags,
                     date_from,
                     date_to,

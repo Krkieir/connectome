@@ -1009,6 +1009,7 @@ export interface ApplySynthesisReport {
   skipped_manual_projects: number;
   marked_one_off: number;
   merged_projects: number;
+  removed_project_ids?: string[];
   warnings?: string[];
 }
 

@@ -9,7 +9,7 @@ use connectome_core::{
 use connectome_index::{
     CURRENT_PASSPORT_VERSION, ChatPassport, GraphConfig, IndexDb, ProjectLinkRole,
     ProjectLinkSource, SearchQuery, UpdateProjectInput, assign_chat_to_project,
-    export_all_contours_to_archive, export_chat_passport_and_links_to_archive,
+    clear_chat_one_off, export_all_contours_to_archive, export_contours_after_removals, export_chat_passport_and_links_to_archive,
     export_project_to_archive, get_chat_project_context, get_graph, get_project,
     get_related_chats, list_all_chat_passports, list_chats_needing_passport, list_inbox_chats,
     list_project_chats, list_projects, load_active_messages_for_ai, mark_chat_one_off,
@@ -423,7 +423,7 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             let account_id = args.get("account_id").and_then(Value::as_str).map(ToString::to_string);
             let date_from = args.get("date_from").and_then(Value::as_str).map(ToString::to_string);
             let date_to = args.get("date_to").and_then(Value::as_str).map(ToString::to_string);
-            let project_id = args.get("project_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+            let project_id = args.get("project_id").and_then(Value::as_str).map(ToString::to_string);
             let tags: Vec<String> = args
                 .get("tags")
                 .and_then(Value::as_array)
@@ -433,32 +433,23 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 .filter(|s| !s.is_empty())
                 .collect();
 
-            let mut hits = search_archive(
+            let hits = search_archive(
                 &ctx.db,
                 &SearchQuery {
                     query: query.to_string(),
                     provider,
                     account_id,
+                    project_id,
                     tags,
                     date_from,
                     date_to,
                     only_active_branch: false,
                     include_thinking: false,
-                    limit: if project_id.is_some() { limit * 4 } else { limit },
+                    limit,
                     offset: 0,
                 },
             )
             .map_err(|e| e.to_string())?;
-
-            if let Some(pid) = project_id {
-                let allowed: HashSet<String> = list_project_chats(&ctx.db, pid)
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .map(|c| c.chat_id)
-                    .collect();
-                hits.retain(|h| allowed.contains(&h.chat_id));
-                hits.truncate(limit);
-            }
             serde_json::to_value(hits).map_err(|e| e.to_string())
         }
         "read_chat" => {
@@ -527,14 +518,11 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
             let provider = args.get("provider").and_then(Value::as_str);
             let account_id = args.get("account_id").and_then(Value::as_str);
-            let chats = ctx.db.list_chats(limit * 3, 0).map_err(|e| e.to_string())?;
-            let filtered: Vec<_> = chats
-                .into_iter()
-                .filter(|c| provider.is_none_or(|p| c.provider == p))
-                .filter(|c| account_id.is_none_or(|a| c.account_id.as_deref() == Some(a)))
-                .take(limit)
-                .collect();
-            serde_json::to_value(filtered).map_err(|e| e.to_string())
+            let chats = ctx
+                .db
+                .list_chats_filtered(provider, account_id, limit, 0)
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(chats).map_err(|e| e.to_string())
         }
         "get_archive_stats" => {
             let stats = ctx.db.get_stats().map_err(|e| e.to_string())?;
@@ -763,7 +751,7 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             let req: ApplySynthesisRequest =
                 serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
             let report = apply_project_synthesis(&ctx.db, &req).map_err(|e| e.to_string())?;
-            let _ = export_all_contours_to_archive(&ctx.db, &ctx.store);
+            let _ = export_contours_after_removals(&ctx.db, &ctx.store, &report.removed_project_ids);
             let _ = write_wiki_index_to_archive(&ctx.db, &ctx.store);
             serde_json::to_value(report).map_err(|e| e.to_string())
         }
@@ -787,8 +775,8 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             } else {
                 let assigned = assign_chat_to_project(
                     &ctx.db,
-                    pid,
                     cid,
+                    pid,
                     confidence,
                     ProjectLinkSource::Incremental,
                     role,
@@ -825,9 +813,20 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
         "mark_chat_one_off" => {
             require_write(ctx, name)?;
             let cid = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
-            let marked = mark_chat_one_off(&ctx.db, cid).map_err(|e| e.to_string())?;
+            let is_one_off = args.get("is_one_off").and_then(Value::as_bool).unwrap_or(true);
+            let changed = if is_one_off {
+                mark_chat_one_off(&ctx.db, cid)
+            } else {
+                clear_chat_one_off(&ctx.db, cid)
+            }
+            .map_err(|e| e.to_string())?;
             let _ = export_chat_passport_and_links_to_archive(&ctx.db, &ctx.store, cid);
-            Ok(json!({ "chat_id": cid, "marked": marked }))
+            Ok(json!({
+                "chat_id": cid,
+                "is_one_off": is_one_off,
+                "marked": is_one_off && changed,
+                "changed": changed,
+            }))
         }
         "rebuild_graph" => {
             require_write(ctx, name)?;

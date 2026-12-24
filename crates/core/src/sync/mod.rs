@@ -7,6 +7,7 @@ pub mod gemini_client;
 pub mod myactivity_client;
 pub mod perplexity_client;
 pub mod providers;
+mod session_identity;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -28,7 +29,8 @@ pub use antigravity_client::{
 };
 pub use auto_sync::{
     AutoSyncConfig, AutoSyncStatus, DEFAULT_EARLY_STOP_THRESHOLD, DeltaEarlyStop,
-    is_auto_pause_error, load_auto_sync_config, save_auto_sync_config,
+    is_auto_pause_error, is_sync_history_complete, load_auto_sync_config, save_auto_sync_config,
+    set_sync_history_complete,
 };
 pub use chatgpt_client::{
     ChatGptSessionFile, ChatGptSessionInfo, ChatGptSyncClient, load_chatgpt_session_file,
@@ -36,7 +38,7 @@ pub use chatgpt_client::{
 };
 pub use deepseek_client::{
     DeepSeekChatSummary, DeepSeekSessionFile, DeepSeekSyncClient, DeepSeekUserInfo,
-    load_deepseek_session_file, remove_deepseek_session_file, save_deepseek_session_file,
+    load_deepseek_session_file, parse_deepseek_user_token, remove_deepseek_session_file, save_deepseek_session_file,
     update_deepseek_session_identity,
 };
 pub use perplexity_client::{
@@ -45,7 +47,7 @@ pub use perplexity_client::{
     update_perplexity_session_identity,
 };
 pub use gemini_client::{
-    CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, build_batchexecute_form_body,
+    CHROME_USER_AGENT, GeminiChatListing, GeminiSessionTokens, GeminiSyncClient, build_batchexecute_form_body,
     build_batchexecute_url, detect_google_account_email, extract_account_email_from_html,
     extract_wiz_global_data, is_plausible_email, parse_list_accounts_email,
 };

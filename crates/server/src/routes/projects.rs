@@ -14,7 +14,7 @@ use connectome_ai::{
 use connectome_index::{
     ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
     ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
-    delete_project, export_all_contours_to_archive, export_chat_passport_and_links_to_archive,
+    delete_project, export_all_contours_to_archive, export_contours_after_removals, export_chat_passport_and_links_to_archive,
     export_project_to_archive, get_chat_project_context, get_project, list_inbox_chats,
     list_project_chats, list_projects, merge_projects, pin_chat_to_project,
     remove_project_from_archive, unpin_chat_from_project, update_project,
@@ -371,7 +371,7 @@ pub async fn ai_synthesize_projects_apply(
     let report = tokio::task::spawn_blocking(move || {
         let r = apply_project_synthesis(&db, &req)?;
         if let Some(ref s) = store {
-            let _ = export_all_contours_to_archive(&db, s);
+            let _ = export_contours_after_removals(&db, s, &r.removed_project_ids);
         }
         Ok::<_, connectome_ai::AiError>(r)
     })

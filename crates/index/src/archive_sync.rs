@@ -10,6 +10,7 @@ use tracing::warn;
 use crate::projects::{
     ChatPassport, ChatProjectLink, Project, ProjectKind, ProjectLinkRole, ProjectLinkSource,
     ProjectStatus, get_chat_passport, get_project, list_projects,
+    now_unix_secs,
 };
 use crate::sync::is_ignored_sync_file;
 use crate::{IndexDb, IndexError};
@@ -21,6 +22,19 @@ pub const CURRENT_PASSPORT_FILE_SCHEMA: u32 = 1;
 pub struct ArchiveProjectFile {
     pub schema_version: u32,
     pub project: Project,
+    /// Deletion marker: the project was removed at this Unix time. The file stays in the archive so
+    /// that other devices delete their copy instead of exporting it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<i64>,
+}
+
+/// Deletion marker for a chat-project link that is no longer listed in `project_links`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RemovedProjectLink {
+    pub project_id: String,
+    #[serde(default)]
+    pub is_manual: bool,
+    pub removed_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -31,6 +45,8 @@ pub struct ArchivePassportFile {
     pub passport: Option<ChatPassport>,
     #[serde(default)]
     pub project_links: Vec<ChatProjectLink>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_links: Vec<RemovedProjectLink>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +55,10 @@ pub struct ContoursSyncReport {
     pub upserted_passports: usize,
     pub upserted_links: usize,
     pub skipped_conflicts: usize,
+    #[serde(default)]
+    pub removed_projects: usize,
+    #[serde(default)]
+    pub removed_links: usize,
 }
 
 pub fn ensure_contours_layout(store: &ArchiveStore) -> Result<(), IndexError> {
@@ -85,6 +105,7 @@ pub fn export_project_to_archive(
     let file = ArchiveProjectFile {
         schema_version: CURRENT_PROJECT_FILE_SCHEMA,
         project,
+        deleted_at: None,
     };
     let rel = format!("projects/{}.json", validate_json_stem(project_id));
     let path = store.resolve_safe(&rel)?;
@@ -93,16 +114,81 @@ pub fn export_project_to_archive(
     Ok(true)
 }
 
+/// Replaces `projects/<id>.json` with a deletion marker, so the removal reaches other devices.
 pub fn remove_project_from_archive(
     store: &ArchiveStore,
     project_id: &str,
 ) -> Result<(), IndexError> {
     let rel = format!("projects/{}.json", validate_json_stem(project_id));
     let path = store.resolve_safe(&rel)?;
-    if path.exists() {
+    if !path.exists() {
+        return Ok(());
+    }
+    let Ok(mut file) = serde_json::from_slice::<ArchiveProjectFile>(&fs::read(&path)?) else {
         fs::remove_file(path)?;
+        return Ok(());
+    };
+    if file.deleted_at.is_none() {
+        file.deleted_at = Some(now_unix_secs().max(file.project.updated_at));
+        write_atomic(&path, &serde_json::to_vec_pretty(&file)?)?;
     }
     Ok(())
+}
+
+/// Marks `removed_project_ids` as deleted in the archive and exports all current contours.
+/// Only ids known to be removed are marked: a project file missing from SQLite may simply be
+/// a new one from another device that has not been imported yet.
+pub fn export_contours_after_removals(
+    db: &IndexDb,
+    store: &ArchiveStore,
+    removed_project_ids: &[String],
+) -> Result<ContoursSyncReport, IndexError> {
+    for id in removed_project_ids {
+        remove_project_from_archive(store, id)?;
+    }
+    export_all_contours_to_archive(db, store)
+}
+
+/// Links that the previous passport file had and SQLite no longer has, plus older markers.
+fn collect_removed_links(
+    db: &IndexDb,
+    previous: Option<ArchivePassportFile>,
+    current: &[ChatProjectLink],
+) -> Result<Vec<RemovedProjectLink>, IndexError> {
+    let Some(previous) = previous else {
+        return Ok(Vec::new());
+    };
+    let is_linked = |pid: &str| current.iter().any(|l| l.project_id == pid);
+    let mut removed: Vec<RemovedProjectLink> = previous
+        .removed_links
+        .into_iter()
+        .filter(|r| !is_linked(&r.project_id))
+        .collect();
+
+    let now = now_unix_secs();
+    let conn = db.lock_conn()?;
+    for link in previous.project_links {
+        if is_linked(&link.project_id) {
+            continue;
+        }
+        // A deleted project has its own marker; an unknown one may not be imported yet.
+        let project_known: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+            [&link.project_id],
+            |r| r.get(0),
+        )?;
+        if !project_known {
+            continue;
+        }
+        removed.retain(|r| r.project_id != link.project_id);
+        removed.push(RemovedProjectLink {
+            project_id: link.project_id,
+            is_manual: link.is_manual,
+            removed_at: now.max(link.updated_at),
+        });
+    }
+    removed.sort_by(|a, b| a.project_id.cmp(&b.project_id));
+    Ok(removed)
 }
 
 pub fn list_chat_project_links(
@@ -142,7 +228,12 @@ pub fn export_chat_passport_and_links_to_archive(
     let rel = format!("passports/{}.json", validate_json_stem(chat_id));
     let path = store.resolve_safe(&rel)?;
 
-    if passport.is_none() && project_links.is_empty() {
+    let previous = fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<ArchivePassportFile>(&b).ok());
+    let removed_links = collect_removed_links(db, previous, &project_links)?;
+
+    if passport.is_none() && project_links.is_empty() && removed_links.is_empty() {
         if path.exists() {
             let _ = fs::remove_file(path);
         }
@@ -154,6 +245,7 @@ pub fn export_chat_passport_and_links_to_archive(
         chat_id: chat_id.to_string(),
         passport,
         project_links,
+        removed_links,
     };
     let bytes = serde_json::to_vec_pretty(&file)?;
     write_atomic(&path, &bytes)?;
@@ -251,10 +343,23 @@ pub fn sync_contours_from_archive_tx(
             .optional()?;
         if let Some((ex_manual_i64, ex_updated)) = existing {
             let ex_manual = ex_manual_i64 != 0;
+            if let Some(deleted_at) = file.deleted_at {
+                if (ex_manual && !p.is_manual) || ex_updated > deleted_at {
+                    report.skipped_conflicts += 1;
+                } else {
+                    tx.execute("DELETE FROM projects WHERE id = ?1", [&p.id])?;
+                    report.removed_projects += 1;
+                }
+                continue;
+            }
             if (ex_manual && !p.is_manual) || (ex_manual == p.is_manual && ex_updated > p.updated_at) {
                 report.skipped_conflicts += 1;
                 continue;
             }
+        }
+
+        if file.deleted_at.is_some() {
+            continue;
         }
 
         let anchors_json = serde_json::to_string(&p.anchors)?;
@@ -392,6 +497,22 @@ pub fn sync_contours_from_archive_tx(
                 let (pid, is_m, upd) = row?;
                 ex_links.insert(pid, (is_m, upd));
             }
+        }
+
+        for gone in &file.removed_links {
+            let Some(&(ex_manual, ex_upd)) = ex_links.get(&gone.project_id) else {
+                continue;
+            };
+            if (ex_manual && !gone.is_manual) || ex_upd > gone.removed_at {
+                report.skipped_conflicts += 1;
+                continue;
+            }
+            tx.execute(
+                "DELETE FROM chat_projects WHERE chat_id = ?1 AND project_id = ?2",
+                params![file.chat_id, gone.project_id],
+            )?;
+            ex_links.remove(&gone.project_id);
+            report.removed_links += 1;
         }
 
         for link in &file.project_links {
