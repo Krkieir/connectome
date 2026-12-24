@@ -14,7 +14,7 @@ Single source of truth for agents in `Connectome` (`aichatparse`). If a nested `
 - Headless binaries: `cargo build -p connectome-server -p connectome-mcp`
 - Run headless server (`127.0.0.1:8080`, `CONNECTOME_TOKEN` / `--no-auth`, `CONNECTOME_ARCHIVE_DIR`): `cargo run -p connectome-server -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
 - Run MCP stdio server (`--archive-dir` or `CONNECTOME_ARCHIVE_DIR` required): `cargo run -p connectome-mcp -- --archive-dir <ARCHIVE_DIR> --cache-dir <CACHE_DIR>`
-- CDP extractor: `npm --prefix extractors/bulk-cdp run build` (`node extractors/bulk-cdp/dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --out <ARCHIVE_DIR> --cache <CACHE_DIR>`)
+- CDP extractor: `npm --prefix extractors/bulk-cdp run build` (`node extractors/bulk-cdp/dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --out <ARCHIVE_DIR> --cache <CACHE_DIR>`); server CDP login helper: `node extractors/bulk-cdp/dist/index.js --login --provider <gemini|chatgpt|deepseek|perplexity>` (respects `CONNECTOME_CDP_URL`, `CONNECTOME_CHROME_PATH`, `CONNECTOME_CDP_PROFILE_DIR`)
 - Desktop (Tauri v2): `cargo check -p connectome-desktop`; release binary with embedded UI: `cargo build --release -p connectome-desktop --features tauri/custom-protocol` (see `Known Landmines` for `tauri.conf.json` CWD quirk)
 
 ### Fast Loop (Single Test)
@@ -36,15 +36,15 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 - **Android / missing `/usr/bin/env` fallback:** if `npm --prefix apps/ui run typecheck|build` fails with `tsc: not found` or `vite: not found`, run inside `apps/ui`: `node ./node_modules/typescript/bin/tsc --noEmit && node ./node_modules/vite/bin/vite.js build`.
 
 ## Code Map
-- `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/ChatGPT/MyActivity/Antigravity/DeepSeek/Perplexity parsers), `sync/` (`GeminiSyncClient`, `ChatGptSyncClient`, `MyActivityClient`, `antigravity_client`, `auto_sync`), `export/markdown.rs`.
+- `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/ChatGPT/MyActivity/Antigravity/DeepSeek/Perplexity parsers), `sync/` (`GeminiSyncClient`, `ChatGptSyncClient`, `DeepSeekSyncClient`, `PerplexitySyncClient`, `MyActivityClient`, `antigravity_client`, `auto_sync`, email/label identity helpers), `export/markdown.rs`.
 - `crates/widgets/src/` — `VendorHarvester`, HTML URL rewriter (`lol_html`), isolated Axum `WidgetServer` (`127.0.0.1:0` + per-session token).
 - `crates/index/src/` — `IndexDb` (`cache.sqlite` v7), FTS5 `search.rs`, incremental `sync.rs`, File-First contour sync (`archive_sync.rs`), read-only Antigravity summaries (`antigravity_reader.rs`), `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs` (weighted communities & bridges), vector/hybrid search (`embeddings.rs`).
 - `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), shared tool registry (`tools.rs`), LLM Wiki (`wiki.rs`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`, contour quality validation (`projects_pipeline.rs`).
 - `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` and shared handler for HTTP `POST /mcp` (uses `connectome_ai::tools`, resources, prompts, `--allow-write`).
-- `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,mcp,projects,sync}.rs`), `AutoSyncScheduler`, Bearer/`?token=` auth (`auth.rs`), `POST /mcp` (read-only by default unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1`), `rust-embed` UI (`assets.rs`).
-- `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`.
-- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `projects_commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`, embedded Gemini page with quiet auto-save in `gemini_pane.{rs,js,css}`).
-- `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/{gemini,chatgpt,deepseek,perplexity}.ts`, `utils/batchexecute.ts`, CLI `index.ts`).
+- `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,mcp,projects,sync,sync_ext}.rs`), `AutoSyncScheduler`, Bearer/`?token=` auth (`auth.rs`), server CDP browser login (`/api/v1/sync/provider/{provider}/login`), `POST /mcp` (read-only by default unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1`), `rust-embed` UI (`assets.rs`).
+- `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`; sync widgets for Gemini/ChatGPT/DeepSeek/Perplexity.
+- `apps/desktop/src/` — Tauri v2 desktop shell (`commands.rs`, `commands_ext.rs`, `projects_commands.rs`, `state.rs`, `archive-media://` custom protocol in `main.rs`, embedded Gemini page with quiet auto-save in `gemini_pane.{rs,js,css}`).
+- `extractors/bulk-cdp/src/` — TypeScript + Playwright CDP scraper (`adapters/{gemini,chatgpt,deepseek,perplexity}.ts`, `login.ts` for server CDP auth, `utils/batchexecute.ts`, CLI `index.ts`).
 
 ## Documentation Index (Progressive Disclosure)
 Read only what matches your task:
