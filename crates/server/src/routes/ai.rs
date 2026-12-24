@@ -115,6 +115,7 @@ pub async fn ai_agent_sse(
             &cfg,
             &store,
             &db,
+            state.active_gateway().map(|g| g.as_ref()),
             &req,
             |delta| {
                 let payload = serde_json::json!({ "delta": delta }).to_string();

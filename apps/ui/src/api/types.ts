@@ -551,6 +551,41 @@ export interface AiConfig {
   auto_process_after_sync?: boolean;
 }
 
+export type McpTransport =
+  | {
+      type: "stdio";
+      command: string;
+      args: string[];
+      env: Record<string, string>;
+      cwd?: string | null;
+    }
+  | { type: "http"; url: string; headers: Record<string, string> };
+
+export interface McpServerConfig {
+  id: string;
+  enabled: boolean;
+  transport: McpTransport;
+  enabled_tools: string[];
+  expose_to_agent: boolean;
+  timeout_sec: number;
+}
+
+export interface McpGatewayConfig {
+  servers: McpServerConfig[];
+}
+
+export interface McpGatewayView {
+  active: boolean;
+  can_edit_stdio: boolean;
+  config: McpGatewayConfig;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+  read_only_hint: boolean;
+}
+
 export interface AiChatMessage {
   role: "system" | "user" | "assistant";
   content: string;

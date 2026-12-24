@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use connectome_ai::McpGateway;
 use connectome_core::{ArchiveStore, AutoSyncStatus, load_auto_sync_config, write_atomic};
 use connectome_index::{
     ArchiveWatcher, GraphConfig, IndexDb, rebuild_graph_edges, sync_from_archive,
@@ -46,6 +47,7 @@ pub struct AppState {
     pub auto_sync_notify: Arc<Notify>,
     pub login_window_target: RwLock<Option<(String, String)>>,
     pub resolving_account_emails: Arc<AtomicBool>,
+    pub mcp_gateway: McpGateway,
 }
 
 impl AppState {
@@ -62,6 +64,7 @@ impl AppState {
             .filter(|dir| dir.exists())
             .map(ArchiveStore::new);
 
+        let mcp_gateway = McpGateway::new(&local_cache_dir);
         Ok(Self {
             runtime: RwLock::new(AppRuntime {
                 local_cache_dir,
@@ -80,6 +83,7 @@ impl AppState {
             auto_sync_notify: Arc::new(Notify::new()),
             login_window_target: RwLock::new(None),
             resolving_account_emails: Arc::new(AtomicBool::new(false)),
+            mcp_gateway,
         })
     }
 

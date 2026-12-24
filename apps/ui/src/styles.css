@@ -4066,6 +4066,41 @@ select optgroup {
   border-color: var(--gem-sys-color--primary);
 }
 
+.mcp-server-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.mcp-server-fields textarea {
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+}
+
+.mcp-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mcp-check-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.mcp-check-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mcp-tool-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
 @media (max-width: 600px) {
   .ai-profile-grid {
     grid-template-columns: 1fr;

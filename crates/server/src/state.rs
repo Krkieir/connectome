@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use connectome_ai::McpGateway;
 use connectome_core::{ArchiveStore, AutoSyncStatus};
 use connectome_index::{ArchiveWatcher, IndexDb, IndexUpdateEvent};
 use connectome_widgets::WidgetServerHandle;
@@ -65,5 +66,16 @@ pub struct AppState {
     pub auto_sync_notify: Arc<Notify>,
     pub auth_token: Option<String>,
     pub mcp_allow_write: bool,
+    pub mcp_gateway: Arc<McpGateway>,
+    /// Allows REST clients to add or change stdio servers, i.e. commands run on this host.
+    pub mcp_allow_stdio_config: bool,
     pub http_client: reqwest::Client,
+}
+
+impl AppState {
+    /// The gateway acts with the user's credentials. CORS is permissive, so without a token any
+    /// web page could reach it: `--no-auth` therefore turns it off.
+    pub fn active_gateway(&self) -> Option<&Arc<McpGateway>> {
+        self.auth_token.as_ref().map(|_| &self.mcp_gateway)
+    }
 }

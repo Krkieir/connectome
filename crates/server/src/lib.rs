@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
+use connectome_ai::McpGateway;
 use connectome_core::{ArchiveStore, AutoSyncStatus, load_auto_sync_config};
 use connectome_index::{
     ArchiveWatcher, GraphConfig, IndexDb, IndexError, rebuild_graph_edges, sync_from_archive,
@@ -89,6 +90,7 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         None
     };
 
+    let mcp_gateway = Arc::new(McpGateway::new(&opts.local_cache_dir));
     let initial_auto_sync_cfg = load_auto_sync_config(&opts.local_cache_dir);
     let runtime = ServerRuntime {
         local_cache_dir: opts.local_cache_dir,
@@ -111,13 +113,19 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         auto_sync_notify: Arc::new(Notify::new()),
         auth_token,
         mcp_allow_write: opts.mcp_allow_write
-            || std::env::var("CONNECTOME_MCP_ALLOW_WRITE")
-                .ok()
-                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes")),
+            || env_flag("CONNECTOME_MCP_ALLOW_WRITE"),
+        mcp_gateway,
+        mcp_allow_stdio_config: env_flag("CONNECTOME_MCP_ALLOW_STDIO_CONFIG"),
         http_client: reqwest::Client::new(),
     };
     sync::spawn_auto_sync_scheduler(state.clone());
     Ok(state)
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -250,6 +258,11 @@ pub fn build_router(state: AppState) -> Router {
             "/ai/projects/route/{chat_id}",
             post(projects::ai_route_chat_to_project),
         )
+        .route(
+            "/mcp/servers",
+            get(mcp::get_mcp_servers).post(mcp::save_mcp_servers),
+        )
+        .route("/mcp/servers/{id}/probe", post(mcp::probe_mcp_server))
         .route("/events", get(api::sse_events))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 

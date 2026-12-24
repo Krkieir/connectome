@@ -23,8 +23,8 @@ Single source of truth for agents in `Connectome` (`aichatparse`). If a nested `
   - `cargo test -p connectome-core --test gemini_parser_and_export` (also `gemini_sync_client`, `myactivity_parser`)
   - `cargo test -p connectome-index --test index_integration`
   - `cargo test -p connectome-widgets --test harvester_and_server`
-  - `cargo test -p connectome-mcp --test mcp_stdio_tests`
-  - `cargo test -p connectome-server --test server_integration`
+  - `cargo test -p connectome-mcp --test mcp_stdio_tests` (also `gateway_stdio_tests`)
+  - `cargo test -p connectome-server --test server_integration` (also `mcp_gateway_tests`)
 - CDP extractor: `npm --prefix extractors/bulk-cdp run build && node --test extractors/bulk-cdp/dist/test/batchexecute.test.js`
 
 ### Full Verification (Before Finishing a Task)
@@ -39,7 +39,7 @@ Run every check relevant to your changes (no CI workflow, ESLint, or UI test run
 - `crates/core/src/` — `model/` (`ChatDocument`, `ChatAnnotation`, `Manifest`), `storage/` (`ArchiveStore`, `write_atomic`), `parsers/` (`GeminiIndexMap`, Gemini/ChatGPT/MyActivity/Antigravity/DeepSeek/Perplexity parsers), `sync/` (`GeminiSyncClient`, `ChatGptSyncClient`, `DeepSeekSyncClient`, `PerplexitySyncClient`, `MyActivityClient`, `antigravity_client`, `auto_sync`, email/label identity helpers), `export/markdown.rs`.
 - `crates/widgets/src/` — `VendorHarvester`, HTML URL rewriter (`lol_html`), isolated Axum `WidgetServer` (`127.0.0.1:0` + per-session token).
 - `crates/index/src/` — `IndexDb` (`cache.sqlite` v7), FTS5 `search.rs`, incremental `sync.rs`, File-First contour sync (`archive_sync.rs`), read-only Antigravity summaries (`antigravity_reader.rs`), `ArchiveWatcher` (500ms debounce), `rayon` `graph.rs` (weighted communities & bridges), vector/hybrid search (`embeddings.rs`).
-- `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), shared tool registry (`tools.rs`), LLM Wiki (`wiki.rs`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`, contour quality validation (`projects_pipeline.rs`).
+- `crates/ai/src/` — `LlmClient` (OpenAI-compatible/Anthropic/Gemini + SSE), `AiConfig` (`ai_config.json`), shared tool registry (`tools.rs`), gateway to external MCP servers (`gateway/`), LLM Wiki (`wiki.rs`), RAG, batch-tagging funnel, Scoped Map-Reduce, `continue_connectome_chat`, contour quality validation (`projects_pipeline.rs`).
 - `crates/mcp/src/` — JSON-RPC 2.0 MCP server over `stdio` and shared handler for HTTP `POST /mcp` (uses `connectome_ai::tools`, resources, prompts, `--allow-write`).
 - `crates/server/src/` — headless Axum REST/SSE server (`routes/{ai,api,mcp,projects,sync,sync_ext}.rs`), `AutoSyncScheduler`, Bearer/`?token=` auth (`auth.rs`), server CDP browser login (`/api/v1/sync/provider/{provider}/login`), `POST /mcp` (read-only by default unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1`), `rust-embed` UI (`assets.rs`).
 - `apps/ui/src/` — React 19 + Vite + Sigma.js WebGL UI; dual `ApiClient` (`TauriApiClient` / `HttpApiClient`) in `api/client.ts`; sync widgets for Gemini/ChatGPT/DeepSeek/Perplexity.
@@ -55,6 +55,7 @@ Read only what matches your task:
 ## Invariants & Non-Obvious Design Decisions
 - **File-First cloud-sync separation:** `<ARCHIVE_DIR>` stores ONLY independent JSONs (`manifest.json`, `chats/<id>.json`, `annotations/<id>.json`, `projects/<id>.json`, `passports/<chat_id>.json`), LLM Wiki Markdown (`wiki/{INDEX,LOG}.md`), and immutable SHA-256 blobs (`assets/media/`, `assets/vendor/`, `widgets/`). NEVER place `cache.sqlite` or WAL files inside `<ARCHIVE_DIR>` (breaks Filen/Syncthing). `sync_from_archive` enforces `is_manual=1` priority for projects and chat-project links on conflicts.
 - **Shared AI/MCP tool layer & Remote `/mcp`:** `agent_turn` and `connectome-mcp` share `connectome_ai::{ToolContext, execute_shared_tool, shared_tool_definitions}`. `POST /mcp` in `connectome-server` sits behind Bearer `require_auth` and defaults to read-only unless `--mcp-allow-write` / `CONNECTOME_MCP_ALLOW_WRITE=1` is set.
+- **MCP gateway (`crates/ai/src/gateway/`):** external servers live in `<LOCAL_CACHE_DIR>/mcp_servers.json` (secrets: never in `<ARCHIVE_DIR>`, always masked for clients). Tools are exposed as `<server>__<tool>`, only if listed in `enabled_tools`; `agent_turn` additionally needs `expose_to_agent`, because it reads untrusted chats. REST must not add or change stdio commands (remote code execution) unless `CONNECTOME_MCP_ALLOW_STDIO_CONFIG=1`, and the gateway is off under `--no-auth`. Keep the `GATEWAY_CHILD_ENV` / `GATEWAY_HEADER` loop guards.
 - **`chats/` vs `annotations/`:** importers own `chats/<id>.json`; UI/user edits (tags, notes, pins, manual graph edges) go strictly to `annotations/<id>.json` so re-sync never overwrites user data.
 - **Deterministic `content_hash`:** `ChatDocument.nodes` uses `BTreeMap` (never `HashMap`), and `compute_content_hash()` hashes `CanonicalChatView` excluding `content_hash` and `updated_at`. Keep TS (`extractors/bulk-cdp`) and Rust hashing identical.
 - **FTS5 `ё -> е` normalization:** `schema.sql` sets `unicode61 remove_diacritics 0` (to avoid conflating `й`/`и`) and indexes `*_norm` columns normalized via `normalize_yo()`. Keep triggers, `*_norm` columns, and search query normalization in sync.

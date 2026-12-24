@@ -4,6 +4,7 @@ import type { ApiClient } from "../api/client";
 import type { AppConfig, ChatDocument } from "../api/types";
 import { ServicesSyncWidget } from "./ServicesSyncWidget";
 import { AiSettingsSection } from "./AiSettingsSection";
+import { McpGatewaySection } from "./McpGatewaySection";
 
 export function SettingsModal({
   config,
@@ -160,6 +161,8 @@ export function SettingsModal({
           />
 
           <AiSettingsSection client={client} />
+
+          <McpGatewaySection client={client} config={config} />
 
           <div className="settings-actions">
             <button

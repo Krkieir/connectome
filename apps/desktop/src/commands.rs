@@ -2019,6 +2019,34 @@ pub async fn list_ai_models(
 }
 
 #[tauri::command]
+pub async fn get_mcp_servers(
+    state: State<'_, AppState>,
+) -> Result<connectome_ai::McpGatewayView, String> {
+    state.mcp_gateway.view(true, true).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn save_mcp_servers(
+    state: State<'_, AppState>,
+    config: connectome_ai::McpGatewayConfig,
+) -> Result<connectome_ai::McpGatewayView, String> {
+    state
+        .mcp_gateway
+        .save_from_client(config, true)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.mcp_gateway.view(true, true).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn probe_mcp_server(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<connectome_ai::McpToolInfo>, String> {
+    state.mcp_gateway.probe(&id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn ai_agent(
     state: State<'_, AppState>,
     app: AppHandle,
@@ -2041,6 +2069,7 @@ pub async fn ai_agent(
         &cfg,
         &store,
         &db,
+        Some(&state.mcp_gateway),
         &req,
         |delta| {
             let _ = app.emit("ai-stream-delta", delta);

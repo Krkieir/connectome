@@ -6,6 +6,9 @@ import type {
   AgentRequest,
   AgentResponse,
   AiConfig,
+  McpGatewayConfig,
+  McpGatewayView,
+  McpToolInfo,
   AiProviderProfile,
   AppConfig,
   ApplySynthesisReport,
@@ -179,6 +182,9 @@ export interface ApiClient {
   onAuthUpdated(handler: () => void): Promise<() => void>;
   getAiConfig(): Promise<AiConfig>;
   saveAiConfig(config: AiConfig): Promise<AiConfig>;
+  getMcpServers(): Promise<McpGatewayView>;
+  saveMcpServers(config: McpGatewayConfig): Promise<McpGatewayView>;
+  probeMcpServer(id: string): Promise<McpToolInfo[]>;
   listAiModels(profile: AiProviderProfile): Promise<string[]>;
   aiAgent(
     req: AgentRequest,
@@ -723,6 +729,18 @@ export class TauriApiClient implements ApiClient {
 
   saveAiConfig(config: AiConfig): Promise<AiConfig> {
     return invoke<AiConfig>("save_ai_config", { config });
+  }
+
+  getMcpServers(): Promise<McpGatewayView> {
+    return invoke<McpGatewayView>("get_mcp_servers");
+  }
+
+  saveMcpServers(config: McpGatewayConfig): Promise<McpGatewayView> {
+    return invoke<McpGatewayView>("save_mcp_servers", { config });
+  }
+
+  probeMcpServer(id: string): Promise<McpToolInfo[]> {
+    return invoke<McpToolInfo[]>("probe_mcp_server", { id });
   }
 
   listAiModels(profile: AiProviderProfile): Promise<string[]> {
@@ -1582,6 +1600,24 @@ export class HttpApiClient implements ApiClient {
       method: "POST",
       body: JSON.stringify(config),
     });
+  }
+
+  getMcpServers(): Promise<McpGatewayView> {
+    return this.request<McpGatewayView>("/api/v1/mcp/servers");
+  }
+
+  saveMcpServers(config: McpGatewayConfig): Promise<McpGatewayView> {
+    return this.request<McpGatewayView>("/api/v1/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(config),
+    });
+  }
+
+  probeMcpServer(id: string): Promise<McpToolInfo[]> {
+    return this.request<McpToolInfo[]>(
+      `/api/v1/mcp/servers/${encodeURIComponent(id)}/probe`,
+      { method: "POST" },
+    );
   }
 
   listAiModels(profile: AiProviderProfile): Promise<string[]> {

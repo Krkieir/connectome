@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use connectome_ai::{
-    ToolContext, execute_shared_tool, generate_wiki_index, read_wiki_log, shared_tool_definitions,
+    McpGateway, ToolContext, execute_shared_tool, generate_wiki_index, read_wiki_log, shared_tool_definitions,
 };
 use connectome_core::ArchiveStore;
 use connectome_index::{
@@ -15,15 +15,21 @@ use connectome_index::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Stdout};
+use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(30);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub struct McpContext {
     pub store: ArchiveStore,
     pub db: Arc<IndexDb>,
     pub allow_write: bool,
+    /// External MCP servers re-exposed by this one. `allow_write` does not apply to them: each
+    /// external tool is allowed individually in the gateway config.
+    pub gateway: Option<Arc<McpGateway>>,
 }
 
 impl McpContext {
@@ -36,6 +42,7 @@ impl McpContext {
             store,
             db,
             allow_write: false,
+            gateway: None,
         })
     }
 
@@ -44,11 +51,17 @@ impl McpContext {
             store,
             db,
             allow_write,
+            gateway: None,
         }
     }
 
     pub fn with_allow_write(mut self, allow: bool) -> Self {
         self.allow_write = allow;
+        self
+    }
+
+    pub fn with_gateway(mut self, gateway: Option<Arc<McpGateway>>) -> Self {
+        self.gateway = gateway;
         self
     }
 
@@ -112,22 +125,52 @@ impl JsonRpcResponse {
 
 pub async fn run_stdio_loop(ctx: McpContext) -> Result<(), std::io::Error> {
     let stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
+    let stdout = Arc::new(Mutex::new(tokio::io::stdout()));
     let mut reader = BufReader::new(stdin).lines();
+    let mut external = JoinSet::new();
 
     while let Some(line) = reader.next_line().await? {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(resp_line) = handle_jsonrpc_line(trimmed, &ctx).await {
-            stdout.write_all(resp_line.as_bytes()).await?;
-            stdout.write_all(b"\n").await?;
-            stdout.flush().await?;
+        while external.try_join_next().is_some() {}
+        if ctx.gateway.is_some() && waits_for_gateway(trimmed) {
+            // External servers can take minutes; keep answering other requests meanwhile.
+            let (line, ctx, stdout) = (trimmed.to_string(), ctx.clone(), stdout.clone());
+            external.spawn(async move {
+                if let Some(resp) = handle_jsonrpc_line(&line, &ctx).await
+                    && let Err(e) = write_response(&stdout, &resp).await
+                {
+                    tracing::warn!("Cannot write MCP response: {e}");
+                }
+            });
+        } else if let Some(resp) = handle_jsonrpc_line(trimmed, &ctx).await {
+            write_response(&stdout, &resp).await?;
         }
     }
 
+    // Input is closed: give requests that are already running a chance to answer.
+    let drain = async { while external.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(DRAIN_TIMEOUT, drain).await;
     Ok(())
+}
+
+async fn write_response(stdout: &Mutex<Stdout>, resp: &str) -> Result<(), std::io::Error> {
+    let mut out = stdout.lock().await;
+    out.write_all(resp.as_bytes()).await?;
+    out.write_all(b"\n").await?;
+    out.flush().await
+}
+
+fn waits_for_gateway(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|req| match req["method"].as_str() {
+        Some("tools/list") => true,
+        Some("tools/call") => req["params"]["name"]
+            .as_str()
+            .is_some_and(McpGateway::is_gateway_tool_name),
+        _ => false,
+    })
 }
 
 pub async fn handle_jsonrpc_line(line: &str, ctx: &McpContext) -> Option<String> {
@@ -163,7 +206,11 @@ pub async fn handle_jsonrpc_line(line: &str, ctx: &McpContext) -> Option<String>
         ),
         "ping" => JsonRpcResponse::ok(id, json!({})),
         "tools/list" => {
-            JsonRpcResponse::ok(id, json!({ "tools": shared_tool_definitions(ctx.allow_write) }))
+            let mut tools = shared_tool_definitions(ctx.allow_write);
+            if let (Some(gw), Value::Array(list)) = (&ctx.gateway, &mut tools) {
+                list.extend(gw.list_tools(false).await);
+            }
+            JsonRpcResponse::ok(id, json!({ "tools": tools }))
         }
         "tools/call" => handle_tool_call(id, req.params, ctx).await,
         "resources/list" => JsonRpcResponse::ok(id, json!({ "resources": resources_list() })),
@@ -316,6 +363,18 @@ async fn handle_tool_call(id: Value, params: Value, ctx: &McpContext) -> JsonRpc
         return JsonRpcResponse::err(id, -32602, "Missing tool name");
     };
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    if let Some(gw) = ctx.gateway.as_ref().filter(|_| McpGateway::is_gateway_tool_name(name)) {
+        return match gw.call_tool(name, &args, false).await {
+            Ok(result) => JsonRpcResponse::ok(id, result),
+            Err(e) => JsonRpcResponse::ok(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": e.to_string() }],
+                    "isError": true
+                }),
+            ),
+        };
+    }
     let tool_name = name.to_string();
     let tool_ctx = ctx.as_tool_ctx();
 

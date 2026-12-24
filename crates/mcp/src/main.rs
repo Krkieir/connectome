@@ -1,5 +1,7 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use connectome_ai::{GATEWAY_CHILD_ENV, McpGateway};
 use connectome_mcp::{McpContext, run_stdio_loop};
 use tracing_subscriber::EnvFilter;
 
@@ -76,8 +78,12 @@ async fn main() {
         }
     };
 
+    // Started by another gateway: re-exposing external servers again could recurse forever.
+    let gateway = std::env::var_os(GATEWAY_CHILD_ENV)
+        .is_none()
+        .then(|| Arc::new(McpGateway::new(&cache_dir)));
     let ctx = match McpContext::open(archive_dir, cache_dir) {
-        Ok(c) => c.with_allow_write(allow_write),
+        Ok(c) => c.with_allow_write(allow_write).with_gateway(gateway),
         Err(e) => {
             eprintln!("Failed to open archive: {e}");
             std::process::exit(1);

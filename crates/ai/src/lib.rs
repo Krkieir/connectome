@@ -1,6 +1,7 @@
 pub mod client;
 pub mod config;
 pub mod error;
+pub mod gateway;
 pub mod pipelines;
 pub mod projects_pipeline;
 pub mod tools;
@@ -12,6 +13,10 @@ pub use config::{
     is_zero_retention_opencode_model,
 };
 pub use error::AiError;
+pub use gateway::{
+    GATEWAY_CHILD_ENV, GATEWAY_HEADER, GatewayError, McpGateway, McpGatewayConfig, McpGatewayView,
+    McpServerConfig, McpToolInfo, McpTransport,
+};
 pub use pipelines::{
     AgentRequest, AgentResponse, AgentResultKind, AskRequest, AskResponse, AskScope,
     BatchTagApplyRequest, BatchTagCandidate, BatchTagPreviewRequest, ChatActionKind,
