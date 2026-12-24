@@ -11,6 +11,8 @@ use connectome_index::{
     CreateProjectInput, FacetKind, IndexDb, ProjectKind, ProjectLinkRole, ProjectStatus,
     create_project, export_all_contours_to_archive, get_chat_passport, get_chat_project_context,
     get_project, list_projects, pin_chat_to_project, sync_from_archive, upsert_chat_passport,
+    delete_project, export_chat_passport_and_links_to_archive, remove_project_from_archive,
+    unpin_chat_from_project,
 };
 use serde_json::Value;
 
@@ -238,6 +240,65 @@ fn file_first_contours_round_trip_after_sqlite_wipe_and_conflict_guards() {
             .iter()
             .all(|l| l.is_manual && l.context_note.as_deref() != Some("OVERWRITTEN"))
     );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn deleted_projects_and_links_propagate_to_other_devices() {
+    let base = temp_test_dir("contours_deletion");
+    let store = ArchiveStore::new(base.join("archive"));
+    store.ensure_layout().expect("layout");
+    seed_chat(&store, "gemini_c1", "Shared chat");
+
+    // Two devices with their own SQLite over one synced archive.
+    let a = IndexDb::open(base.join("a.sqlite")).expect("open a");
+    let b = IndexDb::open(base.join("b.sqlite")).expect("open b");
+    sync_from_archive(&a, &store).expect("sync a");
+    for id in ["keep", "gone"] {
+        create_project(
+            &a,
+            &CreateProjectInput {
+                id: Some(id.to_string()),
+                name: id.to_string(),
+                kind: ProjectKind::Project,
+                summary: String::new(),
+                status: ProjectStatus::Active,
+                anchors: vec![],
+                domains: vec![],
+                is_manual: true,
+            },
+        )
+        .expect("create");
+        pin_chat_to_project(&a, id, "gemini_c1", ProjectLinkRole::Facet, None, false).expect("pin");
+    }
+    export_all_contours_to_archive(&a, &store).expect("export a");
+    sync_from_archive(&b, &store).expect("sync b");
+    assert_eq!(list_projects(&b).expect("list").len(), 2);
+    assert_eq!(get_chat_project_context(&b, "gemini_c1").expect("ctx").links.len(), 2);
+
+    // Device A unpins the chat from one project and deletes the other.
+    assert!(unpin_chat_from_project(&a, "keep", "gemini_c1").expect("unpin"));
+    export_chat_passport_and_links_to_archive(&a, &store, "gemini_c1").expect("export chat");
+    assert!(delete_project(&a, "gone").expect("delete"));
+    remove_project_from_archive(&store, "gone").expect("mark deleted");
+
+    sync_from_archive(&b, &store).expect("sync b again");
+    assert!(get_project(&b, "gone").expect("get").is_none());
+    assert!(get_project(&b, "keep").expect("get").is_some());
+    assert!(get_chat_project_context(&b, "gemini_c1").expect("ctx").links.is_empty());
+
+    // Neither device brings them back.
+    export_all_contours_to_archive(&b, &store).expect("export b");
+    sync_from_archive(&a, &store).expect("sync a again");
+    assert!(get_project(&a, "gone").expect("get").is_none());
+    assert!(get_chat_project_context(&a, "gemini_c1").expect("ctx").links.is_empty());
+
+    // Pinning again wins over the older marker.
+    pin_chat_to_project(&b, "keep", "gemini_c1", ProjectLinkRole::Primary, None, true).expect("pin");
+    export_chat_passport_and_links_to_archive(&b, &store, "gemini_c1").expect("export");
+    sync_from_archive(&a, &store).expect("sync a");
+    assert_eq!(get_chat_project_context(&a, "gemini_c1").expect("ctx").links.len(), 1);
 
     let _ = fs::remove_dir_all(&base);
 }

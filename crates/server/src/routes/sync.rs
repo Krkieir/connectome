@@ -12,11 +12,11 @@ use connectome_core::{
     GoogleAccountRecord, GoogleAccountSummary, MyActivityClient, ProvidersSnapshot,
     build_providers_snapshot, chat_matches_local_with_cached_media, check_all_accounts_health,
     collect_sync_accounts, detect_google_account_email, is_auto_pause_error,
-    is_default_account_label, load_auto_sync_config, load_chatgpt_session_file,
+    is_default_account_label, is_sync_history_complete, load_auto_sync_config, load_chatgpt_session_file,
     load_gemini_session_file, load_google_accounts, myactivity_entry_to_chat_document,
     next_new_account_id_and_label, parse_chatgpt_conversations_export,
     remove_chatgpt_session_file, save_auto_sync_config, save_chatgpt_session_file,
-    save_google_accounts, store_downloaded_attachment, summarize_google_accounts,
+    save_google_accounts, set_sync_history_complete, store_downloaded_attachment, summarize_google_accounts,
     update_account_label_if_default, update_chatgpt_session_identity,
     upsert_google_account_cookies,
 };
@@ -282,6 +282,39 @@ impl Drop for SyncResetGuard {
             w.set_paused(false);
         }
     }
+}
+
+/// Runs the optional AI processing of freshly synced chats in the background.
+pub(crate) fn spawn_auto_process(
+    state: &AppState,
+    db: std::sync::Arc<connectome_index::IndexDb>,
+    store: connectome_core::ArchiveStore,
+    chat_ids: Vec<String>,
+) {
+    if chat_ids.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let cfg_path = state.runtime.read().await.local_cache_dir.join("ai_config.json");
+        let result = match connectome_ai::AiConfig::load_or_default(&cfg_path) {
+            Ok(cfg) => connectome_ai::process_synced_chats(&cfg, &db, &store, &chat_ids).await,
+            Err(err) => Err(err),
+        };
+        match result {
+            Ok(report) if report.processed > 0 => {
+                let _ = state.events_tx.send(ServerEvent::ArchiveUpdated(
+                    connectome_index::IndexUpdateEvent {
+                        updated_chat_ids: chat_ids,
+                        removed_chat_ids: Vec::new(),
+                        updated_annotation_chat_ids: Vec::new(),
+                    },
+                ));
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!("Post-sync processing failed: {err}"),
+        }
+    });
 }
 
 fn sync_remote_pin(
@@ -554,6 +587,7 @@ async fn run_unified_sync_task(
     *state.last_sync_progress.write().await = Some(done.clone());
     let _ = state.events_tx.send(ServerEvent::SyncProgress(done));
     if !counters.updated_ids.is_empty() || !counters.updated_ann_ids.is_empty() {
+        spawn_auto_process(&state, db, store, counters.updated_ids.clone());
         let _ = state
             .events_tx
             .send(ServerEvent::ArchiveUpdated(connectome_index::IndexUpdateEvent {
@@ -625,9 +659,13 @@ async fn sync_single_gemini_account(
     let _ = state.events_tx.send(ServerEvent::SyncProgress(listing_evt));
 
     let account_label_for_cb = account.label.clone();
-    let mut early_stop = (mode == SyncMode::Smart)
+    // Stopping early is only safe once the whole history has been saved: after an interrupted
+    // sync, unchanged recent chats may be followed by older ones that were never fetched.
+    let history_source = format!("gemini:{}", account.id);
+    let history_complete = is_sync_history_complete(&cache_dir, store.root(), &history_source);
+    let mut early_stop = (mode == SyncMode::Smart && history_complete)
         .then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
-    let summaries = client
+    let listing = client
         .list_chats_with_early_stop(
             &tokens,
             None,
@@ -675,6 +713,10 @@ async fn sync_single_gemini_account(
         )
         .await
         .map_err(|e| e.to_string())?;
+
+    let summaries = listing.chats;
+    let errors_before = counters.errors;
+    set_sync_history_complete(&cache_dir, store.root(), &history_source, false);
 
     let account_total = summaries.len();
     counters.total_chats += account_total;
@@ -890,6 +932,13 @@ async fn sync_single_gemini_account(
         if auth_aborted || state.sync_cancel.load(Ordering::Relaxed) {
             break;
         }
+    }
+
+    if listing.complete
+        && counters.errors == errors_before
+        && !state.sync_cancel.load(Ordering::Relaxed)
+    {
+        set_sync_history_complete(&cache_dir, store.root(), &history_source, true);
     }
 
     Ok(())
@@ -1453,8 +1502,18 @@ async fn run_chatgpt_sync_task(
         .resolve_access_token()
         .await
         .map_err(|e| e.to_string())?;
-    let mut active_early_stop = (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
-    let mut archived_early_stop = (!full_resync).then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let history_source = format!(
+        "chatgpt:{}",
+        load_chatgpt_session_file(&cache_dir)
+            .map(|s| s.effective_label())
+            .unwrap_or_default()
+    );
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(&cache_dir, store.root(), &history_source);
+    let mut active_early_stop =
+        early_stop_allowed.then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
+    let mut archived_early_stop = early_stop_allowed.then(|| DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD));
     let existing_markers = if full_resync {
         HashMap::new()
     } else {
@@ -1492,8 +1551,11 @@ async fn run_chatgpt_sync_task(
         .await
         .map_err(|e| e.to_string())?;
 
+    set_sync_history_complete(&cache_dir, store.root(), &history_source, false);
+
     let total = chats.len();
     let mut synced = 0usize;
+    let mut changed_ids = Vec::new();
     let mut skipped = 0usize;
     let mut errors = 0usize;
     let mut last_error: Option<String> = None;
@@ -1573,6 +1635,7 @@ async fn run_chatgpt_sync_task(
                     last_error = Some(e.to_string());
                 } else {
                     synced += 1;
+                    changed_ids.push(chat_id);
                 }
             }
             Err(e) => {
@@ -1583,11 +1646,16 @@ async fn run_chatgpt_sync_task(
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
 
+    if errors == 0 && !state.sync_cancel.load(Ordering::Acquire) {
+        set_sync_history_complete(&cache_dir, store.root(), &history_source, true);
+    }
+
     if synced > 0 {
         let store_clone = store.clone();
         let db_clone = db.clone();
         let _ =
             tokio::task::spawn_blocking(move || sync_from_archive(&db_clone, &store_clone)).await;
+        spawn_auto_process(&state, db, store, changed_ids);
     }
 
     let done_phase = if state.sync_cancel.load(Ordering::Acquire) {
@@ -1644,6 +1712,8 @@ pub async fn import_chatgpt_json(
 
     let mut imported = 0usize;
     let mut skipped = 0usize;
+    // A failed write must still index the saved chats and resume the watcher below.
+    let mut write_error: Option<String> = None;
     for parsed in parsed_list {
         if let Ok(Some(ex)) = store.read_chat(&parsed.document.id)
             && chat_matches_local_with_cached_media(&ex, &parsed.document, &store)
@@ -1651,9 +1721,10 @@ pub async fn import_chatgpt_json(
             skipped += 1;
             continue;
         }
-        store
-            .write_chat(&parsed.document)
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if let Err(e) = store.write_chat(&parsed.document) {
+            write_error = Some(e.to_string());
+            break;
+        }
         imported += 1;
     }
 
@@ -1666,6 +1737,9 @@ pub async fn import_chatgpt_json(
 
     if let Some(w) = &state.runtime.read().await.watcher {
         w.set_paused(false);
+    }
+    if let Some(e) = write_error {
+        return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e));
     }
 
     Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
@@ -1697,6 +1771,8 @@ async fn import_generic_docs(
 
     let mut imported = 0usize;
     let mut skipped = 0usize;
+    // A failed write must still index the saved chats and resume the watcher below.
+    let mut write_error: Option<String> = None;
     for doc in docs {
         if let Ok(Some(ex)) = store.read_chat(&doc.id)
             && ex.content_hash == doc.content_hash
@@ -1704,9 +1780,10 @@ async fn import_generic_docs(
             skipped += 1;
             continue;
         }
-        store
-            .write_chat(&doc)
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if let Err(e) = store.write_chat(&doc) {
+            write_error = Some(e.to_string());
+            break;
+        }
         imported += 1;
     }
 
@@ -1719,6 +1796,9 @@ async fn import_generic_docs(
 
     if let Some(w) = &state.runtime.read().await.watcher {
         w.set_paused(false);
+    }
+    if let Some(e) = write_error {
+        return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e));
     }
 
     Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
@@ -1898,6 +1978,7 @@ async fn run_antigravity_sync_task(
     match res {
         Ok(Ok(report)) => {
             if !report.updated_chat_ids.is_empty() {
+                spawn_auto_process(state, db, store, report.updated_chat_ids.clone());
                 let _ = state.events_tx.send(ServerEvent::ArchiveUpdated(
                     connectome_index::IndexUpdateEvent {
                         updated_chat_ids: report.updated_chat_ids.clone(),
@@ -1987,9 +2068,11 @@ pub async fn trigger_auto_sync_now(State(state): State<AppState>) -> ApiResult<A
         status.paused_reason = None;
         status.consecutive_errors = 0;
     }
+    // Wake the scheduler: it sleeps indefinitely while auto-sync is paused.
+    state.auto_sync_notify.notify_waiters();
     let state_bg = state.clone();
     tokio::spawn(async move {
-        let _ = run_auto_sync_cycle(&state_bg).await;
+        let _ = run_auto_sync_cycle(&state_bg, true).await;
     });
     Ok(Json(state.auto_sync_status.read().await.clone()))
 }
@@ -1997,6 +2080,8 @@ pub async fn trigger_auto_sync_now(State(state): State<AppState>) -> ApiResult<A
 pub fn spawn_auto_sync_scheduler(state: AppState) {
     tokio::spawn(async move {
         loop {
+            // Created before reading the status so that a change made in between is not missed.
+            let notified = state.auto_sync_notify.notified();
             let (enabled, interval_minutes, paused) = {
                 let s = state.auto_sync_status.read().await;
                 (s.enabled, s.interval_minutes.clamp(1, 1440), s.paused_reason.is_some())
@@ -2006,7 +2091,7 @@ pub fn spawn_auto_sync_scheduler(state: AppState) {
                 if !enabled {
                     state.auto_sync_status.write().await.next_run_at = None;
                 }
-                state.auto_sync_notify.notified().await;
+                notified.await;
                 continue;
             }
 
@@ -2018,9 +2103,9 @@ pub fn spawn_auto_sync_scheduler(state: AppState) {
 
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {
-                    let _ = run_auto_sync_cycle(&state).await;
+                    let _ = run_auto_sync_cycle(&state, false).await;
                 }
-                _ = state.auto_sync_notify.notified() => {
+                _ = notified => {
                     // Config changed; re-evaluate loop immediately.
                 }
             }
@@ -2028,10 +2113,11 @@ pub fn spawn_auto_sync_scheduler(state: AppState) {
     });
 }
 
-async fn run_auto_sync_cycle(state: &AppState) -> Result<(), String> {
+/// `manual` runs ("check now") are allowed while scheduled auto-sync is disabled.
+async fn run_auto_sync_cycle(state: &AppState, manual: bool) -> Result<(), String> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let cfg = load_auto_sync_config(&cache_dir);
-    if !cfg.enabled {
+    if !manual && !cfg.enabled {
         return Ok(());
     }
     if state
@@ -2229,6 +2315,8 @@ async fn run_auto_sync_cycle(state: &AppState) -> Result<(), String> {
         s.last_result = Some(format!("Авто-пауза: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);
         s.next_run_at = None;
+        // After a manual run the scheduler may be waiting for its next tick; make it re-check.
+        state.auto_sync_notify.notify_waiters();
     } else if let Some(err) = any_err {
         s.last_result = Some(format!("Ошибка: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);

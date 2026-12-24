@@ -106,5 +106,7 @@ test("DeepSeekAdapter extracts THINK, RESPONSE, FILE fragments and deduplicates 
   assert.equal(extracted.chat.provider, "deepseek");
   assert.equal(extracted.chat.nodes.ds_2?.thinking, "Step 1");
   assert.equal(extracted.chat.nodes.ds_2?.content_md, "Hello!");
+  assert.deepEqual(extracted.chat.nodes.ds_1?.children_ids, ["ds_2"]);
+  assert.deepEqual(extracted.chat.nodes.ds_2?.children_ids, []);
   assert.equal(extracted.chat.content_hash.length, 64);
 });

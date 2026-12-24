@@ -128,6 +128,12 @@ export class DeepSeekAdapter implements ProviderAdapter {
       };
       lastId = id;
     }
+    // Same wiring as the Rust parser, so both produce identical content hashes.
+    for (const id of Object.keys(nodes).sort()) {
+      const parentId = nodes[id]!.parent_id;
+      const parent = parentId ? nodes[parentId] : undefined;
+      if (parent && !parent.children_ids.includes(id)) parent.children_ids.push(id);
+    }
     const createdAt = typeof biz?.chat_session?.inserted_at === "number"
       ? new Date(biz.chat_session.inserted_at * 1000).toISOString()
       : summary.updatedAt;

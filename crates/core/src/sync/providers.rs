@@ -3,7 +3,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ChatGptSyncClient, DeepSeekSyncClient, GeminiSyncClient, PerplexitySyncClient,
+    ChatGptSessionInfo, ChatGptSyncClient, CoreError, DeepSeekSyncClient, GeminiSyncClient, PerplexitySyncClient,
     load_chatgpt_session_file, load_deepseek_session_file, load_google_accounts,
     load_perplexity_session_file, summarize_google_accounts, update_chatgpt_session_identity,
     update_deepseek_session_identity, update_perplexity_session_identity,
@@ -265,6 +265,18 @@ pub struct AccountHealthStatus {
 }
 
 /// Checks live cookie/session availability across all configured providers.
+/// Token-only logins have no cookie session to query, so the token itself is checked.
+async fn check_chatgpt_login(
+    client: &ChatGptSyncClient,
+    cookie_header: &str,
+) -> Result<ChatGptSessionInfo, CoreError> {
+    if cookie_header.trim().is_empty() {
+        client.verify_access_token().await?;
+        return Ok(ChatGptSessionInfo::default());
+    }
+    client.fetch_session_info().await
+}
+
 pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHealthStatus> {
     let mut results = Vec::new();
 
@@ -317,7 +329,7 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
             gpt.access_token.as_deref(),
             gpt.user_agent.as_deref(),
         ) {
-            Ok(client) => match client.fetch_session_info().await {
+            Ok(client) => match check_chatgpt_login(&client, &gpt.cookie_header).await {
                 Ok(info) => {
                     if info.email.is_some() || info.name.is_some() {
                         update_chatgpt_session_identity(

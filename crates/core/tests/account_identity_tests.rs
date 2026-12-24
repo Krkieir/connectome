@@ -117,3 +117,31 @@ fn deepseek_and_perplexity_sessions_and_providers_snapshot() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn new_login_does_not_inherit_identity_of_the_previous_account() {
+    use connectome_core::{
+        load_deepseek_session_file, save_chatgpt_session_file, save_deepseek_session_file,
+        update_deepseek_session_identity,
+    };
+    let dir = std::env::temp_dir().join(format!("ct_identity_reset_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+
+    let cookie = |v: &str| format!("cf=1; __Secure-next-auth.session-token={v}");
+    save_chatgpt_session_file(&dir, &cookie("a"), None, None, "manual").expect("save");
+    assert!(update_chatgpt_session_identity(&dir, Some("a@example.com"), None));
+    save_chatgpt_session_file(&dir, &format!("{}; x=2", cookie("a")), None, None, "manual")
+        .expect("save same login");
+    let same = load_chatgpt_session_file(&dir).expect("load");
+    assert_eq!(same.email.as_deref(), Some("a@example.com"));
+    save_chatgpt_session_file(&dir, &cookie("b"), None, None, "manual").expect("save other");
+    let other = load_chatgpt_session_file(&dir).expect("load");
+    assert_eq!((other.email, other.label), (None, None));
+
+    save_deepseek_session_file(&dir, "ds_session_id=s", Some("tok1"), None, "cdp").expect("save");
+    assert!(update_deepseek_session_identity(&dir, Some("d@example.com"), None));
+    save_deepseek_session_file(&dir, "ds_session_id=s", Some("tok2"), None, "cdp").expect("save");
+    assert_eq!(load_deepseek_session_file(&dir).expect("load").email, None);
+
+    let _ = fs::remove_dir_all(&dir);
+}

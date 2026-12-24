@@ -194,3 +194,39 @@ fn parses_perplexity_live_schematized_blocks_with_plan_and_citations() {
     // Unknown block preserved rather than dropped
     assert_eq!(doc.unknown_blocks.len(), 1);
 }
+
+#[test]
+fn deepseek_export_leaf_is_the_latest_message_not_the_last_string_id() {
+    let mut mapping = serde_json::Map::new();
+    for i in 1..=12u32 {
+        let parent = if i == 1 { "root".to_string() } else { (i - 1).to_string() };
+        let children = if i == 12 { vec![] } else { vec![(i + 1).to_string()] };
+        mapping.insert(
+            i.to_string(),
+            json!({
+                "id": i.to_string(),
+                "parent": parent,
+                "children": children,
+                "message": {
+                    "role": if i % 2 == 1 { "USER" } else { "ASSISTANT" },
+                    "inserted_at": format!("2026-11-01T10:{i:02}:00Z"),
+                    "fragments": [{ "type": "RESPONSE", "content": format!("message {i}") }]
+                }
+            }),
+        );
+    }
+    let docs = parse_deepseek_export(&json!([{ "id": "ds-leaf", "mapping": mapping }]))
+        .expect("parse mapping");
+    assert_eq!(docs[0].active_leaf_id.as_deref(), Some("12"));
+}
+
+#[test]
+fn deepseek_user_token_formats() {
+    use connectome_core::parse_deepseek_user_token as parse;
+    assert_eq!(parse(r#"{"value":"tok","__version":"0"}"#).as_deref(), Some("tok"));
+    assert_eq!(parse(r#""tok""#).as_deref(), Some("tok"));
+    assert_eq!(parse("tok").as_deref(), Some("tok"));
+    assert_eq!(parse(r#"{"value":null}"#), None);
+    assert_eq!(parse("null"), None);
+    assert_eq!(parse(""), None);
+}

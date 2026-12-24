@@ -8,11 +8,14 @@ use reqwest::header::{COOKIE, HeaderMap, HeaderValue, ORIGIN, REFERER, USER_AGEN
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::session_identity::{apply_identity, is_same_login};
 use crate::{
     CHROME_USER_AGENT, ChatDocument, CoreError, parse_perplexity_thread, write_atomic,
 };
 
 const PERPLEXITY_BASE_URL: &str = "https://www.perplexity.ai";
+const SESSION_COOKIE_PREFIXES: &[&str] =
+    &["__Secure-next-auth.session-token", "next-auth.session-token"];
 const PAGE_SIZE: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,7 +71,14 @@ pub fn save_perplexity_session_file(
 ) -> Result<(), String> {
     fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
     let path = local_cache_dir.join("perplexity_session.json");
-    let existing = load_perplexity_session_file(local_cache_dir);
+    // A different login must not inherit the previous account's email/label.
+    let existing = load_perplexity_session_file(local_cache_dir).filter(|e| {
+        is_same_login(
+            SESSION_COOKIE_PREFIXES,
+            (&e.cookie_header, None),
+            (cookie_header, None),
+        )
+    });
     let data = PerplexitySessionFile {
         cookie_header: cookie_header.trim().to_string(),
         user_agent: user_agent
@@ -92,22 +102,7 @@ pub fn update_perplexity_session_identity(
     let Some(mut data) = load_perplexity_session_file(local_cache_dir) else {
         return false;
     };
-    let clean_email = email.map(str::trim).filter(|s| !s.is_empty());
-    let clean_label = label.map(str::trim).filter(|s| !s.is_empty());
-    let mut changed = false;
-    if let Some(em) = clean_email
-        && data.email.as_deref() != Some(em)
-    {
-        data.email = Some(em.to_string());
-        changed = true;
-    }
-    let next_lbl = clean_label.or(clean_email);
-    if let Some(lbl) = next_lbl
-        && data.label.as_deref().map(str::trim).unwrap_or("").is_empty()
-    {
-        data.label = Some(lbl.to_string());
-        changed = true;
-    }
+    let changed = apply_identity(&mut data.email, &mut data.label, email, label);
     if !changed {
         return false;
     }
@@ -253,7 +248,9 @@ impl PerplexitySyncClient {
                 .await?;
             let json = self.parse_response(resp, &url).await?;
             let Some(arr) = json.as_array() else {
-                break;
+                return Err(CoreError::Sync(
+                    "Perplexity вернул неожиданный список тредов".to_string(),
+                ));
             };
             if arr.is_empty() {
                 break;

@@ -12,6 +12,8 @@ pub struct SearchQuery {
     #[serde(default)]
     pub account_id: Option<String>,
     #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub date_from: Option<String>,
@@ -41,6 +43,7 @@ impl Default for SearchQuery {
             query: String::new(),
             provider: None,
             account_id: None,
+            project_id: None,
             tags: Vec::new(),
             date_from: None,
             date_to: None,
@@ -210,6 +213,13 @@ fn browse_filtered_chats(
             filter_sql.push_str(&format!(" AND c.account_id = ?{}", params.len()));
         }
     }
+    if let Some(pid) = q.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(SqlValue::Text(pid.to_string()));
+        filter_sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.chat_id = c.chat_id AND cp.project_id = ?{})",
+            params.len()
+        ));
+    }
     if let Some(from) = &q.date_from {
         params.push(SqlValue::Text(from.clone()));
         filter_sql.push_str(&format!(" AND c.updated_at >= ?{}", params.len()));
@@ -278,6 +288,13 @@ fn append_chat_filters(q: &SearchQuery, filter_sql: &mut String, params: &mut Ve
             params.push(SqlValue::Text(acc.to_string()));
             filter_sql.push_str(&format!(" AND c.account_id = ?{}", base + params.len()));
         }
+    }
+    if let Some(pid) = q.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(SqlValue::Text(pid.to_string()));
+        filter_sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM chat_projects cp WHERE cp.chat_id = c.chat_id AND cp.project_id = ?{})",
+            base + params.len()
+        ));
     }
     if let Some(from) = &q.date_from {
         params.push(SqlValue::Text(from.clone()));

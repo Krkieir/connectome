@@ -504,6 +504,8 @@ pub fn get_graph(db: &IndexDb, min_weight: Option<f64>) -> Result<GraphData, Ind
         }
     }
 
+    // Clustering is CPU-only: release the connection so other queries are not blocked by it.
+    drop(conn);
     let clusters = detect_communities_and_bridges(&mut nodes, &edges, &projects);
 
     Ok(GraphData {
@@ -605,15 +607,35 @@ pub fn detect_communities_and_bridges(
         .collect();
 
     let mut dense_of_node = vec![0usize; nodes.len()];
+    for (dense_id, (_raw, idxs)) in sorted_groups.iter().enumerate() {
+        for &idx in idxs {
+            dense_of_node[idx] = dense_id;
+        }
+    }
+
+    // Edge labels inside each cluster (fallback label source), collected in a single pass over edges
+    let mut edge_lbl_counts_by_cluster: Vec<HashMap<&str, usize>> =
+        vec![HashMap::new(); sorted_groups.len()];
+    for e in edges {
+        if let Some(ref lbl) = e.label
+            && let (Some(&a), Some(&b)) = (id_to_idx.get(&e.source_chat_id), id_to_idx.get(&e.target_chat_id))
+            && dense_of_node[a] == dense_of_node[b]
+        {
+            let counts = &mut edge_lbl_counts_by_cluster[dense_of_node[a]];
+            for part in lbl.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                *counts.entry(part).or_insert(0) += 1;
+            }
+        }
+    }
+
     let mut summaries = Vec::with_capacity(sorted_groups.len());
 
     for (dense_id, (_raw, idxs)) in sorted_groups.iter().enumerate() {
         let mut proj_counts: HashMap<&str, usize> = HashMap::new();
         let mut tag_counts: HashMap<&str, usize> = HashMap::new();
-        let mut edge_lbl_counts: HashMap<String, usize> = HashMap::new();
+        let edge_lbl_counts = std::mem::take(&mut edge_lbl_counts_by_cluster[dense_id]);
 
         for &idx in idxs {
-            dense_of_node[idx] = dense_id;
             for pid in &nodes[idx].project_ids {
                 if let Some(&pname) = project_name_map.get(pid.as_str()) {
                     *proj_counts.entry(pname).or_insert(0) += 1;
@@ -624,20 +646,6 @@ pub fn detect_communities_and_bridges(
             }
         }
 
-        // Collect anchor/domain edge labels inside this cluster as a fallback label source
-        let member_set: HashSet<usize> = idxs.iter().copied().collect();
-        for e in edges {
-            if let (Some(&a), Some(&b)) = (id_to_idx.get(&e.source_chat_id), id_to_idx.get(&e.target_chat_id))
-                && member_set.contains(&a)
-                && member_set.contains(&b)
-                && let Some(ref lbl) = e.label
-            {
-                for part in lbl.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    *edge_lbl_counts.entry(part.to_string()).or_insert(0) += 1;
-                }
-            }
-        }
-
         let label = proj_counts
             .into_iter()
             .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
@@ -645,8 +653,8 @@ pub fn detect_communities_and_bridges(
             .or_else(|| {
                 edge_lbl_counts
                     .into_iter()
-                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-                    .map(|(k, _)| k)
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+                    .map(|(k, _)| k.to_string())
             })
             .or_else(|| {
                 tag_counts

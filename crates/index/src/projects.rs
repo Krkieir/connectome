@@ -1309,6 +1309,18 @@ pub fn mark_chat_one_off(db: &IndexDb, chat_id: &str) -> Result<bool, IndexError
     Ok(updated > 0)
 }
 
+/// Clears the `is_one_off` flag of `chat_id` without touching its project links.
+/// Returns `Ok(true)` if the flag was set before.
+pub fn clear_chat_one_off(db: &IndexDb, chat_id: &str) -> Result<bool, IndexError> {
+    let conn = db.lock_conn()?;
+    let updated = conn.execute(
+        "UPDATE chat_passports SET is_one_off = 0, updated_at = ?1
+         WHERE chat_id = ?2 AND is_one_off != 0",
+        params![now_unix_secs(), chat_id],
+    )?;
+    Ok(updated > 0)
+}
+
 pub fn get_chat_header_for_passport(
     db: &IndexDb,
     chat_id: &str,

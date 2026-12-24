@@ -177,6 +177,19 @@ impl IndexDb {
         limit: usize,
         offset: usize,
     ) -> Result<Vec<ChatSummaryItem>, IndexError> {
+        self.list_chats_filtered(None, None, limit, offset)
+    }
+
+    /// Same as [`Self::list_chats`], with provider/account filters applied before `LIMIT`.
+    pub fn list_chats_filtered(
+        &self,
+        provider: Option<&str>,
+        account_id: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ChatSummaryItem>, IndexError> {
+        let provider = provider.map(str::trim).filter(|s| !s.is_empty());
+        let account_id = account_id.map(str::trim).filter(|s| !s.is_empty());
         let conn = self.lock_conn()?;
         let mut tags_by_chat: HashMap<String, Vec<String>> = HashMap::new();
         {
@@ -196,10 +209,12 @@ impl IndexDb {
                     title, custom_title, model,
                     updated_at, message_count, attachment_count, widget_count, is_pinned
              FROM chats
+             WHERE (?3 IS NULL OR provider = ?3)
+               AND (?4 IS NULL OR account_id = ?4)
              ORDER BY is_pinned DESC, updated_at DESC
              LIMIT ?1 OFFSET ?2",
         )?;
-        let rows = stmt.query_map(params![limit, offset], |r| {
+        let rows = stmt.query_map(params![limit, offset, provider, account_id], |r| {
             let chat_id: String = r.get(0)?;
             let pinned_int: i64 = r.get(12)?;
             Ok(ChatSummaryItem {

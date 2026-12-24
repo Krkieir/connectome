@@ -232,6 +232,7 @@ pub async fn list_chats(
             query: search_text,
             provider: q.provider,
             account_id: q.account_id,
+            project_id: None,
             tags: q.tag.into_iter().collect(),
             date_from: None,
             date_to: None,

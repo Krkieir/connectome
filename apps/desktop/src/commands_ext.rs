@@ -1,19 +1,22 @@
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
-    PerplexitySyncClient, load_deepseek_session_file, load_perplexity_session_file,
+    PerplexitySyncClient, is_sync_history_complete, load_deepseek_session_file,
+    load_perplexity_session_file, parse_deepseek_user_token,
     remove_deepseek_session_file, remove_perplexity_session_file, save_deepseek_session_file,
-    save_perplexity_session_file, update_deepseek_session_identity,
+    save_perplexity_session_file, set_sync_history_complete, update_deepseek_session_identity,
     update_perplexity_session_identity,
 };
 use connectome_index::{GraphConfig, IndexDb, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-use crate::commands::{GeminiSyncProgress, SyncFlagReset};
+use crate::commands::{GeminiSyncProgress, SyncFlagReset, spawn_auto_process};
 use crate::state::AppState;
 
 struct WatcherUnpause<'a>(&'a AppState);
@@ -63,6 +66,50 @@ fn collect_cookies_for(win: &tauri::WebviewWindow, url_str: &str) -> Option<Stri
 
 // ---------- DeepSeek Desktop ----------
 
+const DEEPSEEK_URL: &str = "https://chat.deepseek.com/";
+
+/// Reads `localStorage.userToken`, the Bearer token DeepSeek's API requires. Returns `None`
+/// while the window is not signed in, shows another site (OAuth), or does not answer in time.
+async fn read_deepseek_token(win: &tauri::WebviewWindow) -> Option<String> {
+    const SCRIPT: &str = "(() => { try { return location.hostname === 'chat.deepseek.com' \
+        ? localStorage.getItem('userToken') : null; } catch { return null; } })()";
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let tx = Mutex::new(Some(tx));
+    win.eval_with_callback(SCRIPT, move |result| {
+        if let Ok(mut slot) = tx.lock()
+            && let Some(tx) = slot.take()
+        {
+            let _ = tx.send(result);
+        }
+    })
+    .ok()?;
+    let result = tokio::time::timeout(Duration::from_secs(2), rx).await.ok()?.ok()?;
+    let raw = serde_json::from_str::<Option<String>>(&result).ok()??;
+    parse_deepseek_user_token(&raw)
+}
+
+/// Saves the login of an open DeepSeek window. A window that is not signed in never replaces a
+/// stored session that has a token.
+async fn capture_deepseek_session(win: &tauri::WebviewWindow, cache_dir: &Path) -> bool {
+    let token = read_deepseek_token(win).await;
+    let existing = load_deepseek_session_file(cache_dir);
+    if token.is_none() && existing.is_some_and(|s| s.is_authenticated()) {
+        return false;
+    }
+    let cookies = collect_cookies_for(win, DEEPSEEK_URL);
+    if token.is_none() && cookies.is_none() {
+        return false;
+    }
+    save_deepseek_session_file(
+        cache_dir,
+        cookies.as_deref().unwrap_or_default(),
+        token.as_deref(),
+        None,
+        "webview",
+    )
+    .is_ok()
+}
+
 #[tauri::command]
 pub async fn open_deepseek_login(
     app: AppHandle,
@@ -75,7 +122,7 @@ pub async fn open_deepseek_login(
     }
     let profile_dir = local_cache_dir.join("profiles/deepseek");
     fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
-    let url = "https://chat.deepseek.com/"
+    let url = DEEPSEEK_URL
         .parse::<tauri::Url>()
         .map_err(|e| e.to_string())?;
 
@@ -89,12 +136,22 @@ pub async fn open_deepseek_login(
         .map_err(|e| e.to_string())?;
 
     let win_clone = win.clone();
+    let closing = AtomicBool::new(false);
     win.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { .. } = event
-            && let Some(header) = collect_cookies_for(&win_clone, "https://chat.deepseek.com/")
+        // The token can only be read asynchronously, so the window is kept open until it has
+        // been. A second close request goes through at once.
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event
+            && !closing.swap(true, Ordering::AcqRel)
         {
-            let _ = save_deepseek_session_file(&cache_for_close, &header, None, None, "webview");
-            let _ = app_for_close.emit("deepseek-auth-updated", ());
+            api.prevent_close();
+            let (win, app, cache_dir) =
+                (win_clone.clone(), app_for_close.clone(), cache_for_close.clone());
+            tauri::async_runtime::spawn(async move {
+                if capture_deepseek_session(&win, &cache_dir).await {
+                    let _ = app.emit("deepseek-auth-updated", ());
+                }
+                let _ = win.destroy();
+            });
         }
     });
     Ok(())
@@ -106,17 +163,8 @@ pub async fn check_deepseek_auth(
     state: State<'_, AppState>,
 ) -> Result<DeepSeekAuthStatus, String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    if let Some(win) = app.get_webview_window("deepseek-login")
-        && let Some(header) = collect_cookies_for(&win, "https://chat.deepseek.com/")
-    {
-        let existing_tok = load_deepseek_session_file(&local_cache_dir).and_then(|s| s.bearer_token);
-        let _ = save_deepseek_session_file(
-            &local_cache_dir,
-            &header,
-            existing_tok.as_deref(),
-            None,
-            "webview",
-        );
+    if let Some(win) = app.get_webview_window("deepseek-login") {
+        capture_deepseek_session(&win, &local_cache_dir).await;
     }
 
     if let Some(s) = load_deepseek_session_file(&local_cache_dir)
@@ -134,7 +182,7 @@ pub async fn check_deepseek_auth(
 
     Ok(match load_deepseek_session_file(&local_cache_dir) {
         Some(s) => DeepSeekAuthStatus {
-            authenticated: !s.cookie_header.is_empty() || s.bearer_token.is_some(),
+            authenticated: s.is_authenticated(),
             has_bearer_token: s.bearer_token.as_deref().is_some_and(|t| !t.is_empty()),
             email: s.email.clone(),
             label: Some(s.effective_label()),
@@ -176,11 +224,11 @@ pub async fn set_deepseek_manual_auth(
 #[tauri::command]
 pub async fn logout_deepseek(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    remove_deepseek_session_file(&local_cache_dir)?;
     if let Some(win) = app.get_webview_window("deepseek-login") {
-        let _ = win.close();
+        // Not `close()`: that would save the session again.
+        let _ = win.destroy();
     }
-    Ok(())
+    remove_deepseek_session_file(&local_cache_dir)
 }
 
 #[tauri::command]
@@ -229,6 +277,7 @@ pub async fn start_deepseek_sync(
         full,
     )
     .await
+    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -242,7 +291,7 @@ pub async fn run_desktop_deepseek_sync(
     bearer_token: Option<&str>,
     user_agent: Option<&str>,
     full_resync: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let client = DeepSeekSyncClient::new(cookie_header, bearer_token, user_agent)
         .map_err(|e| e.to_string())?;
     let mut account_label = load_deepseek_session_file(cache_dir)
@@ -255,10 +304,13 @@ pub async fn run_desktop_deepseek_sync(
         account_label = lbl.to_string();
     }
 
+    let history_source = format!("deepseek:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
     let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
     let summaries = client
         .list_sessions_with_early_stop(|page| {
-            if full_resync {
+            if !early_stop_allowed {
                 return false;
             }
             for item in page {
@@ -277,6 +329,8 @@ pub async fn run_desktop_deepseek_sync(
         })
         .await
         .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
 
     let total = summaries.len();
     let mut imported = 0usize;
@@ -346,6 +400,10 @@ pub async fn run_desktop_deepseek_sync(
                 }
             }
         }
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
     }
 
     finish_desktop_sync(app, state, db, store, "deepseek", total, imported, updated, skipped, errors, last_error, changed_ids).await
@@ -503,6 +561,7 @@ pub async fn start_perplexity_sync(
         full,
     )
     .await
+    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -515,7 +574,7 @@ pub async fn run_desktop_perplexity_sync(
     cookie_header: &str,
     user_agent: Option<&str>,
     full_resync: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let client = PerplexitySyncClient::new(cookie_header, user_agent).map_err(|e| e.to_string())?;
     let mut account_label = load_perplexity_session_file(cache_dir)
         .map(|s| s.effective_label())
@@ -527,10 +586,13 @@ pub async fn run_desktop_perplexity_sync(
         account_label = lbl.to_string();
     }
 
+    let history_source = format!("perplexity:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
     let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
     let summaries = client
         .list_threads_with_early_stop(|page| {
-            if full_resync {
+            if !early_stop_allowed {
                 return false;
             }
             for item in page {
@@ -549,6 +611,8 @@ pub async fn run_desktop_perplexity_sync(
         })
         .await
         .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
 
     let total = summaries.len();
     let mut imported = 0usize;
@@ -624,9 +688,14 @@ pub async fn run_desktop_perplexity_sync(
         }
     }
 
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
+    }
+
     finish_desktop_sync(app, state, db, store, "perplexity", total, imported, updated, skipped, errors, last_error, changed_ids).await
 }
 
+/// Returns `last_error`, so that auto-sync can pause on auth/CAPTCHA failures.
 #[allow(clippy::too_many_arguments)]
 async fn finish_desktop_sync(
     app: &AppHandle,
@@ -641,7 +710,7 @@ async fn finish_desktop_sync(
     errors: usize,
     last_error: Option<String>,
     changed_ids: Vec<String>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if !changed_ids.is_empty() {
         let db_c = db.clone();
         let store_c = store.clone();
@@ -650,6 +719,7 @@ async fn finish_desktop_sync(
             let _ = rebuild_graph_edges(&db_c, &store_c, &GraphConfig::default());
         })
         .await;
+        spawn_auto_process(app, db, store, changed_ids.clone());
         let _ = app.emit(
             "archive-updated",
             IndexUpdateEvent {
@@ -677,9 +747,9 @@ async fn finish_desktop_sync(
             skipped,
             errors,
             provider: Some(provider.to_string()),
-            last_error,
+            last_error: last_error.clone(),
             ..Default::default()
         },
     );
-    Ok(())
+    Ok(last_error)
 }

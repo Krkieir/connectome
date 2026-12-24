@@ -9,11 +9,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
-    PerplexitySyncClient, load_deepseek_session_file, load_perplexity_session_file,
+    GoogleAccountRecord, GoogleAccountsStore,
+    PerplexitySyncClient, is_sync_history_complete, load_deepseek_session_file, load_perplexity_session_file,
     next_new_account_id_and_label, remove_deepseek_session_file, remove_perplexity_session_file,
     save_chatgpt_session_file, save_deepseek_session_file, save_perplexity_session_file,
-    update_chatgpt_session_identity, update_deepseek_session_identity,
-    update_perplexity_session_identity, upsert_google_account_cookies,
+    set_sync_history_complete, update_account_label_if_default, update_chatgpt_session_identity,
+    update_deepseek_session_identity, update_perplexity_session_identity, upsert_google_account_cookies,
     load_google_accounts,
 };
 use connectome_index::{GraphConfig, IndexDb, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 use crate::routes::api::{ApiResult, api_err};
+use crate::routes::sync::spawn_auto_process;
 use crate::state::{AppState, GeminiSyncProgress, ServerEvent};
 
 struct ExtSyncGuard {
@@ -112,7 +114,7 @@ pub async fn get_deepseek_auth(State(state): State<AppState>) -> ApiResult<DeepS
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     Ok(Json(match load_deepseek_session_file(&cache_dir) {
         Some(s) => DeepSeekAuthStatusResponse {
-            authenticated: !s.cookie_header.is_empty() || s.bearer_token.is_some(),
+            authenticated: s.is_authenticated(),
             has_bearer_token: s.bearer_token.as_deref().is_some_and(|t| !t.is_empty()),
             email: s.email.clone(),
             label: Some(s.effective_label()),
@@ -240,10 +242,13 @@ pub async fn run_deepseek_sync_task(
     }
 
     let store_chk = store.clone();
+    let history_source = format!("deepseek:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
     let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
     let summaries = client
         .list_sessions_with_early_stop(|page| {
-            if full_resync {
+            if !early_stop_allowed {
                 return false;
             }
             let mut stop = false;
@@ -264,6 +269,8 @@ pub async fn run_deepseek_sync_task(
         })
         .await
         .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
 
     let total = summaries.len();
     let mut imported = 0usize;
@@ -334,6 +341,10 @@ pub async fn run_deepseek_sync_task(
                 }
             }
         }
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
     }
 
     finish_provider_sync(state, db, store, "deepseek", total, imported, updated, skipped, errors, last_error, changed_ids).await
@@ -465,10 +476,13 @@ pub async fn run_perplexity_sync_task(
     }
 
     let store_chk = store.clone();
+    let history_source = format!("perplexity:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
     let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
     let summaries = client
         .list_threads_with_early_stop(|page| {
-            if full_resync {
+            if !early_stop_allowed {
                 return false;
             }
             let mut stop = false;
@@ -489,6 +503,8 @@ pub async fn run_perplexity_sync_task(
         })
         .await
         .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
 
     let total = summaries.len();
     let mut imported = 0usize;
@@ -563,6 +579,10 @@ pub async fn run_perplexity_sync_task(
                 }
             }
         }
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
     }
 
     finish_provider_sync(state, db, store, "perplexity", total, imported, updated, skipped, errors, last_error, changed_ids).await
@@ -770,6 +790,36 @@ pub async fn start_perplexity_cdp_login(
     start_provider_cdp_login(Path("perplexity".to_string()), state, payload).await
 }
 
+/// Picks the account a browser login is saved to. The requested account is reused unless the
+/// browser turned out to be signed in as someone else; without a request the account is matched
+/// by email. Anything else becomes a new account, so another account's cookies are never lost.
+fn resolve_gemini_login_target(
+    store: &GoogleAccountsStore,
+    account_id: Option<&str>,
+    email: Option<&str>,
+) -> String {
+    let email = email.map(str::trim).filter(|s| !s.is_empty());
+    let known_email = |a: &GoogleAccountRecord| {
+        a.email
+            .clone()
+            .or_else(|| a.label.contains('@').then(|| a.label.clone()))
+    };
+    let matches = |a: &GoogleAccountRecord| {
+        known_email(a)
+            .zip(email)
+            .map(|(known, new)| known.trim().eq_ignore_ascii_case(new))
+    };
+    let requested = account_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "new")
+        .and_then(|id| store.accounts.iter().find(|a| a.id == id))
+        .filter(|a| matches(a) != Some(false));
+    requested
+        .or_else(|| store.accounts.iter().find(|a| matches(a) == Some(true)))
+        .map(|a| a.id.clone())
+        .unwrap_or_else(|| next_new_account_id_and_label(store).0)
+}
+
 fn persist_cdp_login_result(
     cache_dir: &std::path::Path,
     provider: &str,
@@ -784,15 +834,7 @@ fn persist_cdp_login_result(
     match provider {
         "gemini" => {
             let store = load_google_accounts(cache_dir);
-            let acc_id = match account_id {
-                Some("new") | None if store.accounts.is_empty() => next_new_account_id_and_label(&store).0,
-                Some("new") => next_new_account_id_and_label(&store).0,
-                Some(id) => id.to_string(),
-                None => store
-                    .active_account_id
-                    .clone()
-                    .unwrap_or_else(|| next_new_account_id_and_label(&store).0),
-            };
+            let acc_id = resolve_gemini_login_target(&store, account_id, res.email.as_deref());
             upsert_google_account_cookies(
                 cache_dir,
                 &acc_id,
@@ -801,6 +843,9 @@ fn persist_cdp_login_result(
                 "cdp",
                 true,
             )?;
+            if let Some(email) = res.email.as_deref() {
+                let _ = update_account_label_if_default(cache_dir, &acc_id, email);
+            }
             Ok(lbl.to_string())
         }
         "chatgpt" => {
@@ -909,6 +954,7 @@ async fn finish_provider_sync(
             let _ = rebuild_graph_edges(&db_c, &store_c, &GraphConfig::default());
         })
         .await;
+        spawn_auto_process(state, db, store, changed_ids.clone());
         let _ = state.events_tx.send(ServerEvent::ArchiveUpdated(IndexUpdateEvent {
             updated_chat_ids: changed_ids,
             removed_chat_ids: Vec::new(),
@@ -937,4 +983,43 @@ async fn finish_provider_sync(
     *state.last_sync_progress.write().await = Some(done.clone());
     let _ = state.events_tx.send(ServerEvent::SyncProgress(done));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account(id: &str, label: &str, email: Option<&str>) -> GoogleAccountRecord {
+        GoogleAccountRecord {
+            id: id.to_string(),
+            label: label.to_string(),
+            email: email.map(str::to_string),
+            source: "cdp".to_string(),
+            cookie_header: "SID=old".to_string(),
+            myactivity_cookie_header: None,
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn gemini_login_never_overwrites_another_account() {
+        let store = GoogleAccountsStore {
+            active_account_id: Some("acc_1".to_string()),
+            accounts: vec![
+                account("acc_1", "Work", Some("a@example.com")),
+                account("acc_2", "b@example.com", None),
+                account("acc_3", "Personal", None),
+            ],
+        };
+        let target = |id, email| resolve_gemini_login_target(&store, id, email);
+        let is_new = |id: String| store.accounts.iter().all(|a| a.id != id);
+
+        assert_eq!(target(None, Some("B@example.com")), "acc_2");
+        assert!(is_new(target(None, Some("c@example.com"))));
+        assert!(is_new(target(None, None)));
+        assert_eq!(target(Some("acc_1"), None), "acc_1");
+        assert_eq!(target(Some("acc_3"), Some("c@example.com")), "acc_3");
+        assert_eq!(target(Some("acc_1"), Some("b@example.com")), "acc_2");
+        assert_eq!(target(Some("new"), Some("a@example.com")), "acc_1");
+    }
 }

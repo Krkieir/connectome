@@ -165,7 +165,8 @@ export interface ApiClient {
   importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult>;
   listProviders(): Promise<ProvidersSnapshot>;
   checkProvidersHealth(): Promise<AccountHealthStatus[]>;
-  openProviderLogin(provider: string): Promise<void>;
+  /** `accountId` refreshes that Gemini account; without it a new one is added. */
+  openProviderLogin(provider: string, accountId?: string): Promise<void>;
   startProviderSync(
     provider: string,
     options?: boolean | StartSyncOptions,
@@ -610,8 +611,8 @@ export class TauriApiClient implements ApiClient {
     return invoke<AccountHealthStatus[]>("check_providers_health");
   }
 
-  openProviderLogin(provider: string): Promise<void> {
-    return invoke<void>("open_provider_login", { provider });
+  openProviderLogin(provider: string, accountId?: string): Promise<void> {
+    return invoke<void>("open_provider_login", { provider, accountId: accountId ?? null });
   }
 
   startProviderSync(
@@ -1406,8 +1407,8 @@ export class HttpApiClient implements ApiClient {
     return this.request<AccountHealthStatus[]>("/api/v1/providers/health");
   }
 
-  openProviderLogin(provider: string): Promise<void> {
-    return this.runServerCdpLogin(provider);
+  openProviderLogin(provider: string, accountId?: string): Promise<void> {
+    return this.runServerCdpLogin(provider, accountId);
   }
 
   startProviderSync(
