@@ -104,6 +104,7 @@ fn auto_renames_only_default_account_labels() {
             GoogleAccountRecord {
                 id: "acc_1".to_string(),
                 label: "Аккаунт 1".to_string(),
+                email: None,
                 source: "webview".to_string(),
                 cookie_header: "__Secure-1PSID=one".to_string(),
                 myactivity_cookie_header: None,
@@ -112,6 +113,7 @@ fn auto_renames_only_default_account_labels() {
             GoogleAccountRecord {
                 id: "acc_2".to_string(),
                 label: "Личный".to_string(),
+                email: None,
                 source: "manual".to_string(),
                 cookie_header: "__Secure-1PSID=two".to_string(),
                 myactivity_cookie_header: None,

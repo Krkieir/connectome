@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Globe, Layers, Play, RefreshCw } from "lucide-react";
 import { ChatGptSyncWidget } from "./ChatGptSyncWidget";
+import { DeepSeekSyncWidget } from "./DeepSeekSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
+import { PerplexitySyncWidget } from "./PerplexitySyncWidget";
 import type { ApiClient } from "../api/client";
 import type { AutoSyncConfig, AutoSyncStatus, ProvidersSnapshot } from "../api/types";
 import { DEFAULT_PROVIDER_DESCRIPTORS, getProviderColor } from "../utils/providers";
@@ -52,6 +54,8 @@ export function ServicesSyncWidget({
         sync_gemini: patch.sync_gemini ?? autoSync.sync_gemini,
         sync_chatgpt: patch.sync_chatgpt ?? autoSync.sync_chatgpt,
         sync_antigravity: patch.sync_antigravity ?? autoSync.sync_antigravity,
+        sync_deepseek: patch.sync_deepseek ?? autoSync.sync_deepseek ?? true,
+        sync_perplexity: patch.sync_perplexity ?? autoSync.sync_perplexity ?? true,
       };
       const updated = await client.saveAutoSyncConfig(next);
       setAutoSync(updated);
@@ -221,43 +225,20 @@ export function ServicesSyncWidget({
           </div>
         )}
 
-        {(activeTab === "deepseek" || activeTab === "perplexity") && (
-          <div className="services-coming-soon" style={{ flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
-            <div>
-              <strong>{activeDesc?.label ?? activeTab} — импорт JSON</strong>
-              <p style={{ marginTop: 4 }}>
-                {activeTab === "deepseek"
-                  ? "Поддерживает официальный экспорт DeepSeek (mapping-дерево с THINK/RESPONSE) и JSON history_messages из живой сессии Chrome."
-                  : "Поддерживает JSON-экспорт тредов Perplexity и ответы /rest/thread/<slug> с сохранением источников/citations."}
-              </p>
-            </div>
-            <label className="btn-primary" style={{ cursor: archiveReady ? "pointer" : "not-allowed", opacity: archiveReady ? 1 : 0.6 }}>
-              <span>Выбрать JSON файл</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                disabled={!archiveReady || autoBusy}
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  setAutoBusy(true);
-                  void file
-                    .text()
-                    .then((text) =>
-                      activeTab === "deepseek"
-                        ? client.importDeepSeekJson(text)
-                        : client.importPerplexityJson(text),
-                    )
-                    .finally(() => {
-                      setAutoBusy(false);
-                      handleFinished();
-                    });
-                }}
-              />
-            </label>
-          </div>
+        {activeTab === "deepseek" && (
+          <DeepSeekSyncWidget
+            client={client}
+            archiveReady={archiveReady}
+            onSyncFinished={handleFinished}
+          />
+        )}
+
+        {activeTab === "perplexity" && (
+          <PerplexitySyncWidget
+            client={client}
+            archiveReady={archiveReady}
+            onSyncFinished={handleFinished}
+          />
         )}
 
         {activeTab !== "gemini" &&

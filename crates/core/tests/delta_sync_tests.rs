@@ -107,6 +107,8 @@ fn updating_chat_document_in_archive_preserves_user_annotation() {
         sync_gemini: true,
         sync_chatgpt: true,
         sync_antigravity: true,
+        sync_deepseek: true,
+        sync_perplexity: true,
     };
     let saved = save_auto_sync_config(&root, &cfg).expect("save cfg");
     assert_eq!(load_auto_sync_config(&root), saved);

@@ -17,7 +17,8 @@ use connectome_core::{
     next_new_account_id_and_label, parse_chatgpt_conversations_export,
     remove_chatgpt_session_file, save_auto_sync_config, save_chatgpt_session_file,
     save_google_accounts, store_downloaded_attachment, summarize_google_accounts,
-    update_account_label_if_default, upsert_google_account_cookies,
+    update_account_label_if_default, update_chatgpt_session_identity,
+    upsert_google_account_cookies,
 };
 use connectome_index::{GraphConfig, rebuild_graph_edges, sync_from_archive};
 use serde::{Deserialize, Serialize};
@@ -1233,6 +1234,8 @@ pub async fn start_myactivity_sync(State(state): State<AppState>) -> ApiResult<G
 pub struct ChatGptAuthStatusResponse {
     pub authenticated: bool,
     pub has_access_token: bool,
+    pub email: Option<String>,
+    pub label: Option<String>,
     pub source: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -1273,12 +1276,16 @@ pub async fn get_chatgpt_auth(
         Some(s) => ChatGptAuthStatusResponse {
             authenticated: !s.cookie_header.is_empty() || s.access_token.is_some(),
             has_access_token: s.access_token.as_deref().is_some_and(|t| !t.is_empty()),
+            email: s.email.clone(),
+            label: Some(s.effective_label()),
             source: Some(s.source),
             updated_at: Some(s.updated_at),
         },
         None => ChatGptAuthStatusResponse {
             authenticated: false,
             has_access_token: false,
+            email: None,
+            label: None,
             source: None,
             updated_at: None,
         },
@@ -1311,6 +1318,16 @@ pub async fn set_chatgpt_auth(
         "manual",
     )
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if let Ok(client) = ChatGptSyncClient::new(cookie, token, req.user_agent.as_deref())
+        && let Ok(info) = client.fetch_session_info().await
+    {
+        let _ = update_chatgpt_session_identity(
+            &cache_dir,
+            info.email.as_deref(),
+            info.email.as_deref().or(info.name.as_deref()),
+        );
+    }
 
     get_chatgpt_auth(State(state)).await
 }
@@ -1760,6 +1777,22 @@ pub async fn start_provider_sync(
             )
             .await
         }
+        "deepseek" => {
+            let full = payload.map(|p| p.0.full_resync).unwrap_or(false);
+            crate::routes::sync_ext::start_deepseek_sync(
+                State(state),
+                Some(Json(crate::routes::sync_ext::StartProviderExtSyncRequest { full_resync: full })),
+            )
+            .await
+        }
+        "perplexity" => {
+            let full = payload.map(|p| p.0.full_resync).unwrap_or(false);
+            crate::routes::sync_ext::start_perplexity_sync(
+                State(state),
+                Some(Json(crate::routes::sync_ext::StartProviderExtSyncRequest { full_resync: full })),
+            )
+            .await
+        }
         other => Err(api_err(
             StatusCode::BAD_REQUEST,
             format!("Провайдер '{other}' пока не поддерживает онлайн-синхронизацию"),
@@ -1929,6 +1962,8 @@ pub async fn save_auto_sync_config_route(
     status.sync_gemini = saved.sync_gemini;
     status.sync_chatgpt = saved.sync_chatgpt;
     status.sync_antigravity = saved.sync_antigravity;
+    status.sync_deepseek = saved.sync_deepseek;
+    status.sync_perplexity = saved.sync_perplexity;
     // Re-enabling or updating config clears any previous auto-pause so the user can resume cleanly.
     if saved.enabled {
         status.paused_reason = None;
@@ -2109,10 +2144,81 @@ async fn run_auto_sync_cycle(state: &AppState) -> Result<(), String> {
         && !state.sync_cancel.load(Ordering::Relaxed)
         && let Some(ag_dir) = connectome_core::default_antigravity_dir()
     {
-        let prog = run_antigravity_sync_task(state, db, store, ag_dir, false).await;
+        let prog = run_antigravity_sync_task(state, db.clone(), store.clone(), ag_dir, false).await;
         summary_parts.push(format!("Antigravity: +{} / ↻{}", prog.imported, prog.updated));
         if let Some(err) = prog.last_error {
             any_err = Some(err);
+        }
+    }
+
+    if cfg.sync_deepseek
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(ds) = connectome_core::load_deepseek_session_file(&cache_dir)
+    {
+        match crate::routes::sync_ext::run_deepseek_sync_task(
+            state,
+            &cache_dir,
+            db.clone(),
+            store.clone(),
+            ds.cookie_header,
+            ds.bearer_token,
+            ds.user_agent,
+            false,
+        )
+        .await
+        {
+            Ok(()) => {
+                if let Some(prog) = state.last_sync_progress.read().await.clone() {
+                    if let Some(err) = prog.last_error
+                        && is_auto_pause_error(&err)
+                    {
+                        pause_err = Some(err);
+                    }
+                    summary_parts.push(format!("DeepSeek: +{} / ↻{}", prog.imported, prog.updated));
+                }
+            }
+            Err(e) => {
+                if is_auto_pause_error(&e) {
+                    pause_err = Some(e.clone());
+                }
+                any_err = Some(e);
+            }
+        }
+    }
+
+    if cfg.sync_perplexity
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(px) = connectome_core::load_perplexity_session_file(&cache_dir)
+    {
+        match crate::routes::sync_ext::run_perplexity_sync_task(
+            state,
+            &cache_dir,
+            db,
+            store,
+            px.cookie_header,
+            px.user_agent,
+            false,
+        )
+        .await
+        {
+            Ok(()) => {
+                if let Some(prog) = state.last_sync_progress.read().await.clone() {
+                    if let Some(err) = prog.last_error
+                        && is_auto_pause_error(&err)
+                    {
+                        pause_err = Some(err);
+                    }
+                    summary_parts.push(format!("Perplexity: +{} / ↻{}", prog.imported, prog.updated));
+                }
+            }
+            Err(e) => {
+                if is_auto_pause_error(&e) {
+                    pause_err = Some(e.clone());
+                }
+                any_err = Some(e);
+            }
         }
     }
 

@@ -23,7 +23,7 @@ use tower_http::trace::TraceLayer;
 use crate::assets::serve_spa;
 use crate::auth::require_auth;
 use crate::config::load_or_init_config;
-use crate::routes::{ai, api, mcp, projects, sync};
+use crate::routes::{ai, api, mcp, projects, sync, sync_ext};
 use crate::state::{AppState, ServerEvent, ServerRuntime};
 
 #[derive(Debug, Clone)]
@@ -157,6 +157,24 @@ pub fn build_router(state: AppState) -> Router {
             get(sync::get_chatgpt_auth).post(sync::set_chatgpt_auth),
         )
         .route("/sync/chatgpt/logout", post(sync::logout_chatgpt))
+        .route("/sync/deepseek", post(sync_ext::start_deepseek_sync))
+        .route("/sync/deepseek/cancel", post(sync_ext::cancel_deepseek_sync))
+        .route(
+            "/sync/deepseek/auth",
+            get(sync_ext::get_deepseek_auth).post(sync_ext::set_deepseek_auth),
+        )
+        .route("/sync/deepseek/logout", post(sync_ext::logout_deepseek))
+        .route("/sync/deepseek/login", post(sync_ext::start_deepseek_cdp_login))
+        .route("/sync/perplexity", post(sync_ext::start_perplexity_sync))
+        .route("/sync/perplexity/cancel", post(sync_ext::cancel_perplexity_sync))
+        .route(
+            "/sync/perplexity/auth",
+            get(sync_ext::get_perplexity_auth).post(sync_ext::set_perplexity_auth),
+        )
+        .route("/sync/perplexity/logout", post(sync_ext::logout_perplexity))
+        .route("/sync/perplexity/login", post(sync_ext::start_perplexity_cdp_login))
+        .route("/sync/gemini/login", post(sync_ext::start_gemini_cdp_login))
+        .route("/sync/chatgpt/login", post(sync_ext::start_chatgpt_cdp_login))
         .route("/sync/antigravity", post(sync::start_antigravity_sync))
         .route("/providers", get(sync::get_providers))
         .route("/providers/health", get(sync::get_providers_health))
@@ -164,6 +182,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/sync/provider/{provider}/cancel",
             post(sync::cancel_provider_sync),
+        )
+        .route(
+            "/sync/provider/{provider}/login",
+            post(sync_ext::start_provider_cdp_login),
+        )
+        .route(
+            "/sync/provider/{provider}/login/status",
+            get(sync_ext::get_provider_cdp_login_status),
         )
         .route("/import/chatgpt", post(sync::import_chatgpt_json))
         .route("/import/deepseek", post(sync::import_deepseek_json))

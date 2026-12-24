@@ -17,7 +17,8 @@ use connectome_core::{
     parse_chatgpt_conversations_export, parse_gemini_fixture_json, remove_chatgpt_session_file,
     save_auto_sync_config, save_chatgpt_session_file, save_google_accounts,
     set_account_myactivity_cookies, store_downloaded_attachment, summarize_google_accounts,
-    update_account_label_if_default, upsert_google_account_cookies, write_atomic,
+    update_account_label_if_default, update_chatgpt_session_identity,
+    upsert_google_account_cookies, write_atomic,
 };
 use connectome_index::{
     ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexDb, IndexUpdateEvent, SearchHit,
@@ -2328,6 +2329,8 @@ pub async fn ai_rebuild_embeddings(
 pub struct ChatGptAuthStatus {
     pub authenticated: bool,
     pub has_access_token: bool,
+    pub email: Option<String>,
+    pub label: Option<String>,
     pub source: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -2411,12 +2414,16 @@ pub async fn check_chatgpt_auth(
         Some(s) => ChatGptAuthStatus {
             authenticated: !s.cookie_header.is_empty() || s.access_token.is_some(),
             has_access_token: s.access_token.as_deref().is_some_and(|t| !t.is_empty()),
+            email: s.email.clone(),
+            label: Some(s.effective_label()),
             source: Some(s.source),
             updated_at: Some(s.updated_at),
         },
         None => ChatGptAuthStatus {
             authenticated: false,
             has_access_token: false,
+            email: None,
+            label: None,
             source: None,
             updated_at: None,
         },
@@ -2448,6 +2455,16 @@ pub async fn set_chatgpt_manual_auth(
         user_agent.as_deref(),
         "manual",
     )?;
+
+    if let Ok(client) = ChatGptSyncClient::new(cookie, token, user_agent.as_deref())
+        && let Ok(info) = client.fetch_session_info().await
+    {
+        let _ = update_chatgpt_session_identity(
+            &local_cache_dir,
+            info.email.as_deref(),
+            info.email.as_deref().or(info.name.as_deref()),
+        );
+    }
 
     check_chatgpt_auth(app, state).await
 }
@@ -2909,6 +2926,8 @@ pub async fn open_provider_login(
     match provider.to_ascii_lowercase().as_str() {
         "gemini" => open_gemini_login(Some("new".to_string()), app, state).await,
         "chatgpt" => open_chatgpt_login(app, state).await,
+        "deepseek" => crate::commands_ext::open_deepseek_login(app, state).await,
+        "perplexity" => crate::commands_ext::open_perplexity_login(app, state).await,
         other => Err(format!(
             "Вход для провайдера '{other}' пока не поддерживается"
         )),
@@ -2932,6 +2951,8 @@ pub async fn start_provider_sync(
         }
         "chatgpt" => start_chatgpt_sync(full_resync, app, state).await,
         "antigravity" => start_antigravity_sync(full_resync, app, state).await.map(|_| ()),
+        "deepseek" => crate::commands_ext::start_deepseek_sync(full_resync, app, state).await,
+        "perplexity" => crate::commands_ext::start_perplexity_sync(full_resync, app, state).await,
         other => Err(format!(
             "Провайдер '{other}' пока не поддерживается онлайн-синхронизацией"
         )),
@@ -3072,6 +3093,8 @@ pub async fn save_auto_sync_config_cmd(
     status.sync_gemini = saved.sync_gemini;
     status.sync_chatgpt = saved.sync_chatgpt;
     status.sync_antigravity = saved.sync_antigravity;
+    status.sync_deepseek = saved.sync_deepseek;
+    status.sync_perplexity = saved.sync_perplexity;
     if saved.enabled {
         status.paused_reason = None;
         status.consecutive_errors = 0;
@@ -3292,6 +3315,61 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle) -> Result<(), String> {
         summary_parts.push(format!("Antigravity: +{} / ↻{}", prog.imported, prog.updated));
         if let Some(err) = prog.last_error {
             any_err = Some(err);
+        }
+    }
+
+    if cfg.sync_deepseek
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(ds) = connectome_core::load_deepseek_session_file(&cache_dir)
+    {
+        match crate::commands_ext::run_desktop_deepseek_sync(
+            app,
+            &state,
+            &cache_dir,
+            &db,
+            &store,
+            &ds.cookie_header,
+            ds.bearer_token.as_deref(),
+            ds.user_agent.as_deref(),
+            false,
+        )
+        .await
+        {
+            Ok(()) => summary_parts.push("DeepSeek: ok".to_string()),
+            Err(e) => {
+                if is_auto_pause_error(&e) {
+                    pause_err = Some(e.clone());
+                }
+                any_err = Some(e);
+            }
+        }
+    }
+
+    if cfg.sync_perplexity
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+        && let Some(px) = connectome_core::load_perplexity_session_file(&cache_dir)
+    {
+        match crate::commands_ext::run_desktop_perplexity_sync(
+            app,
+            &state,
+            &cache_dir,
+            &db,
+            &store,
+            &px.cookie_header,
+            px.user_agent.as_deref(),
+            false,
+        )
+        .await
+        {
+            Ok(()) => summary_parts.push("Perplexity: ok".to_string()),
+            Err(e) => {
+                if is_auto_pause_error(&e) {
+                    pause_err = Some(e.clone());
+                }
+                any_err = Some(e);
+            }
         }
     }
 

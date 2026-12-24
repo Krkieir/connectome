@@ -23,16 +23,19 @@ import type {
   ChatAnnotation,
   ChatDocument,
   ChatGptAuthStatus,
+  CdpLoginStatus,
   ChatProjectLink,
   ChatSummaryItem,
   ContinueChatRequest,
   ContinueChatResponse,
   CreateProjectInput,
+  DeepSeekAuthStatus,
   EmbeddingStatus,
   ExtractPassportsProgress,
   ExtractPassportsReport,
   GeminiAuthStatus,
   GeminiSyncProgress,
+  PerplexityAuthStatus,
   GeminiPaneBounds,
   GeminiPaneDecor,
   GeminiPaneEvent,
@@ -139,6 +142,25 @@ export interface ApiClient {
   startChatGptSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
   cancelChatGptSync(): Promise<void>;
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus>;
+  openDeepSeekLogin(): Promise<void>;
+  setDeepSeekManualAuth(
+    cookieHeader: string,
+    bearerToken?: string,
+    userAgent?: string,
+  ): Promise<DeepSeekAuthStatus>;
+  logoutDeepSeek(): Promise<void>;
+  startDeepSeekSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  cancelDeepSeekSync(): Promise<void>;
+  getPerplexityAuthStatus(): Promise<PerplexityAuthStatus>;
+  openPerplexityLogin(): Promise<void>;
+  setPerplexityManualAuth(
+    cookieHeader: string,
+    userAgent?: string,
+  ): Promise<PerplexityAuthStatus>;
+  logoutPerplexity(): Promise<void>;
+  startPerplexitySync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  cancelPerplexitySync(): Promise<void>;
   importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult>;
   importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult>;
   listProviders(): Promise<ProvidersSnapshot>;
@@ -488,6 +510,88 @@ export class TauriApiClient implements ApiClient {
 
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult> {
     return invoke<ImportChatGptJsonResult>("import_chatgpt_json", { jsonText });
+  }
+
+  getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus> {
+    return invoke<DeepSeekAuthStatus>("check_deepseek_auth");
+  }
+
+  openDeepSeekLogin(): Promise<void> {
+    return invoke<void>("open_deepseek_login");
+  }
+
+  setDeepSeekManualAuth(
+    cookieHeader: string,
+    bearerToken?: string,
+    userAgent?: string,
+  ): Promise<DeepSeekAuthStatus> {
+    return invoke<DeepSeekAuthStatus>("set_deepseek_manual_auth", {
+      cookieHeader,
+      bearerToken: bearerToken ?? null,
+      userAgent: userAgent ?? null,
+    });
+  }
+
+  logoutDeepSeek(): Promise<void> {
+    return invoke<void>("logout_deepseek");
+  }
+
+  startDeepSeekSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return invoke<void>("start_deepseek_sync", { fullResync }).then(() => ({
+      phase: "done",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: null,
+      last_error: null,
+      provider: "deepseek",
+    }));
+  }
+
+  cancelDeepSeekSync(): Promise<void> {
+    return invoke<void>("cancel_deepseek_sync");
+  }
+
+  getPerplexityAuthStatus(): Promise<PerplexityAuthStatus> {
+    return invoke<PerplexityAuthStatus>("check_perplexity_auth");
+  }
+
+  openPerplexityLogin(): Promise<void> {
+    return invoke<void>("open_perplexity_login");
+  }
+
+  setPerplexityManualAuth(
+    cookieHeader: string,
+    userAgent?: string,
+  ): Promise<PerplexityAuthStatus> {
+    return invoke<PerplexityAuthStatus>("set_perplexity_manual_auth", {
+      cookieHeader,
+      userAgent: userAgent ?? null,
+    });
+  }
+
+  logoutPerplexity(): Promise<void> {
+    return invoke<void>("logout_perplexity");
+  }
+
+  startPerplexitySync(fullResync = false): Promise<GeminiSyncProgress> {
+    return invoke<void>("start_perplexity_sync", { fullResync }).then(() => ({
+      phase: "done",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: null,
+      last_error: null,
+      provider: "perplexity",
+    }));
+  }
+
+  cancelPerplexitySync(): Promise<void> {
+    return invoke<void>("cancel_perplexity_sync");
   }
 
   importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult> {
@@ -1075,10 +1179,34 @@ export class HttpApiClient implements ApiClient {
     return () => {};
   }
 
-  openGeminiLogin(_accountId?: string): Promise<void> {
-    return Promise.reject(
-      new Error("Вход через встроенное окно доступен только в десктопном приложении. Вставьте cookie вручную в Настройках."),
+  private async runServerCdpLogin(provider: string, accountId?: string): Promise<void> {
+    const start = await this.request<CdpLoginStatus>(
+      `/api/v1/sync/provider/${encodeURIComponent(provider)}/login`,
+      {
+        method: "POST",
+        body: JSON.stringify({ account_id: accountId ?? null }),
+      },
     );
+    if (start.state === "success") return;
+    if (start.state === "error") {
+      throw new Error(start.message || `Ошибка входа в ${provider}`);
+    }
+    const deadline = Date.now() + 210_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const status = await this.request<CdpLoginStatus>(
+        `/api/v1/sync/provider/${encodeURIComponent(provider)}/login/status`,
+      );
+      if (status.state === "success") return;
+      if (status.state === "error") {
+        throw new Error(status.message || `Ошибка входа в ${provider}`);
+      }
+    }
+    throw new Error(`Таймаут ожидания входа в ${provider} через браузер (CDP).`);
+  }
+
+  openGeminiLogin(accountId?: string): Promise<void> {
+    return this.runServerCdpLogin("gemini", accountId);
   }
 
   setGeminiManualCookies(
@@ -1142,9 +1270,7 @@ export class HttpApiClient implements ApiClient {
   }
 
   openChatGptLogin(): Promise<void> {
-    return Promise.reject(
-      new Error("Вход через встроенное окно доступен только в десктопном приложении. Вставьте cookie или accessToken вручную."),
-    );
+    return this.runServerCdpLogin("chatgpt");
   }
 
   setChatGptManualAuth(
@@ -1184,6 +1310,80 @@ export class HttpApiClient implements ApiClient {
     });
   }
 
+  getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus> {
+    return this.request<DeepSeekAuthStatus>("/api/v1/sync/deepseek/auth");
+  }
+
+  openDeepSeekLogin(): Promise<void> {
+    return this.runServerCdpLogin("deepseek");
+  }
+
+  setDeepSeekManualAuth(
+    cookieHeader: string,
+    bearerToken?: string,
+    userAgent?: string,
+  ): Promise<DeepSeekAuthStatus> {
+    return this.request<DeepSeekAuthStatus>("/api/v1/sync/deepseek/auth", {
+      method: "POST",
+      body: JSON.stringify({
+        cookie_header: cookieHeader,
+        bearer_token: bearerToken ?? null,
+        user_agent: userAgent ?? null,
+      }),
+    });
+  }
+
+  logoutDeepSeek(): Promise<void> {
+    return this.request<void>("/api/v1/sync/deepseek/logout", { method: "POST" });
+  }
+
+  startDeepSeekSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/deepseek", {
+      method: "POST",
+      body: JSON.stringify({ full_resync: fullResync }),
+    });
+  }
+
+  cancelDeepSeekSync(): Promise<void> {
+    return this.request<void>("/api/v1/sync/deepseek/cancel", { method: "POST" });
+  }
+
+  getPerplexityAuthStatus(): Promise<PerplexityAuthStatus> {
+    return this.request<PerplexityAuthStatus>("/api/v1/sync/perplexity/auth");
+  }
+
+  openPerplexityLogin(): Promise<void> {
+    return this.runServerCdpLogin("perplexity");
+  }
+
+  setPerplexityManualAuth(
+    cookieHeader: string,
+    userAgent?: string,
+  ): Promise<PerplexityAuthStatus> {
+    return this.request<PerplexityAuthStatus>("/api/v1/sync/perplexity/auth", {
+      method: "POST",
+      body: JSON.stringify({
+        cookie_header: cookieHeader,
+        user_agent: userAgent ?? null,
+      }),
+    });
+  }
+
+  logoutPerplexity(): Promise<void> {
+    return this.request<void>("/api/v1/sync/perplexity/logout", { method: "POST" });
+  }
+
+  startPerplexitySync(fullResync = false): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/perplexity", {
+      method: "POST",
+      body: JSON.stringify({ full_resync: fullResync }),
+    });
+  }
+
+  cancelPerplexitySync(): Promise<void> {
+    return this.request<void>("/api/v1/sync/perplexity/cancel", { method: "POST" });
+  }
+
   importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult> {
     return this.request<ImportChatGptJsonResult>("/api/v1/import/deepseek", {
       method: "POST",
@@ -1206,10 +1406,8 @@ export class HttpApiClient implements ApiClient {
     return this.request<AccountHealthStatus[]>("/api/v1/providers/health");
   }
 
-  openProviderLogin(_provider: string): Promise<void> {
-    return Promise.reject(
-      new Error("Вход через встроенное окно доступен только в десктопном приложении."),
-    );
+  openProviderLogin(provider: string): Promise<void> {
+    return this.runServerCdpLogin(provider);
   }
 
   startProviderSync(

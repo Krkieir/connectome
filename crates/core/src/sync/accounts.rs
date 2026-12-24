@@ -18,6 +18,8 @@ pub struct GeminiSessionFile {
 pub struct GoogleAccountRecord {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub source: String,
     pub cookie_header: String,
     #[serde(default)]
@@ -35,6 +37,8 @@ pub struct GoogleAccountsStore {
 pub struct GoogleAccountSummary {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub source: String,
     pub has_myactivity: bool,
     pub is_active: bool,
@@ -138,6 +142,7 @@ pub fn load_google_accounts(local_cache_dir: &Path) -> GoogleAccountsStore {
         store.accounts.push(GoogleAccountRecord {
             id: "acc_1".to_string(),
             label: "Аккаунт 1".to_string(),
+            email: None,
             source: legacy.source,
             cookie_header: legacy.cookie_header,
             myactivity_cookie_header: myact,
@@ -192,6 +197,7 @@ pub fn summarize_google_accounts(store: &GoogleAccountsStore) -> Vec<GoogleAccou
         .map(|a| GoogleAccountSummary {
             id: a.id.clone(),
             label: a.label.clone(),
+            email: a.email.clone(),
             source: a.source.clone(),
             has_myactivity: a
                 .myactivity_cookie_header
@@ -212,6 +218,7 @@ pub fn collect_sync_accounts(local_cache_dir: &Path) -> Vec<GoogleAccountRecord>
         return vec![GoogleAccountRecord {
             id: "acc_1".to_string(),
             label: "Аккаунт 1".to_string(),
+            email: None,
             source: session.source,
             cookie_header: session.cookie_header,
             myactivity_cookie_header: load_myactivity_session_file(local_cache_dir)
@@ -250,6 +257,10 @@ pub fn upsert_google_account_cookies(
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string)
                 .unwrap_or_else(|| format!("Аккаунт {idx}")),
+            email: label_opt
+                .map(str::trim)
+                .filter(|s| s.contains('@'))
+                .map(ToString::to_string),
             source: source.to_string(),
             cookie_header: cookie_header.to_string(),
             myactivity_cookie_header: None,
@@ -276,8 +287,9 @@ pub fn set_account_myactivity_cookies(
     save_myactivity_session_file(local_cache_dir, myactivity_header, "webview")
 }
 
-/// Replaces the account's label with `email` if its current label is empty or a default placeholder.
-/// Returns `true` if the stored label was changed.
+/// Stores `email` on the Google account record (even if `label` was customized by the user)
+/// and replaces `label` with `email` when `label` is empty or a default placeholder.
+/// Returns `true` if `label` or `email` was changed.
 pub fn update_account_label_if_default(
     local_cache_dir: &Path,
     account_id: &str,
@@ -291,11 +303,21 @@ pub fn update_account_label_if_default(
     let Some(acc) = store.accounts.iter_mut().find(|a| a.id == account_id) else {
         return false;
     };
-    if !is_default_account_label(&acc.label) || acc.label == clean_email {
+    let mut changed = false;
+    let mut label_changed = false;
+    if acc.email.as_deref() != Some(clean_email) {
+        acc.email = Some(clean_email.to_string());
+        changed = true;
+    }
+    if is_default_account_label(&acc.label) && acc.label != clean_email {
+        acc.label = clean_email.to_string();
+        changed = true;
+        label_changed = true;
+    }
+    if !changed {
         return false;
     }
-    acc.label = clean_email.to_string();
-    save_google_accounts(local_cache_dir, &store).is_ok()
+    save_google_accounts(local_cache_dir, &store).is_ok() && label_changed
 }
 
 pub fn chat_matches_local_with_cached_media(

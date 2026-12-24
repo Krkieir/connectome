@@ -267,6 +267,7 @@ export interface GeminiAuthStatus {
 export interface GoogleAccountSummary {
   id: string;
   label: string;
+  email?: string | null;
   source: string;
   has_myactivity: boolean;
   is_active: boolean;
@@ -322,6 +323,8 @@ export interface AutoSyncConfig {
   sync_gemini: boolean;
   sync_chatgpt: boolean;
   sync_antigravity: boolean;
+  sync_deepseek?: boolean;
+  sync_perplexity?: boolean;
 }
 
 export interface AutoSyncStatus {
@@ -330,6 +333,8 @@ export interface AutoSyncStatus {
   sync_gemini: boolean;
   sync_chatgpt: boolean;
   sync_antigravity: boolean;
+  sync_deepseek?: boolean;
+  sync_perplexity?: boolean;
   running: boolean;
   paused_reason: string | null;
   last_run_at: string | null;
@@ -700,6 +705,8 @@ export interface AgentResponse {
 export interface ChatGptAuthStatus {
   authenticated: boolean;
   has_access_token: boolean;
+  email?: string | null;
+  label?: string | null;
   source: string | null;
   updated_at: string | null;
 }
@@ -707,6 +714,31 @@ export interface ChatGptAuthStatus {
 export interface ImportChatGptJsonResult {
   imported: number;
   skipped: number;
+}
+
+export interface DeepSeekAuthStatus {
+  authenticated: boolean;
+  has_bearer_token: boolean;
+  email?: string | null;
+  label?: string | null;
+  source: string | null;
+  updated_at: string | null;
+}
+
+export interface PerplexityAuthStatus {
+  authenticated: boolean;
+  email?: string | null;
+  label?: string | null;
+  source: string | null;
+  updated_at: string | null;
+}
+
+export interface CdpLoginStatus {
+  provider: string;
+  state: "idle" | "running" | "success" | "error";
+  message: string | null;
+  email: string | null;
+  updated_at: string | null;
 }
 
 export interface ProviderSyncSource {

@@ -1,0 +1,281 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  CheckCircle2,
+  KeyRound,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Square,
+  Upload,
+} from "lucide-react";
+import { SyncProgressPanel } from "./SyncProgressPanel";
+import type { ApiClient } from "../api/client";
+import type { DeepSeekAuthStatus, GeminiSyncProgress } from "../api/types";
+
+export function DeepSeekSyncWidget({
+  client,
+  archiveReady,
+  onSyncFinished,
+}: {
+  client: ApiClient;
+  archiveReady: boolean;
+  onSyncFinished?: () => void;
+}) {
+  const [auth, setAuth] = useState<DeepSeekAuthStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [fullResync, setFullResync] = useState(false);
+  const [progress, setProgress] = useState<GeminiSyncProgress | null>(null);
+  const [showManual, setShowManual] = useState(false);
+  const [manualCookie, setManualCookie] = useState("");
+  const [manualToken, setManualToken] = useState("");
+  const [loginMsg, setLoginMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshAuth = async () => {
+    try {
+      const status = await client.getDeepSeekAuthStatus();
+      setAuth(status);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    void refreshAuth();
+  }, [client]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let active = true;
+    void client
+      .onSyncProgress((prog) => {
+        if (!active || prog.provider !== "deepseek") return;
+        setProgress(prog);
+        if (prog.phase === "done" || prog.phase === "cancelled" || prog.phase === "error") {
+          setSyncing(false);
+          if (prog.phase === "error" && prog.last_error) setError(prog.last_error);
+          onSyncFinished?.();
+        } else {
+          setSyncing(true);
+        }
+      })
+      .then((fn) => {
+        if (!active) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [client, onSyncFinished]);
+
+  const handleOpenLogin = async () => {
+    setError(null);
+    setLoginMsg("Открываю окно входа DeepSeek...");
+    try {
+      await client.openDeepSeekLogin();
+      await refreshAuth();
+      setLoginMsg("Вход выполнен / сессия обновлена.");
+      onSyncFinished?.();
+    } catch (err) {
+      setLoginMsg(null);
+      setError(err instanceof Error ? err.message : String(err));
+      setShowManual(true);
+    }
+  };
+
+  const handleSaveManual = async () => {
+    if (!manualCookie.trim() && !manualToken.trim()) return;
+    setError(null);
+    try {
+      const status = await client.setDeepSeekManualAuth(
+        manualCookie.trim(),
+        manualToken.trim() || undefined,
+      );
+      setAuth(status);
+      setManualCookie("");
+      setManualToken("");
+      setShowManual(false);
+      onSyncFinished?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleLogout = async () => {
+    setError(null);
+    try {
+      await client.logoutDeepSeek();
+      setAuth({
+        authenticated: false,
+        has_bearer_token: false,
+        email: null,
+        label: null,
+        source: null,
+        updated_at: null,
+      });
+      onSyncFinished?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleSync = async () => {
+    setError(null);
+    setImportMsg(null);
+    setSyncing(true);
+    setProgress({
+      phase: "listing",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: "Загрузка списка чатов DeepSeek...",
+      last_error: null,
+      provider: "deepseek",
+    });
+    try {
+      await client.startDeepSeekSync(fullResync);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setSyncing(false);
+    }
+  };
+
+  const handleImportJsonFile = async (file: File) => {
+    setError(null);
+    setImportMsg(null);
+    try {
+      const text = await file.text();
+      const res = await client.importDeepSeekJson(text);
+      setImportMsg(`Импортировано чатов: ${res.imported}, пропущено без изменений: ${res.skipped}`);
+      onSyncFinished?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="gemini-sync-card">
+      <div className="gemini-sync-header">
+        <div className="gemini-sync-title">
+          <strong>Синхронизация с DeepSeek</strong>
+        </div>
+        {auth?.authenticated ? (
+          <span className="status-pill ok">
+            <CheckCircle2 size={13} />
+            <span>
+              {auth.label && auth.label !== "DeepSeek" ? auth.label : "Сессия активна"}
+              {auth.source ? ` (${auth.source})` : ""}
+            </span>
+          </span>
+        ) : (
+          <span className="status-pill">Не подключено</span>
+        )}
+      </div>
+
+      <div className="gemini-sync-actions">
+        <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>
+          <LogIn size={14} />
+          <span>Войти в DeepSeek</span>
+        </button>
+
+        <button type="button" className="btn-secondary" onClick={() => void refreshAuth()} disabled={syncing}>
+          <RefreshCw size={14} />
+          <span>Проверить сессию</span>
+        </button>
+
+        <button type="button" className="btn-secondary" onClick={() => setShowManual((v) => !v)} disabled={syncing}>
+          <KeyRound size={14} />
+          <span>Cookie / Token</span>
+        </button>
+
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={syncing || !archiveReady}
+          title="Импорт официального JSON-экспорта DeepSeek или history_messages"
+        >
+          <Upload size={14} />
+          <span>Импорт JSON</span>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void handleImportJsonFile(f);
+            e.target.value = "";
+          }}
+        />
+
+        {auth?.authenticated && (
+          <button type="button" className="btn-secondary" onClick={handleLogout} disabled={syncing}>
+            <LogOut size={14} />
+            <span>Выйти</span>
+          </button>
+        )}
+      </div>
+
+      {showManual && (
+        <div className="manual-cookies-box">
+          <textarea
+            rows={2}
+            value={manualCookie}
+            onChange={(e) => setManualCookie(e.target.value)}
+            placeholder="Строка Cookie из DevTools chat.deepseek.com (необязательно, если указан userToken)"
+          />
+          <textarea
+            rows={2}
+            value={manualToken}
+            onChange={(e) => setManualToken(e.target.value)}
+            placeholder="userToken.value из localStorage chat.deepseek.com (Bearer)"
+          />
+          <div className="manual-cookies-actions">
+            <button type="button" className="btn-primary" onClick={handleSaveManual}>
+              Сохранить сессию
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="gemini-sync-run-row">
+        {!syncing ? (
+          <button type="button" className="btn-primary" onClick={handleSync} disabled={!archiveReady || !auth?.authenticated}>
+            <RefreshCw size={14} />
+            <span>Синхронизировать DeepSeek</span>
+          </button>
+        ) : (
+          <button type="button" className="btn-secondary" onClick={() => void client.cancelDeepSeekSync()}>
+            <Square size={14} />
+            <span>Остановить</span>
+          </button>
+        )}
+
+        <label className="checkbox-inline">
+          <input type="checkbox" checked={fullResync} onChange={(e) => setFullResync(e.target.checked)} disabled={syncing} />
+          <span>Полная перевыгрузка</span>
+        </label>
+      </div>
+
+      {progress && (
+        <SyncProgressPanel
+          progress={progress}
+          syncing={syncing}
+          onCancel={() => void client.cancelDeepSeekSync()}
+          onDismiss={() => setProgress(null)}
+        />
+      )}
+      {loginMsg && <div className="status-pill ok">{loginMsg}</div>}
+      {importMsg && <div className="status-pill ok">{importMsg}</div>}
+      {error && <div className="error-banner">{error}</div>}
+    </div>
+  );
+}

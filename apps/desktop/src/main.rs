@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod commands_ext;
 mod gemini_pane;
 mod projects_commands;
 mod state;
@@ -133,6 +134,18 @@ fn main() {
             commands::logout_chatgpt,
             commands::start_chatgpt_sync,
             commands::cancel_chatgpt_sync,
+            commands_ext::open_deepseek_login,
+            commands_ext::check_deepseek_auth,
+            commands_ext::set_deepseek_manual_auth,
+            commands_ext::logout_deepseek,
+            commands_ext::start_deepseek_sync,
+            commands_ext::cancel_deepseek_sync,
+            commands_ext::open_perplexity_login,
+            commands_ext::check_perplexity_auth,
+            commands_ext::set_perplexity_manual_auth,
+            commands_ext::logout_perplexity,
+            commands_ext::start_perplexity_sync,
+            commands_ext::cancel_perplexity_sync,
             commands::import_chatgpt_json,
             commands::import_deepseek_json,
             commands::import_perplexity_json,

@@ -2,8 +2,10 @@ pub mod accounts;
 pub mod antigravity_client;
 pub mod auto_sync;
 pub mod chatgpt_client;
+pub mod deepseek_client;
 pub mod gemini_client;
 pub mod myactivity_client;
+pub mod perplexity_client;
 pub mod providers;
 
 use std::collections::{HashMap, HashSet};
@@ -29,8 +31,18 @@ pub use auto_sync::{
     is_auto_pause_error, load_auto_sync_config, save_auto_sync_config,
 };
 pub use chatgpt_client::{
-    ChatGptSessionFile, ChatGptSyncClient, load_chatgpt_session_file, remove_chatgpt_session_file,
-    save_chatgpt_session_file,
+    ChatGptSessionFile, ChatGptSessionInfo, ChatGptSyncClient, load_chatgpt_session_file,
+    remove_chatgpt_session_file, save_chatgpt_session_file, update_chatgpt_session_identity,
+};
+pub use deepseek_client::{
+    DeepSeekChatSummary, DeepSeekSessionFile, DeepSeekSyncClient, DeepSeekUserInfo,
+    load_deepseek_session_file, remove_deepseek_session_file, save_deepseek_session_file,
+    update_deepseek_session_identity,
+};
+pub use perplexity_client::{
+    PerplexitySessionFile, PerplexitySessionInfo, PerplexitySyncClient, PerplexityThreadSummary,
+    load_perplexity_session_file, remove_perplexity_session_file, save_perplexity_session_file,
+    update_perplexity_session_identity,
 };
 pub use gemini_client::{
     CHROME_USER_AGENT, GeminiSessionTokens, GeminiSyncClient, build_batchexecute_form_body,

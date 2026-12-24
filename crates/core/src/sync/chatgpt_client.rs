@@ -25,9 +25,32 @@ pub struct ChatGptSessionFile {
     pub access_token: Option<String>,
     #[serde(default)]
     pub user_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub source: String,
     #[serde(default, alias = "saved_at")]
     pub updated_at: String,
+}
+
+impl ChatGptSessionFile {
+    pub fn effective_label(&self) -> String {
+        self.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.email.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("ChatGPT")
+            .to_string()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatGptSessionInfo {
+    pub access_token: String,
+    pub email: Option<String>,
+    pub name: Option<String>,
 }
 
 pub fn load_chatgpt_session_file(local_cache_dir: &Path) -> Option<ChatGptSessionFile> {
@@ -45,6 +68,7 @@ pub fn save_chatgpt_session_file(
 ) -> Result<(), String> {
     fs::create_dir_all(local_cache_dir).map_err(|e| e.to_string())?;
     let path = local_cache_dir.join("chatgpt_session.json");
+    let existing = load_chatgpt_session_file(local_cache_dir);
     let data = ChatGptSessionFile {
         cookie_header: cookie_header.trim().to_string(),
         access_token: access_token
@@ -55,11 +79,46 @@ pub fn save_chatgpt_session_file(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string),
+        email: existing.as_ref().and_then(|e| e.email.clone()),
+        label: existing.and_then(|e| e.label),
         source: source.to_string(),
         updated_at: Utc::now().to_rfc3339(),
     };
     let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
     write_atomic(&path, &bytes).map_err(|e| e.to_string())
+}
+
+pub fn update_chatgpt_session_identity(
+    local_cache_dir: &Path,
+    email: Option<&str>,
+    label: Option<&str>,
+) -> bool {
+    let Some(mut data) = load_chatgpt_session_file(local_cache_dir) else {
+        return false;
+    };
+    let clean_email = email.map(str::trim).filter(|s| !s.is_empty());
+    let clean_label = label.map(str::trim).filter(|s| !s.is_empty());
+    let mut changed = false;
+    if let Some(em) = clean_email
+        && data.email.as_deref() != Some(em)
+    {
+        data.email = Some(em.to_string());
+        changed = true;
+    }
+    let next_lbl = clean_label.or(clean_email);
+    if let Some(lbl) = next_lbl
+        && data.label.as_deref().map(str::trim).unwrap_or("").is_empty()
+    {
+        data.label = Some(lbl.to_string());
+        changed = true;
+    }
+    if !changed {
+        return false;
+    }
+    let path = local_cache_dir.join("chatgpt_session.json");
+    serde_json::to_vec_pretty(&data)
+        .ok()
+        .is_some_and(|bytes| write_atomic(&path, &bytes).is_ok())
 }
 
 pub fn remove_chatgpt_session_file(local_cache_dir: &Path) -> Result<(), String> {
@@ -121,7 +180,10 @@ impl ChatGptSyncClient {
         if let Some(tok) = &self.access_token {
             return Ok(tok.clone());
         }
+        Ok(self.fetch_session_info().await?.access_token)
+    }
 
+    pub async fn fetch_session_info(&self) -> Result<ChatGptSessionInfo, CoreError> {
         let url = format!("{CHATGPT_BASE_URL}/api/auth/session");
         let resp = self.http.get(&url).send().await?;
         let status = resp.status();
@@ -146,7 +208,8 @@ impl ChatGptSyncClient {
             )
         })?;
 
-        json.get("accessToken")
+        let access_token = json
+            .get("accessToken")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -156,7 +219,26 @@ impl ChatGptSyncClient {
                     "В /api/auth/session отсутствует accessToken — войдите в ChatGPT заново."
                         .to_string(),
                 )
-            })
+            })?;
+        let user = json.get("user");
+        let email = user
+            .and_then(|u| u.get("email"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let name = user
+            .and_then(|u| u.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        Ok(ChatGptSessionInfo {
+            access_token,
+            email,
+            name,
+        })
     }
 
     async fn get_authed_json(&self, url: &str, token: &str) -> Result<Value, CoreError> {

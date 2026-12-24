@@ -169,7 +169,9 @@ export function ChatGptSyncWidget({
           <span className="status-pill ok">
             <CheckCircle2 size={13} />
             <span>
-              Сессия активна
+              {auth.label && auth.label !== "ChatGPT"
+                ? auth.label
+                : "Сессия активна"}
               {auth.source ? ` (${auth.source})` : ""}
             </span>
           </span>

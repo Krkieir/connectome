@@ -3,8 +3,11 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 import type { ProviderAdapter } from "./adapters/adapter.js";
 import { ChatGptAdapter } from "./adapters/chatgpt.js";
+import { DeepSeekAdapter } from "./adapters/deepseek.js";
 import { GeminiAdapter } from "./adapters/gemini.js";
+import { PerplexityAdapter } from "./adapters/perplexity.js";
 import { connectOverCdp } from "./cdp.js";
+import { type LoginProvider, runCdpLogin } from "./login.js";
 import { loadSyncState, saveSyncState } from "./state.js";
 import type { ChatSummary, ExtractedChatPayload, ProviderId } from "./types.js";
 import { compressZstd, withBackoff, writeAtomic } from "./utils/io.js";
@@ -18,17 +21,22 @@ interface CliOptions {
   saveFixtureChatId?: string;
   limit?: number;
   force: boolean;
+  login: boolean;
+  timeoutSec: number;
+  userDataDir?: string;
   help: boolean;
 }
 
 function parseArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
-    cdpUrl: "http://127.0.0.1:9222",
+    cdpUrl: process.env.CONNECTOME_CDP_URL || "http://127.0.0.1:9222",
     provider: "gemini",
     outDir: path.resolve("../../.archive"),
     cacheDir: path.resolve("../../.local_cache"),
     statePath: path.resolve(".state.json"),
     force: false,
+    login: false,
+    timeoutSec: 180,
     help: false,
   };
 
@@ -81,6 +89,22 @@ function parseArgs(argv: string[]): CliOptions {
       case "--force":
         opts.force = true;
         break;
+      case "--login":
+        opts.login = true;
+        break;
+      case "--timeout-sec":
+        if (next) {
+          const parsed = Number.parseInt(next, 10);
+          if (Number.isFinite(parsed) && parsed > 0) opts.timeoutSec = parsed;
+          i++;
+        }
+        break;
+      case "--user-data-dir":
+        if (next) {
+          opts.userDataDir = path.resolve(next);
+          i++;
+        }
+        break;
       case "--help":
       case "-h":
         opts.help = true;
@@ -115,8 +139,12 @@ function getAdapter(provider: ProviderId): ProviderAdapter {
       return new GeminiAdapter();
     case "chatgpt":
       return new ChatGptAdapter();
+    case "deepseek":
+      return new DeepSeekAdapter();
+    case "perplexity":
+      return new PerplexityAdapter();
     default:
-      throw new Error(`Provider '${provider}' is not implemented yet (Phase 5).`);
+      throw new Error(`Provider '${provider}' is not implemented yet.`);
   }
 }
 
@@ -176,6 +204,22 @@ async function main(): Promise<void> {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     printHelp();
+    return;
+  }
+
+  if (opts.login) {
+    const allowed: LoginProvider[] = ["gemini", "chatgpt", "deepseek", "perplexity"];
+    if (!allowed.includes(opts.provider as LoginProvider)) {
+      throw new Error(`--login supports only: ${allowed.join(", ")}`);
+    }
+    const result = await runCdpLogin({
+      provider: opts.provider as LoginProvider,
+      cdpUrl: opts.cdpUrl,
+      timeoutSec: opts.timeoutSec,
+      userDataDir: opts.userDataDir,
+    });
+    // Protocol output strictly on stdout; diagnostics go to stderr.
+    process.stdout.write(JSON.stringify(result) + "\n");
     return;
   }
 
