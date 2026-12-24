@@ -14,34 +14,40 @@ export class PerplexityAdapter implements ProviderAdapter {
 
   async listChats(page: Page, options?: ListChatsOptions): Promise<ChatSummary[]> {
     const limit = options?.limit ?? 50;
-    const links = await page.evaluate((maxCount: number) => {
+    const raw = await page.evaluate(async (maxCount: number) => {
+      const items: Array<{ slug: string; title: string; updatedAt: string }> = [];
       const seen = new Set<string>();
-      const out: Array<{ id: string; title: string; url: string }> = [];
-      const anchors = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>("a[href*='/search/'], a[href*='/session/']"),
-      );
-      for (const a of anchors) {
-        const href = a.href;
-        const m = href.match(/\/(?:search|session)\/([^/?#]+)/);
-        const slug = m?.[1];
-        if (!slug || seen.has(slug)) continue;
-        seen.add(slug);
-        out.push({
-          id: slug,
-          title: (a.textContent || "").trim() || slug,
-          url: href,
+      for (let offset = 0; items.length < maxCount; offset += 20) {
+        const resp = await fetch(`/rest/thread/list_ask_threads?limit=20&offset=${offset}`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ limit: 20, offset, search_term: "" }),
         });
-        if (out.length >= maxCount) break;
+        if (!resp.ok) break;
+        const arr: Array<{ slug?: string; uuid?: string; title?: string; last_query_datetime?: string }> = await resp.json();
+        if (!Array.isArray(arr) || arr.length === 0) break;
+        for (const it of arr) {
+          const slug = it?.slug || it?.uuid || "";
+          if (!slug || seen.has(slug)) continue;
+          seen.add(slug);
+          items.push({
+            slug,
+            title: (it.title || "").trim() || slug,
+            updatedAt: it.last_query_datetime || new Date().toISOString(),
+          });
+          if (items.length >= maxCount) break;
+        }
+        if (arr.length < 20) break;
       }
-      return out;
+      return items;
     }, limit);
 
-    const nowIso = new Date().toISOString();
-    return links.map((l) => ({
-      externalId: l.id,
+    return raw.map((l) => ({
+      externalId: l.slug,
       title: l.title,
-      updatedAt: nowIso,
-      sourceUrl: l.url,
+      updatedAt: l.updatedAt,
+      sourceUrl: `https://www.perplexity.ai/session/${l.slug}`,
     }));
   }
 
@@ -51,16 +57,30 @@ export class PerplexityAdapter implements ProviderAdapter {
     _options?: ExtractChatOptions,
   ): Promise<ExtractedChatPayload> {
     const rawJson = await page.evaluate(async (slug: string) => {
-      const resp = await fetch(`/rest/thread/${encodeURIComponent(slug)}`, {
-        credentials: "include",
-      });
+      const resp = await fetch(
+        `/rest/thread/${encodeURIComponent(slug)}?with_parent_info=true&with_schematized_response=true&version=2.18&source=default`,
+        { credentials: "include" },
+      );
       if (!resp.ok) {
         throw new Error(`Perplexity /rest/thread HTTP ${resp.status}`);
       }
       return resp.json();
     }, summary.externalId);
 
-    const parsed = rawJson as { entries?: Array<{ backend_uuid?: string; query_str?: string; text?: string; display_model?: string }> };
+    const parsed = rawJson as {
+      entries?: Array<{
+        backend_uuid?: string;
+        query_str?: string;
+        text?: string;
+        display_model?: string;
+        blocks?: Array<{
+          intended_usage?: string;
+          markdown_block?: { answer?: string; chunks?: string[] };
+          web_result_block?: { web_results?: Array<{ name?: string; title?: string; url?: string }> };
+          plan_block?: { goals?: Array<{ description?: string; text?: string } | string> };
+        }>;
+      }>;
+    };
     const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
     const nodes: Record<string, MessageNodeJson> = {};
     const rootIds: string[] = [];
@@ -85,7 +105,24 @@ export class PerplexityAdapter implements ProviderAdapter {
         if (lastId && nodes[lastId]) nodes[lastId]!.children_ids.push(uid);
         lastId = uid;
       }
-      if (e.text) {
+      const answerParts: string[] = [];
+      const thinkingParts: string[] = [];
+      const citations: Array<{ name?: string; title?: string; url?: string }> = [];
+      for (const b of e.blocks ?? []) {
+        if (b.markdown_block?.answer) answerParts.push(b.markdown_block.answer.trim());
+        else if (b.markdown_block?.chunks?.length) answerParts.push(b.markdown_block.chunks.join("").trim());
+        if (b.web_result_block?.web_results?.length) citations.push(...b.web_result_block.web_results);
+        for (const g of b.plan_block?.goals ?? []) {
+          const text = typeof g === "string" ? g : g.description || g.text;
+          if (text?.trim()) thinkingParts.push(text.trim());
+        }
+      }
+      if (!answerParts.length && e.text) answerParts.push(e.text.trim());
+      if (answerParts.length) {
+        let md = answerParts.join("\n\n");
+        if (citations.length) {
+          md += "\n\n---\n**Источники:**\n" + citations.map((c, idx) => `${idx + 1}. [${c.name || c.title || "Source"}](${c.url || ""})`).join("\n");
+        }
         const aid = `${baseId}_a`;
         if (!lastId) rootIds.push(aid);
         nodes[aid] = {
@@ -94,8 +131,8 @@ export class PerplexityAdapter implements ProviderAdapter {
           children_ids: [],
           role: "assistant",
           timestamp: null,
-          thinking: null,
-          content_md: e.text,
+          thinking: thinkingParts.length ? thinkingParts.join("\n") : null,
+          content_md: md,
           attachments: [],
           widgets: [],
         };

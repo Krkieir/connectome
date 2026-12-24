@@ -124,3 +124,73 @@ fn parses_perplexity_rest_thread_with_citations() {
     assert!(ans.content_md.contains("Rust Edition Guide"));
     assert_eq!(ans.metadata["citations"].as_array().expect("cit").len(), 1);
 }
+
+#[test]
+fn parses_perplexity_live_schematized_blocks_with_plan_and_citations() {
+    let thread = json!({
+        "status": "success",
+        "thread_metadata": {
+            "created_at": "2026-12-20T10:00:00Z",
+            "mode": "2",
+            "thread_status": "completed"
+        },
+        "entries": [
+            {
+                "backend_uuid": "00000000-0000-0000-0000-00000000px01",
+                "thread_url_slug": "anon-slug-001",
+                "thread_title": "Anon Schematized Thread",
+                "query_str": "Compare async runtimes",
+                "display_model": "turbo",
+                "entry_created_datetime": "2026-12-20T10:00:00Z",
+                "entry_updated_datetime": "2026-12-20T10:02:00Z",
+                "blocks": [
+                    {
+                        "intended_usage": "plan",
+                        "plan_block": {
+                            "progress": "DONE",
+                            "goals": [{ "description": "Collect benchmark summaries" }],
+                            "final": true
+                        }
+                    },
+                    {
+                        "intended_usage": "ask_text_0_markdown",
+                        "markdown_block": {
+                            "progress": "DONE",
+                            "answer": "Tokio is the most widely adopted runtime.",
+                            "chunks": ["Tokio is ", "the most widely adopted runtime."]
+                        }
+                    },
+                    {
+                        "intended_usage": "web_results",
+                        "web_result_block": {
+                            "progress": "DONE",
+                            "web_results": [
+                                { "name": "Tokio Docs", "url": "https://example.com/tokio", "snippet": "Async runtime" },
+                                { "name": "Duplicate", "url": "https://example.com/tokio", "snippet": "Dup" }
+                            ]
+                        }
+                    },
+                    {
+                        "intended_usage": "custom_future_block",
+                        "payload": { "x": 1 }
+                    }
+                ]
+            }
+        ]
+    });
+
+    let docs = parse_perplexity_export(&thread).expect("parse schematized");
+    assert_eq!(docs.len(), 1);
+    let doc = &docs[0];
+    assert_eq!(doc.external_id, "anon-slug-001");
+    assert_eq!(doc.title, "Anon Schematized Thread");
+    assert_eq!(doc.model.as_deref(), Some("turbo"));
+    let ans = doc.nodes.get("00000000-0000-0000-0000-00000000px01_a").expect("assistant");
+    assert_eq!(ans.thinking.as_deref(), Some("Collect benchmark summaries"));
+    assert!(ans.content_md.contains("Tokio is the most widely adopted runtime."));
+    assert!(ans.content_md.contains("Tokio Docs"));
+    // Deduplicated citation URL
+    assert_eq!(ans.metadata["citations"].as_array().expect("cit").len(), 1);
+    // Unknown block preserved rather than dropped
+    assert_eq!(doc.unknown_blocks.len(), 1);
+}

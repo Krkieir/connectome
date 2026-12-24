@@ -59,7 +59,13 @@ fn extract_fragments_text(fragments: &[Value], unknown: &mut Vec<UnknownBlock>, 
                 if let Some(arr) = frag.get("files").and_then(Value::as_array) {
                     for f in arr {
                         files.push(f.clone());
-                        if let Some(name) = f.get("file_name").and_then(Value::as_str) {
+                        if let Some(name) = f
+                            .get("file_name")
+                            .or_else(|| f.get("name"))
+                            .or_else(|| f.get("filename"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                        {
                             contents.push(format!("*[File: {name}]*"));
                         }
                     }

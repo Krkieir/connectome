@@ -27,28 +27,38 @@ export class DeepSeekAdapter implements ProviderAdapter {
         id: string;
         title?: string;
         updated_at?: number;
+        pinned?: boolean;
       }> = [];
-      let beforeId: string | null = null;
+      const seen = new Set<string>();
+      let cursorUpdatedAt: number | null = null;
+      let cursorPinned = false;
 
-      for (let pageIdx = 0; pageIdx < 20 && collected.length < maxCount; pageIdx++) {
-        const url: string = beforeId
-          ? `/api/v0/chat_session/fetch_page?count=20&before_id=${encodeURIComponent(beforeId)}`
-          : `/api/v0/chat_session/fetch_page?count=20`;
+      for (let pageIdx = 0; pageIdx < 50 && collected.length < maxCount; pageIdx++) {
+        const url: string =
+          cursorUpdatedAt !== null
+            ? `/api/v0/chat_session/fetch_page?count=20&lte_cursor.updated_at=${encodeURIComponent(String(cursorUpdatedAt))}&lte_cursor.pinned=${cursorPinned}`
+            : `/api/v0/chat_session/fetch_page?count=20`;
         const resp: Response = await fetch(url, { headers, credentials: "include" });
         if (!resp.ok) {
           throw new Error(`DeepSeek fetch_page HTTP ${resp.status}`);
         }
-        const json: { data?: { biz_data?: { chat_sessions?: Array<{ id?: string; title?: string; updated_at?: number }>; has_more?: boolean } } } = await resp.json();
+        const json: { data?: { biz_data?: { chat_sessions?: Array<{ id?: string; title?: string; updated_at?: number; pinned?: boolean }>; has_more?: boolean } } } = await resp.json();
         const biz = json?.data?.biz_data;
         const items = Array.isArray(biz?.chat_sessions) ? biz.chat_sessions : [];
         if (items.length === 0) break;
+        let added = 0;
         for (const it of items) {
-          if (it?.id) {
-            collected.push({ id: String(it.id), title: it.title, updated_at: it.updated_at });
+          const id = it?.id ? String(it.id) : "";
+          if (id && !seen.has(id)) {
+            seen.add(id);
+            collected.push({ id, title: it.title, updated_at: it.updated_at, pinned: Boolean(it.pinned) });
+            added++;
           }
         }
-        beforeId = String(items[items.length - 1]?.id ?? "");
-        if (!biz?.has_more || !beforeId) break;
+        const last = items[items.length - 1];
+        if (!biz?.has_more || added === 0 || typeof last?.updated_at !== "number") break;
+        cursorUpdatedAt = last.updated_at;
+        cursorPinned = Boolean(last.pinned);
       }
       return collected.slice(0, maxCount);
     }, limit);

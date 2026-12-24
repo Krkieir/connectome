@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use crate::{
-    CURRENT_CHAT_SCHEMA, ChatDocument, CoreError, MessageNode, Provider, Role,
+    CURRENT_CHAT_SCHEMA, ChatDocument, CoreError, MessageNode, Provider, Role, UnknownBlock,
 };
 
 fn parse_iso(val: Option<&Value>, fallback: DateTime<Utc>) -> DateTime<Utc> {
@@ -14,13 +14,105 @@ fn parse_iso(val: Option<&Value>, fallback: DateTime<Utc>) -> DateTime<Utc> {
         .unwrap_or(fallback)
 }
 
-/// Extracts Markdown text and citations from Perplexity's `entry.text` (which may be plain Markdown
-/// or a JSON-encoded string containing `answer`, `blocks`, `chunks`, or `web_results`).
-fn extract_entry_answer_and_sources(entry: &Value) -> (String, Vec<Value>) {
+fn push_unique_citation(citations: &mut Vec<Value>, item: &Value) {
+    let url = item.get("url").and_then(Value::as_str).unwrap_or("");
+    if !url.is_empty()
+        && citations
+            .iter()
+            .any(|c| c.get("url").and_then(Value::as_str) == Some(url))
+    {
+        return;
+    }
+    citations.push(item.clone());
+}
+
+fn extract_from_blocks(
+    blocks: &[Value],
+    answer_parts: &mut Vec<String>,
+    thinking_parts: &mut Vec<String>,
+    citations: &mut Vec<Value>,
+    unknown: &mut Vec<UnknownBlock>,
+    entry_id: &str,
+) {
+    for block in blocks {
+        let usage = block
+            .get("intended_usage")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if let Some(md) = block.get("markdown_block") {
+            if let Some(ans) = md.get("answer").and_then(Value::as_str)
+                && !ans.trim().is_empty()
+            {
+                answer_parts.push(ans.trim().to_string());
+            } else if let Some(chunks) = md.get("chunks").and_then(Value::as_array) {
+                let joined: Vec<&str> = chunks.iter().filter_map(Value::as_str).collect();
+                let combined = joined.join("");
+                if !combined.trim().is_empty() {
+                    answer_parts.push(combined.trim().to_string());
+                }
+            }
+            continue;
+        }
+        if let Some(wr) = block.get("web_result_block") {
+            if let Some(arr) = wr.get("web_results").and_then(Value::as_array) {
+                for item in arr {
+                    push_unique_citation(citations, item);
+                }
+            }
+            continue;
+        }
+        if let Some(pb) = block.get("plan_block") {
+            if let Some(goals) = pb.get("goals").and_then(Value::as_array) {
+                for g in goals {
+                    if let Some(desc) = g
+                        .get("description")
+                        .or_else(|| g.get("text"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        thinking_parts.push(desc.to_string());
+                    } else if let Some(s) = g.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        thinking_parts.push(s.to_string());
+                    }
+                }
+            }
+            continue;
+        }
+        if !usage.is_empty() {
+            unknown.push(UnknownBlock {
+                context: format!("perplexity.entry[{entry_id}].block[{usage}]"),
+                raw: block.clone(),
+            });
+        }
+    }
+}
+
+/// Extracts Markdown text, optional plan/reasoning `thinking`, and citations from a Perplexity entry.
+/// Supports both live schematized `entry.blocks[]` (verified via CDP) and legacy `entry.text`.
+fn extract_entry_answer_and_sources(
+    entry: &Value,
+    entry_id: &str,
+    unknown: &mut Vec<UnknownBlock>,
+) -> (String, Option<String>, Vec<Value>) {
     let mut answer_parts = Vec::new();
+    let mut thinking_parts = Vec::new();
     let mut citations = Vec::new();
 
-    if let Some(raw_text) = entry.get("text").and_then(Value::as_str) {
+    if let Some(blocks) = entry.get("blocks").and_then(Value::as_array) {
+        extract_from_blocks(
+            blocks,
+            &mut answer_parts,
+            &mut thinking_parts,
+            &mut citations,
+            unknown,
+            entry_id,
+        );
+    }
+
+    if answer_parts.is_empty()
+        && let Some(raw_text) = entry.get("text").and_then(Value::as_str)
+    {
         let trimmed = raw_text.trim();
         if trimmed.starts_with('{') || trimmed.starts_with('[') {
             if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
@@ -41,7 +133,9 @@ fn extract_entry_answer_and_sources(entry: &Value) -> (String, Vec<Value>) {
     }
 
     if let Some(results) = entry.get("web_results").and_then(Value::as_array) {
-        citations.extend(results.iter().cloned());
+        for r in results {
+            push_unique_citation(&mut citations, r);
+        }
     }
 
     let mut md = answer_parts.join("\n\n");
@@ -62,7 +156,8 @@ fn extract_entry_answer_and_sources(entry: &Value) -> (String, Vec<Value>) {
         }
     }
 
-    (md, citations)
+    let thinking = (!thinking_parts.is_empty()).then(|| thinking_parts.join("\n"));
+    (md, thinking, citations)
 }
 
 fn extract_from_json_payload(
@@ -122,6 +217,8 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
         .cloned()
         .unwrap_or_default();
 
+    let mut unknown_blocks: Vec<UnknownBlock> = Vec::new();
+
     let ext_id = raw
         .get("id")
         .or_else(|| raw.get("uuid"))
@@ -132,30 +229,47 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
         .or_else(|| {
             entries
                 .first()
-                .and_then(|e| e.get("backend_uuid").and_then(Value::as_str))
+                .and_then(|e| {
+                    e.get("thread_url_slug")
+                        .or_else(|| e.get("backend_uuid"))
+                        .and_then(Value::as_str)
+                })
         })
         .or(slug_fallback)
         .unwrap_or("unknown")
         .to_string();
 
     let created_at = parse_iso(
-        meta_obj.get("created_at").or_else(|| raw.get("created_at")),
+        meta_obj
+            .get("created_at")
+            .or_else(|| raw.get("created_at"))
+            .or_else(|| entries.first().and_then(|e| e.get("entry_created_datetime"))),
         now,
     );
-    let updated_at = parse_iso(raw.get("updated_at"), created_at);
+    let updated_at = parse_iso(
+        raw.get("updated_at")
+            .or_else(|| raw.get("last_query_datetime"))
+            .or_else(|| {
+                entries
+                    .last()
+                    .and_then(|e| e.get("entry_updated_datetime").or_else(|| e.get("updated_datetime")))
+            }),
+        created_at,
+    );
 
     let mut nodes: BTreeMap<String, MessageNode> = BTreeMap::new();
     let mut root_ids: Vec<String> = Vec::new();
     let mut last_id: Option<String> = None;
     let mut title = raw
         .get("title")
+        .or_else(|| entries.first().and_then(|e| e.get("thread_title")))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
     let mut model_name: Option<String> = None;
 
-    let mut push_node = |id: String, role: Role, content_md: String, metadata: Value| {
+    let mut push_node = |id: String, role: Role, content_md: String, thinking: Option<String>, ts: DateTime<Utc>, metadata: Value| {
         let parent_id = last_id.clone();
         if let Some(ref pid) = parent_id
             && let Some(parent) = nodes.get_mut(pid)
@@ -171,8 +285,8 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
                 parent_id,
                 children_ids: Vec::new(),
                 role,
-                timestamp: Some(created_at),
-                thinking: None,
+                timestamp: Some(ts),
+                thinking,
                 content_md,
                 attachments: Vec::new(),
                 widgets: Vec::new(),
@@ -189,6 +303,13 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("px_{idx}"));
+        let entry_ts = parse_iso(
+            entry
+                .get("entry_updated_datetime")
+                .or_else(|| entry.get("updated_datetime"))
+                .or_else(|| entry.get("entry_created_datetime")),
+            created_at,
+        );
 
         if let Some(q) = entry
             .get("query_str")
@@ -204,6 +325,8 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
                 format!("{base_id}_u"),
                 Role::User,
                 q.to_string(),
+                None,
+                entry_ts,
                 Value::Null,
             );
         }
@@ -214,7 +337,8 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
             model_name = Some(m.trim().to_string());
         }
 
-        let (answer_md, citations) = extract_entry_answer_and_sources(entry);
+        let (answer_md, thinking, citations) =
+            extract_entry_answer_and_sources(entry, &base_id, &mut unknown_blocks);
         if !answer_md.is_empty() {
             let mut m = serde_json::Map::new();
             if !citations.is_empty() {
@@ -230,6 +354,8 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
                 format!("{base_id}_a"),
                 Role::Assistant,
                 answer_md,
+                thinking,
+                entry_ts,
                 if m.is_empty() { Value::Null } else { Value::Object(m) },
             );
         }
@@ -253,7 +379,7 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
             "source_format": "perplexity_rest_thread",
             "mode": meta_obj.get("mode").cloned().unwrap_or(Value::Null),
         }),
-        unknown_blocks: Vec::new(),
+        unknown_blocks,
     };
     doc.refresh_content_hash()?;
     Ok(doc)
