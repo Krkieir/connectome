@@ -1593,9 +1593,9 @@ async fn run_chatgpt_sync_task(
         to_fetch.push(summary.clone());
     }
 
-    const CHATGPT_CONCURRENCY: usize = 4;
-    const CHATGPT_MEDIA_CONCURRENCY: usize = 4;
-    let mut auth_aborted = false;
+    const CHATGPT_CONCURRENCY: usize = 2;
+    const CHATGPT_MEDIA_CONCURRENCY: usize = 2;
+    let mut abort_remaining = false;
     let mut fetch_iter = to_fetch.into_iter();
     let mut join_set = tokio::task::JoinSet::new();
     let mut processed = skipped;
@@ -1647,7 +1647,11 @@ async fn run_chatgpt_sync_task(
                     let tok = token_c.clone();
                     let st = store_c.clone();
                     set.spawn(async move {
-                        let (bytes, mime, fname) = c.download_asset(&tok, &aref.file_id).await.ok()?;
+                        let (bytes, mime, fname) = match c.download_asset(&tok, &aref.file_id).await {
+                            Ok(v) => v,
+                            Err(e) if ChatGptSyncClient::is_rate_limit_error(&e) => return Err(e),
+                            Err(_) => return Ok(None),
+                        };
                         let fallback_name = aref
                             .filename
                             .as_deref()
@@ -1661,8 +1665,10 @@ async fn run_chatgpt_sync_task(
                             size_bytes: 0,
                             relative_path: fallback_name.to_string(),
                         };
-                        store_downloaded_attachment(&st, &mut att, &bytes, mime).ok()?;
-                        Some((aref.node_id, att))
+                        if store_downloaded_attachment(&st, &mut att, &bytes, mime).is_err() {
+                            return Ok(None);
+                        }
+                        Ok(Some((aref.node_id, att)))
                     });
                 };
                 for _ in 0..CHATGPT_MEDIA_CONCURRENCY {
@@ -1670,10 +1676,17 @@ async fn run_chatgpt_sync_task(
                     spawn_dl(&mut dl_set, aref);
                 }
                 while let Some(res) = dl_set.join_next().await {
-                    if let Ok(Some((node_id, att))) = res
-                        && let Some(node) = parsed.document.nodes.get_mut(&node_id)
-                    {
-                        node.attachments.push(att);
+                    match res {
+                        Ok(Ok(Some((node_id, att)))) => {
+                            if let Some(node) = parsed.document.nodes.get_mut(&node_id) {
+                                node.attachments.push(att);
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            dl_set.abort_all();
+                            return Err((summary.title.clone(), e));
+                        }
+                        _ => {}
                     }
                     if let Some(aref) = dl_iter.next() {
                         spawn_dl(&mut dl_set, aref);
@@ -1708,7 +1721,45 @@ async fn run_chatgpt_sync_task(
         spawn_chatgpt(&mut join_set, summary);
     }
 
-    while let Some(res) = join_set.join_next().await {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        if join_set.is_empty() {
+            break;
+        }
+        let res = tokio::select! {
+            maybe_res = join_set.join_next() => match maybe_res {
+                Some(r) => r,
+                None => break,
+            },
+            _ = tick.tick() => {
+                if state.sync_cancel.load(Ordering::Acquire) {
+                    join_set.abort_all();
+                    break;
+                }
+                if let Some(wait_secs) = client.cooldown_remaining_secs() {
+                    let prog = GeminiSyncProgress {
+                        phase: "syncing".to_string(),
+                        current: processed.min(total),
+                        total,
+                        imported: synced,
+                        skipped,
+                        errors,
+                        chat_title: Some(format!(
+                            "Ожидание лимита ChatGPT (~{wait_secs} с, интервал {} мс)...",
+                            client.current_request_interval_ms()
+                        )),
+                        last_error: last_error.clone(),
+                        provider: Some("chatgpt".to_string()),
+                        ..Default::default()
+                    };
+                    *state.last_sync_progress.write().await = Some(prog.clone());
+                    let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
+                }
+                continue;
+            }
+        };
+
         processed += 1;
         let mut last_title = None;
         match res {
@@ -1724,8 +1775,10 @@ async fn run_chatgpt_sync_task(
             Ok(Err((title, err))) => {
                 errors += 1;
                 last_title = Some(title);
-                if matches!(err, connectome_core::CoreError::Auth(_)) {
-                    auth_aborted = true;
+                if matches!(err, connectome_core::CoreError::Auth(_))
+                    || ChatGptSyncClient::is_rate_limit_error(&err)
+                {
+                    abort_remaining = true;
                 }
                 last_error = Some(err.to_string());
             }
@@ -1750,7 +1803,7 @@ async fn run_chatgpt_sync_task(
         *state.last_sync_progress.write().await = Some(prog.clone());
         let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
 
-        if auth_aborted || state.sync_cancel.load(Ordering::Acquire) {
+        if abort_remaining || state.sync_cancel.load(Ordering::Acquire) {
             join_set.abort_all();
             break;
         }
