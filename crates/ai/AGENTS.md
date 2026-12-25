@@ -8,6 +8,6 @@
   - REST must not add or change stdio commands (remote code execution) unless `CONNECTOME_MCP_ALLOW_STDIO_CONFIG=1`. The gateway is off under `--no-auth`.
   - Keep the `GATEWAY_CHILD_ENV` / `GATEWAY_HEADER` loop guards.
 - **CLI agents (`cli_agents.rs`: `agy`, `codex`, `claude`):**
-  - Prompts contain untrusted chats: no command or write tools, and only the empty `<LOCAL_CACHE_DIR>/cli_workspace` as working directory.
+  - Prompts contain untrusted chats: no command, write or MCP tools, and only the empty `<LOCAL_CACHE_DIR>/cli_workspace` as working directory.
   - Install ids are fixed in code. Install and login exist only in Tauri IPC, never REST; REST chat is off under `--no-auth`.
   - Never read the agents' own credentials.

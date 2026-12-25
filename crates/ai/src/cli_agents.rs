@@ -168,8 +168,9 @@ impl CliAgent {
                 "stream-json",
                 "--output-format",
                 "stream-json",
+                // `mcp(*)`: agy has no flag to ignore the MCP servers of the user's global config.
                 "--settings",
-                r#"{"permissions":{"deny":["command(*)","write_file(*)"]}}"#,
+                r#"{"permissions":{"deny":["command(*)","write_file(*)","mcp(*)"]}}"#,
             ],
             Self::Codex => vec![
                 "exec",
@@ -711,7 +712,7 @@ mod tests {
         let args = |a: CliAgent| a.chat_args(Some("m")).join(" ");
         assert!(args(CliAgent::Codex).contains("--sandbox read-only"));
         assert!(args(CliAgent::Codex).ends_with("--model m -"));
-        assert!(args(CliAgent::Antigravity).contains(r#""deny":["command(*)","write_file(*)"]"#));
+        assert!(args(CliAgent::Antigravity).contains(r#""deny":["command(*)","write_file(*)","mcp(*)"]"#));
         let claude = CliAgent::ClaudeCode.chat_args(None);
         let tools = claude.iter().position(|a| a == "--tools").expect("--tools");
         assert_eq!(claude[tools + 1], "");
