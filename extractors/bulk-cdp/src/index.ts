@@ -159,7 +159,7 @@ async function ensureManifest(outDir: string): Promise<void> {
       archive_id: randomUUID(),
       created_at: now,
       updated_at: now,
-      app_version: "0.1.0",
+      app_version: "0.2.0",
     };
     await writeAtomic(manifestPath, JSON.stringify(manifest, null, 2));
   }
