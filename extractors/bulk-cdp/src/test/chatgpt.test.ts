@@ -295,3 +295,68 @@ test("parseChatGptConversation produces deterministic content_hash across update
   const b = parseChatGptConversation(variant);
   assert.equal(a.chat.content_hash, b.chat.content_hash);
 });
+
+test("parseChatGptConversation handles realtime audio pointers, empty audio_transcription, dynamic fences, and citations", () => {
+  const raw = {
+    conversation_id: "conv-rich",
+    title: "Rich",
+    create_time: 1730000000,
+    update_time: 1730000200,
+    current_node: "a-1",
+    mapping: {
+      "u-1": {
+        id: "u-1",
+        parent: null,
+        children: ["c-1"],
+        message: {
+          id: "u-1",
+          author: { role: "user" },
+          content: {
+            content_type: "multimodal_text",
+            parts: [
+              {
+                content_type: "real_time_user_audio_video_asset_pointer",
+                audio_asset_pointer: { asset_pointer: "sediment://file_aud1", format: "wav" },
+                frames_asset_pointers: [],
+              },
+              { content_type: "audio_transcription", text: "" },
+              { content_type: "audio_transcription", text: "Spoken prompt" },
+            ],
+          },
+        },
+      },
+      "c-1": {
+        id: "c-1",
+        parent: "u-1",
+        children: ["a-1"],
+        message: {
+          id: "c-1",
+          author: { role: "assistant" },
+          content: { content_type: "code", language: "md", text: "```ts\n1\n```" },
+        },
+      },
+      "a-1": {
+        id: "a-1",
+        parent: "c-1",
+        children: [],
+        message: {
+          id: "a-1",
+          author: { role: "assistant" },
+          content: { content_type: "text", parts: ["OK"] },
+          metadata: {
+            content_references: [{ items: [{ url: "https://example.com/r", title: "Ref" }] }],
+          },
+        },
+      },
+    },
+  };
+  const { chat, assetRefs } = parseChatGptConversation(raw);
+  assert.equal(chat.unknown_blocks, undefined);
+  assert.equal(assetRefs.length, 1);
+  assert.equal(assetRefs[0]?.fileId, "file_aud1");
+  assert.equal(assetRefs[0]?.mimeType, "audio/wav");
+  assert.equal(chat.nodes["u-1"]?.content_md, "Spoken prompt");
+  assert.ok(chat.nodes["a-1"]?.thinking?.includes("````md\n"));
+  const meta = chat.nodes["a-1"]?.metadata as Record<string, unknown>;
+  assert.equal((meta.citations as Array<{ url: string }>)[0]?.url, "https://example.com/r");
+});

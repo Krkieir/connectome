@@ -1,11 +1,30 @@
-import { Children, isValidElement, useEffect, useId, useRef, useState } from "react";
+import { Children, isValidElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import mermaid from "mermaid";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  FileCode2,
+  Flame,
+  Info,
+  Lightbulb,
+  MessageSquare,
+} from "lucide-react";
+import {
+  extractCitationLinkTooltip,
+  isCitationLinkTitle,
+  normalizeMarkdownForDisplay,
+  safeUrlTransform,
+  type SourceCitation,
+} from "../utils/markdown";
 
 let mermaidInitialized = false;
 
@@ -18,6 +37,55 @@ function ensureMermaidInit() {
     });
     mermaidInitialized = true;
   }
+}
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+const BR_RE = /<br\s*\/?>/i;
+const BR_SPLIT_RE = /(<br\s*\/?>)/gi;
+
+/**
+ * Safely converts literal `<br>` / `<br/>` tags inside table cells (without enabling raw HTML).
+ */
+function rehypeTableBr() {
+  const transformChildren = (node: HastNode, inCell: boolean) => {
+    if (!Array.isArray(node.children)) return;
+    const nextInCell = inCell || node.tagName === "td" || node.tagName === "th";
+    const nextChildren: HastNode[] = [];
+    for (const child of node.children) {
+      if (
+        nextInCell &&
+        (child.type === "text" || child.type === "raw") &&
+        typeof child.value === "string" &&
+        BR_RE.test(child.value)
+      ) {
+        const parts = child.value.split(BR_SPLIT_RE);
+        for (const part of parts) {
+          if (!part) continue;
+          if (BR_RE.test(part)) {
+            nextChildren.push({ type: "element", tagName: "br", properties: {}, children: [] });
+          } else {
+            nextChildren.push({ type: "text", value: part });
+          }
+        }
+        continue;
+      }
+      if (child.type === "element" && child.tagName !== "code" && child.tagName !== "pre") {
+        transformChildren(child, nextInCell);
+      }
+      nextChildren.push(child);
+    }
+    node.children = nextChildren;
+  };
+  return (tree: HastNode) => {
+    transformChildren(tree, false);
+  };
 }
 
 function MermaidBlock({ code }: { code: string }) {
@@ -66,20 +134,137 @@ function MermaidBlock({ code }: { code: string }) {
   );
 }
 
+function CarouselBlock({
+  raw,
+  provider,
+  onOpenChat,
+}: {
+  raw: string;
+  provider?: string;
+  onOpenChat?: (chatId: string) => void;
+}) {
+  const slides = useMemo(
+    () =>
+      raw
+        .split(/<!--\s*slide\s*-->/i)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0),
+    [raw],
+  );
+  const [idx, setIdx] = useState(0);
+  if (slides.length === 0) return null;
+  const safeIdx = Math.min(idx, slides.length - 1);
+
+  return (
+    <div className="md-carousel">
+      <div className="md-carousel-stage">
+        <MarkdownView
+          content={slides[safeIdx]!}
+          provider={provider}
+          onOpenChat={onOpenChat}
+        />
+      </div>
+      {slides.length > 1 && (
+        <div className="md-carousel-nav">
+          <button
+            type="button"
+            className="gem-icon-btn-xs"
+            onClick={() => setIdx((safeIdx - 1 + slides.length) % slides.length)}
+            title="Предыдущий слайд"
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <span>
+            {safeIdx + 1} / {slides.length}
+          </span>
+          <button
+            type="button"
+            className="gem-icon-btn-xs"
+            onClick={() => setIdx((safeIdx + 1) % slides.length)}
+            title="Следующий слайд"
+          >
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ALERT_META: Record<string, { label: string; Icon: typeof Info }> = {
+  NOTE: { label: "Примечание", Icon: Info },
+  TIP: { label: "Совет", Icon: Lightbulb },
+  IMPORTANT: { label: "Важно", Icon: Info },
+  WARNING: { label: "Внимание", Icon: AlertTriangle },
+  CAUTION: { label: "Осторожно", Icon: Flame },
+};
+
+function parseGithubAlert(children: React.ReactNode): {
+  kind: string;
+  body: React.ReactNode;
+} | null {
+  const arr = Children.toArray(children).filter(
+    (c) => isValidElement(c) || (typeof c === "string" && c.trim().length > 0),
+  );
+  if (arr.length === 0) return null;
+  const first = arr[0];
+  if (!isValidElement(first) || first.type !== "p") return null;
+  const pProps = first.props as { children?: React.ReactNode };
+  const pChildren = Children.toArray(pProps.children);
+  const firstText = pChildren[0];
+  if (typeof firstText !== "string") return null;
+  const m = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*\r?\n?([\s\S]*)$/i.exec(
+    firstText,
+  );
+  if (!m) return null;
+  const kind = m[1]!.toUpperCase();
+  const restFirst = m[2] ?? "";
+  const rebuiltFirstChildren = [
+    ...(restFirst ? [restFirst] : []),
+    ...pChildren.slice(1),
+  ];
+  const restBlocks = arr.slice(1);
+  const body = (
+    <>
+      {rebuiltFirstChildren.length > 0 && <p>{rebuiltFirstChildren}</p>}
+      {restBlocks}
+    </>
+  );
+  return { kind, body };
+}
+
+function extractPlainText(node: React.ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractPlainText).join("");
+  if (isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode };
+    return extractPlainText(props.children);
+  }
+  return "";
+}
+
 function CodeBlock({
   className,
   children,
+  provider,
+  onOpenChat,
 }: {
   className?: string;
   children: React.ReactNode;
+  provider?: string;
+  onOpenChat?: (chatId: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const rawText = String(children).replace(/\n$/, "");
+  const rawText = extractPlainText(children).replace(/\n$/, "");
   const langMatch = /language-([^\s]+)/.exec(className ?? "");
   const lang = langMatch?.[1]?.toLowerCase() ?? "";
 
   if (lang === "mermaid") {
     return <MermaidBlock code={rawText} />;
+  }
+  if (lang === "carousel") {
+    return <CarouselBlock raw={rawText} provider={provider} onOpenChat={onOpenChat} />;
   }
 
   const handleCopy = async () => {
@@ -156,9 +341,13 @@ function GemTable({ children }: { children: React.ReactNode }) {
 
 function CollapsibleList({
   ordered,
+  start,
+  className,
   children,
 }: {
   ordered: boolean;
+  start?: number;
+  className?: string;
   children: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -171,7 +360,13 @@ function CollapsibleList({
 
   return (
     <div className="gem-list-wrap">
-      {ordered ? <ol>{shown}</ol> : <ul>{shown}</ul>}
+      {ordered ? (
+        <ol start={start} className={className}>
+          {shown}
+        </ol>
+      ) : (
+        <ul className={className}>{shown}</ul>
+      )}
       {shouldCollapse && (
         <button
           type="button"
@@ -193,39 +388,185 @@ function CollapsibleList({
   );
 }
 
-export function MarkdownView({ content }: { content: string }) {
+function FileLink({ href, children }: { href: string; children: React.ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const decoded = useMemo(() => {
+    try {
+      return decodeURIComponent(href.replace(/^file:\/\/\//i, ""));
+    } catch {
+      return href.replace(/^file:\/\/\//i, "");
+    }
+  }, [href]);
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    try {
+      await navigator.clipboard.writeText(decoded);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  return (
+    <a
+      href={href}
+      onClick={handleClick}
+      className="md-file-link"
+      title={copied ? "Путь скопирован" : decoded}
+    >
+      <FileCode2 size={12} />
+      <span>{children}</span>
+    </a>
+  );
+}
+
+export function MarkdownView({
+  content,
+  provider,
+  citations,
+  stripTrailingSourcesBlock,
+  onOpenChat,
+}: {
+  content: string;
+  provider?: string;
+  citations?: SourceCitation[];
+  stripTrailingSourcesBlock?: boolean;
+  onOpenChat?: (chatId: string) => void;
+}) {
+  const normalized = useMemo(
+    () =>
+      normalizeMarkdownForDisplay(content, {
+        provider,
+        citations,
+        stripTrailingSourcesBlock,
+      }),
+    [content, provider, citations, stripTrailingSourcesBlock],
+  );
+
   return (
     <div className="markdown-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlight]}
+        rehypePlugins={[
+          rehypeTableBr,
+          rehypeKatex,
+          [rehypeHighlight, { ignoreMissing: true }],
+        ]}
+        urlTransform={safeUrlTransform}
         components={{
           pre({ children }) {
-            return <>{children}</>;
+            const childArr = Children.toArray(children);
+            const first = childArr[0];
+            if (isValidElement(first)) {
+              const props = first.props as { className?: string; children?: React.ReactNode };
+              return (
+                <CodeBlock
+                  className={props.className}
+                  provider={provider}
+                  onOpenChat={onOpenChat}
+                >
+                  {props.children}
+                </CodeBlock>
+              );
+            }
+            return (
+              <CodeBlock provider={provider} onOpenChat={onOpenChat}>
+                {children}
+              </CodeBlock>
+            );
+          },
+          blockquote({ children }) {
+            const alert = parseGithubAlert(children);
+            if (alert) {
+              const meta = ALERT_META[alert.kind] ?? ALERT_META.NOTE!;
+              const Icon = meta.Icon;
+              return (
+                <div className={`md-alert md-alert-${alert.kind.toLowerCase()}`}>
+                  <div className="md-alert-title">
+                    <Icon size={14} />
+                    <span>{meta.label}</span>
+                  </div>
+                  <div className="md-alert-body">{alert.body}</div>
+                </div>
+              );
+            }
+            return <blockquote>{children}</blockquote>;
           },
           table({ children }) {
             return <GemTable>{children}</GemTable>;
           },
-          ul({ children }) {
-            return <CollapsibleList ordered={false}>{children}</CollapsibleList>;
+          ul({ className, children }) {
+            return (
+              <CollapsibleList ordered={false} className={className}>
+                {children}
+              </CollapsibleList>
+            );
           },
-          ol({ children }) {
-            return <CollapsibleList ordered>{children}</CollapsibleList>;
+          ol({ start, className, children }) {
+            return (
+              <CollapsibleList ordered start={start} className={className}>
+                {children}
+              </CollapsibleList>
+            );
           },
-          code({ className, children, ...props }) {
-            const isBlock = Boolean(className) || String(children).includes("\n");
-            if (!isBlock) {
+          a({ href, title, children }) {
+            if (href && /^file:\/\//i.test(href)) {
+              return <FileLink href={href}>{children}</FileLink>;
+            }
+            if (href && /^conversation:\/\//i.test(href) && onOpenChat) {
+              const convId = href.replace(/^conversation:\/\//i, "").trim();
               return (
-                <code className="inline-code" {...props}>
-                  {children}
-                </code>
+                <a
+                  href={href}
+                  className="md-file-link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenChat(convId.startsWith("antigravity_") ? convId : `antigravity_${convId}`);
+                  }}
+                  title={`Открыть беседу ${convId}`}
+                >
+                  <MessageSquare size={12} />
+                  <span>{children}</span>
+                </a>
               );
             }
-            return <CodeBlock className={className}>{children}</CodeBlock>;
+            if (isCitationLinkTitle(title)) {
+              const tip = extractCitationLinkTooltip(title);
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="md-cite-badge"
+                  title={tip}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={title}
+              >
+                {children}
+              </a>
+            );
+          },
+          code({ className, children, ...props }) {
+            return (
+              <code className={className ? `${className} inline-code` : "inline-code"} {...props}>
+                {children}
+              </code>
+            );
           },
         }}
       >
-        {content}
+        {normalized}
       </ReactMarkdown>
     </div>
   );

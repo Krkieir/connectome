@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "connectome-core",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "hex",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "connectome-ai",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-index"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "connectome-core",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "connectome-ai",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "chrono",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-widgets"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "connectome-core",

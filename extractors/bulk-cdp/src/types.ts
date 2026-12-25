@@ -35,6 +35,15 @@ export interface UnknownBlock {
   raw: unknown;
 }
 
+export interface AttachmentRefJson {
+  id: string;
+  sha256: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  relative_path: string;
+}
+
 export interface MessageNodeJson {
   id: string;
   parent_id: string | null;
@@ -43,14 +52,7 @@ export interface MessageNodeJson {
   timestamp: string | null;
   thinking: string | null;
   content_md: string;
-  attachments: Array<{
-    id: string;
-    sha256: string;
-    filename: string;
-    mime_type: string;
-    size_bytes: number;
-    relative_path: string;
-  }>;
+  attachments: AttachmentRefJson[];
   widgets: Array<{
     id: string;
     sha256: string;

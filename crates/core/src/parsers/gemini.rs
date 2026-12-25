@@ -1476,14 +1476,21 @@ fn clean_gemini_internal_markers(md: &str) -> String {
     let mut kept = Vec::new();
     for line in md.lines() {
         let trimmed = line.trim();
-        let is_marker = trimmed.starts_with("http://googleusercontent.com/")
-            && (trimmed.contains("/image_generation_content/")
-                || trimmed.contains("/image_collection/")
-                || trimmed.contains("/map_content/")
-                || trimmed.contains("/youtube_content/")
-                || trimmed.contains("/deep_research_confirmation_content/")
-                || trimmed.contains("/generated_music_content/")
-                || trimmed.contains("/generated_video_content/"));
+        let rest = trimmed
+            .strip_prefix("http://googleusercontent.com/")
+            .or_else(|| trimmed.strip_prefix("https://googleusercontent.com/"));
+        let is_marker = rest.is_some_and(|r| {
+            r.starts_with("image_generation_content/")
+                || r.starts_with("image_collection/")
+                || r.starts_with("map_content/")
+                || r.starts_with("youtube_content/")
+                || r.starts_with("deep_research_confirmation_content/")
+                || r.starts_with("generated_music_content/")
+                || r.starts_with("generated_video_content/")
+                || r.starts_with("image_agent_tag_")
+                || r.starts_with("lmdx_image/")
+                || r.starts_with("file_content/")
+        });
         if !is_marker {
             kept.push(line);
         }

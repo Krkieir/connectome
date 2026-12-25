@@ -41,6 +41,7 @@ interface SidebarProps {
   chats: ChatSummaryItem[];
   projects: ProjectSummary[];
   selectedChatId: string | null;
+  busyChatIds?: Set<string>;
   selectedProjectId: string | null;
   status: SourceStatus;
   onToggleCollapsed: () => void;
@@ -64,6 +65,7 @@ export function Sidebar({
   chats,
   projects,
   selectedChatId,
+  busyChatIds,
   selectedProjectId,
   status,
   onToggleCollapsed,
@@ -107,6 +109,7 @@ export function Sidebar({
       key={c.chat_id}
       chat={c}
       active={section === "chat" && c.chat_id === selectedChatId}
+      busy={busyChatIds?.has(c.chat_id)}
       onOpen={() => onOpenChat(c.chat_id)}
     />
   );

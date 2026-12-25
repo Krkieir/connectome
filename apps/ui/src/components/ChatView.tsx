@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -7,9 +9,14 @@ import {
   Copy,
   CornerDownRight,
   Download,
+  ExternalLink,
+  FileAudio,
   FileText,
+  Globe,
   Paperclip,
   Sparkles,
+  Terminal,
+  Wrench,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
@@ -17,9 +24,11 @@ import type {
   AttachmentRef,
   ChatDocument,
   MessageNode,
+  Provider,
   VerifiedCitation,
 } from "../api/types";
 import { extractElicitations } from "../utils/elicitations";
+import type { SourceCitation } from "../utils/markdown";
 import {
   BatchTagPreviewCard,
   type BatchTagMetadataPayload,
@@ -29,6 +38,37 @@ import { MarkdownView } from "./MarkdownView";
 import { WidgetFrame } from "./WidgetFrame";
 
 const SYNTHETIC_IMAGE_RE = /^image_\d+\.jpg$/i;
+
+interface UnavailableAttachment {
+  id?: string;
+  filename?: string;
+  reason?: string;
+  mime_type?: string;
+}
+
+interface ToolCallMeta {
+  name?: string;
+  args?: Record<string, unknown>;
+}
+
+function summarizeToolCallArg(tc: ToolCallMeta): string | null {
+  const args = tc.args;
+  if (!args || typeof args !== "object") return null;
+  if (typeof args.toolSummary === "string" && args.toolSummary.trim()) {
+    return args.toolSummary.trim();
+  }
+  if (typeof args.Path === "string" && args.Path.trim()) {
+    const parts = args.Path.replace(/\\/g, "/").split("/");
+    return parts[parts.length - 1] || args.Path;
+  }
+  if (typeof args.CommandLine === "string" && args.CommandLine.trim()) {
+    return args.CommandLine.trim().slice(0, 48);
+  }
+  if (typeof args.query === "string" && args.query.trim()) {
+    return args.query.trim().slice(0, 40);
+  }
+  return null;
+}
 
 function isEmptyOrRemoteSynthetic(att: AttachmentRef): boolean {
   const isRemote = /^https?:\/\//i.test(att.relative_path);
@@ -62,6 +102,42 @@ function docBadgeLabel(att: AttachmentRef, displayName: string): string {
   if (att.mime_type.includes("spreadsheetml") || att.mime_type === "application/vnd.ms-excel") return "XLSX";
   if (att.mime_type.includes("presentationml") || att.mime_type === "application/vnd.ms-powerpoint") return "PPTX";
   return "FILE";
+}
+
+function ProviderAvatar({ provider }: { provider: Provider }) {
+  if (provider === "gemini" || provider === "connectome") {
+    return <GeminiSparkle size={22} />;
+  }
+  const map: Record<string, { label: string; title: string }> = {
+    deepseek: { label: "DS", title: "DeepSeek" },
+    perplexity: { label: "Px", title: "Perplexity" },
+    chatgpt: { label: "G", title: "ChatGPT" },
+    antigravity: { label: "Ag", title: "Antigravity" },
+    claude: { label: "Cl", title: "Claude" },
+  };
+  const entry = map[provider];
+  if (!entry) return <Bot size={18} />;
+  return (
+    <span className={`provider-avatar-mark provider-avatar-${provider}`} title={entry.title}>
+      {entry.label}
+    </span>
+  );
+}
+
+function formatDuration(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return "";
+  if (secs < 60) return `${Math.max(1, Math.round(secs))} сек`;
+  const m = Math.floor(secs / 60);
+  const s = Math.round(secs % 60);
+  return s > 0 ? `${m} мин ${s} сек` : `${m} мин`;
+}
+
+function hostFromUrl(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 function AttachmentGallery({
@@ -101,12 +177,14 @@ function AttachmentGallery({
       {visible.map((att) => {
         const isRemote = /^https?:\/\//i.test(att.relative_path);
         const hasLocalBytes = att.size_bytes > 0 || (!!att.sha256 && !isRemote);
+        const mimeLower = att.mime_type.toLowerCase();
+        const url = att.relative_path && !isRemote ? client.mediaUrl(att.relative_path) : "";
         const isImg =
-          att.mime_type.startsWith("image/") &&
-          !!att.relative_path &&
+          mimeLower.startsWith("image/") &&
+          !!url &&
           hasLocalBytes &&
           !failedIds[att.id];
-        const url = att.relative_path ? client.mediaUrl(att.relative_path) : "";
+
         if (isImg && url) {
           return (
             <button
@@ -127,6 +205,36 @@ function AttachmentGallery({
             </button>
           );
         }
+
+        if (mimeLower.startsWith("audio/") && url && hasLocalBytes) {
+          return (
+            <div key={att.id} className="attachment-audio-card">
+              <div className="attachment-audio-head">
+                <FileAudio size={14} />
+                <span title={att.filename}>{att.filename}</span>
+                <a href={url} download={att.filename} title="Скачать">
+                  <Download size={12} />
+                </a>
+              </div>
+              <audio src={url} controls preload="metadata" />
+            </div>
+          );
+        }
+
+        if (mimeLower.startsWith("video/") && url && hasLocalBytes) {
+          return (
+            <div key={att.id} className="attachment-video-card">
+              <video src={url} controls preload="metadata" />
+              <div className="attachment-audio-head">
+                <span title={att.filename}>{att.filename}</span>
+                <a href={url} download={att.filename} title="Скачать">
+                  <Download size={12} />
+                </a>
+              </div>
+            </div>
+          );
+        }
+
         const sizeLabel =
           att.size_bytes > 0
             ? att.size_bytes < 1024 * 1024
@@ -144,14 +252,18 @@ function AttachmentGallery({
         const displayName = displayAttachmentFilename(att);
         const isDocCard =
           att.id.startsWith("chip_") ||
-          att.mime_type === "application/pdf" ||
-          att.mime_type.includes("officedocument") ||
+          mimeLower === "application/pdf" ||
+          mimeLower.includes("officedocument") ||
           !url;
         const openHref = url || sourceUrl || "";
 
         if (isDocCard) {
           const badge = docBadgeLabel(att, displayName);
-          const subtitle = [sizeLabel, !url && timeLabel ? timeLabel : "", !url && sourceUrl ? "Gemini" : ""]
+          const subtitle = [
+            sizeLabel,
+            !url && isRemote ? "Удалённый файл (не загружен)" : "",
+            !url && !isRemote && timeLabel ? timeLabel : "",
+          ]
             .filter(Boolean)
             .join(" · ");
           return (
@@ -245,15 +357,27 @@ export function ChatView({
 }) {
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
+  const [expandedToolNodes, setExpandedToolNodes] = useState<Record<string, boolean>>({});
+  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     setBranchChoices({});
     setExpandedThinking({});
+    setExpandedToolNodes({});
+    setExpandedSources({});
     setExpandedUserMsgs({});
+  }, [chat.id]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [chat.id]);
 
   const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
@@ -331,11 +455,31 @@ export function ChatView({
     }
   };
 
+  const handleCopyQuery = async (key: string, query: string) => {
+    try {
+      await navigator.clipboard.writeText(query);
+      setCopiedQueryKey(key);
+      setTimeout(
+        () => setCopiedQueryKey((prev) => (prev === key ? null : prev)),
+        1500,
+      );
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   return (
-    <div className="gem-chat-scroll">
+    <div ref={scrollRef} className="gem-chat-scroll">
       <div className="gem-chat-column">
         {steps.map(({ node, siblingsCount, siblingIndex, parentKey }) => {
           const isThinkingOpen = Boolean(expandedThinking[node.id]);
+          const meta =
+            typeof node.metadata === "object" && node.metadata !== null
+              ? (node.metadata as Record<string, unknown>)
+              : null;
+          const unavailableAtts = Array.isArray(meta?.unavailable_attachments)
+            ? (meta.unavailable_attachments as UnavailableAttachment[])
+            : [];
 
           if (node.role === "user") {
             const isLongPrompt =
@@ -348,7 +492,7 @@ export function ChatView({
                   className={`gem-user-bubble ${isLongPrompt ? "collapsible" : ""} ${isLongPrompt && !isUserExpanded ? "collapsed" : ""}`}
                 >
                   <div className="gem-user-bubble-inner">
-                    <MarkdownView content={node.content_md} />
+                    <MarkdownView content={node.content_md} provider={chat.provider} />
                   </div>
                   {isLongPrompt && (
                     <button
@@ -373,7 +517,24 @@ export function ChatView({
                     attachments={node.attachments}
                     client={client}
                     onOpenLightbox={setLightboxUrl}
+                    sourceUrl={chat.source_url}
+                    timestamp={node.timestamp}
                   />
+                  {unavailableAtts.length > 0 && (
+                    <div className="attachments-row">
+                      {unavailableAtts.map((ua, idx) => (
+                        <div
+                          key={`${ua.id ?? ua.filename ?? idx}`}
+                          className="attachment-chip attachment-chip-unavailable"
+                          title={ua.reason ?? "Файл недоступен или удалён на сервере провайдера"}
+                        >
+                          <AlertCircle size={13} />
+                          <span>{ua.filename ?? "Файл"}</span>
+                          <span className="attachment-chip-size">недоступен</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {siblingsCount > 1 && (
                   <div className="gem-branch-pill">
@@ -406,37 +567,180 @@ export function ChatView({
             );
           }
 
+          if (node.role === "tool") {
+            const isToolOpen = Boolean(expandedToolNodes[node.id]);
+            const exitCode = typeof meta?.exit_code === "number" ? meta.exit_code : null;
+            const isError =
+              meta?.status === "ERROR" ||
+              typeof meta?.error === "string" ||
+              (exitCode !== null && exitCode !== 0);
+            const cleanedPreview = node.content_md
+              .replace(/^(?:Created At:[^\n]*\n)?(?:Completed At:[^\n]*\n)?/, "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 96);
+            return (
+              <div key={node.id} className="gem-turn gem-turn-tool">
+                <button
+                  type="button"
+                  className={`gem-tool-pill ${isToolOpen ? "open" : ""} ${isError ? "gem-tool-pill-error" : ""}`}
+                  onClick={() =>
+                    setExpandedToolNodes((prev) => ({
+                      ...prev,
+                      [node.id]: !isToolOpen,
+                    }))
+                  }
+                >
+                  <Terminal size={13} />
+                  <span className="gem-tool-pill-label">
+                    {isError ? "Ошибка инструмента" : "Результат инструмента"}
+                    {exitCode !== null && exitCode !== 0 ? ` (код ${exitCode})` : ""}
+                  </span>
+                  {!isToolOpen && cleanedPreview && (
+                    <span className="gem-tool-pill-preview">{cleanedPreview}</span>
+                  )}
+                  <ChevronDown
+                    size={14}
+                    className={`gem-thinking-chevron ${isToolOpen ? "open" : ""}`}
+                  />
+                </button>
+                {isToolOpen && (
+                  <div className="gem-tool-content">
+                    <MarkdownView
+                      content={node.content_md}
+                      provider={chat.provider}
+                      onOpenChat={onOpenChat}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          if (node.role === "system") {
+            const stepType = typeof meta?.step_type === "string" ? meta.step_type : "";
+            const isCollapsibleSystem =
+              stepType === "CHECKPOINT" || stepType === "SYSTEM_MESSAGE";
+            if (isCollapsibleSystem) {
+              const isSysOpen = Boolean(expandedToolNodes[node.id]);
+              const sender = typeof meta?.system_sender === "string" ? meta.system_sender : null;
+              const label =
+                stepType === "CHECKPOINT"
+                  ? "Контрольная точка · сжатие контекста"
+                  : sender
+                    ? `Системное сообщение · ${sender.split("/").pop() ?? sender}`
+                    : "Системное сообщение";
+              return (
+                <div key={node.id} className="gem-turn gem-turn-tool">
+                  <button
+                    type="button"
+                    className={`gem-tool-pill ${isSysOpen ? "open" : ""}`}
+                    onClick={() =>
+                      setExpandedToolNodes((prev) => ({
+                        ...prev,
+                        [node.id]: !isSysOpen,
+                      }))
+                    }
+                  >
+                    <Sparkles size={12} />
+                    <span className="gem-tool-pill-label">{label}</span>
+                    <ChevronDown
+                      size={14}
+                      className={`gem-thinking-chevron ${isSysOpen ? "open" : ""}`}
+                    />
+                  </button>
+                  {isSysOpen && (
+                    <div className="gem-tool-content">
+                      <MarkdownView
+                        content={node.content_md}
+                        provider={chat.provider}
+                        onOpenChat={onOpenChat}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            return (
+              <div key={node.id} className="gem-turn gem-turn-system">
+                <div className="gem-system-note">
+                  <MarkdownView
+                    content={node.content_md}
+                    provider={chat.provider}
+                    onOpenChat={onOpenChat}
+                  />
+                </div>
+              </div>
+            );
+          }
+
+          const rawCitations = Array.isArray(meta?.citations)
+            ? (meta.citations as Array<Record<string, unknown>>)
+            : [];
+          const internalCitations = rawCitations.filter(
+            (c) => typeof c.chat_id === "string" && c.chat_id.length > 0,
+          ) as unknown as VerifiedCitation[];
+          const webCitations: SourceCitation[] = rawCitations
+            .filter((c) => typeof c.url === "string" && (c.url as string).trim().length > 0)
+            .map((c) => ({
+              url: String(c.url),
+              title: typeof c.title === "string" ? c.title : null,
+              name: typeof c.name === "string" ? c.name : null,
+              snippet: typeof c.snippet === "string" ? c.snippet : null,
+              cite_index: typeof c.cite_index === "number" ? c.cite_index : null,
+              site_name: typeof c.site_name === "string" ? c.site_name : null,
+            }));
+
+          const thinkingElapsed =
+            typeof meta?.thinking_elapsed_secs === "number"
+              ? meta.thinking_elapsed_secs
+              : null;
+          const thinkingLabel =
+            thinkingElapsed && thinkingElapsed > 0
+              ? `Рассуждения · ${formatDuration(thinkingElapsed)}`
+              : "Показать рассуждения";
+
+          const toolCalls = Array.isArray(meta?.tool_calls)
+            ? (meta.tool_calls as ToolCallMeta[])
+            : [];
+          const relatedQueries = Array.isArray(meta?.related_queries)
+            ? (meta.related_queries as unknown[]).filter(
+                (q): q is string => typeof q === "string" && q.trim().length > 0,
+              )
+            : [];
+          const batchTagMeta = meta?.batch_tag as
+            | BatchTagMetadataPayload
+            | undefined;
+
           const {
             segments,
             groups: elicitationGroups,
             inlineAttachmentIds,
-          } = extractElicitations(
-            node.content_md,
-            node.attachments,
-            (rel) => client.mediaUrl(rel),
-          );
+          } =
+            chat.provider === "gemini"
+              ? extractElicitations(
+                  node.content_md,
+                  node.attachments,
+                  (rel) => client.mediaUrl(rel),
+                )
+              : {
+                  segments: node.content_md.trim()
+                    ? [{ type: "markdown" as const, content: node.content_md }]
+                    : [],
+                  groups: [],
+                  inlineAttachmentIds: [] as string[],
+                };
           const remainingAttachments = node.attachments.filter(
             (att) => !inlineAttachmentIds.includes(att.id),
           );
 
-          const handleCopyQuery = async (key: string, query: string) => {
-            try {
-              await navigator.clipboard.writeText(query);
-              setCopiedQueryKey(key);
-              setTimeout(
-                () => setCopiedQueryKey((prev) => (prev === key ? null : prev)),
-                1500,
-              );
-            } catch {
-              // Ignore clipboard failures
-            }
-          };
+          const isSourcesOpen = Boolean(expandedSources[node.id]);
 
           return (
             <div key={node.id} className="gem-turn gem-turn-model">
               <div className="gem-model-row">
                 <div className="gem-model-avatar" title={chat.provider}>
-                  <GeminiSparkle size={22} />
+                  <ProviderAvatar provider={chat.provider} />
                 </div>
 
                 <div className="gem-model-body">
@@ -453,7 +757,7 @@ export function ChatView({
                         }
                       >
                         <Sparkles size={13} />
-                        <span>Показать рассуждения</span>
+                        <span>{thinkingLabel}</span>
                         <ChevronDown
                           size={14}
                           className={`gem-thinking-chevron ${isThinkingOpen ? "open" : ""}`}
@@ -461,15 +765,47 @@ export function ChatView({
                       </button>
                       {isThinkingOpen && (
                         <div className="gem-thinking-content">
-                          <MarkdownView content={node.thinking} />
+                          <MarkdownView
+                            content={node.thinking}
+                            provider={chat.provider}
+                            citations={webCitations}
+                          />
                         </div>
                       )}
                     </div>
                   )}
 
+                  {toolCalls.length > 0 && (
+                    <div className="gem-tool-calls-row">
+                      {toolCalls.map((tc, idx) => {
+                        const summary = summarizeToolCallArg(tc);
+                        return (
+                          <span
+                            key={`${tc.name ?? "tool"}_${idx}`}
+                            className="gem-tool-call-badge"
+                            title={tc.args ? JSON.stringify(tc.args, null, 2).slice(0, 400) : tc.name}
+                          >
+                            <Wrench size={11} />
+                            <span>{tc.name ?? "tool"}</span>
+                            {summary && <span className="gem-tool-call-arg">· {summary}</span>}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {segments.map((seg, sIdx) => {
                     if (seg.type === "markdown") {
-                      return <MarkdownView key={sIdx} content={seg.content} />;
+                      return (
+                        <MarkdownView
+                          key={sIdx}
+                          content={seg.content}
+                          provider={chat.provider}
+                          citations={webCitations}
+                          stripTrailingSourcesBlock={webCitations.length > 0}
+                          onOpenChat={onOpenChat}
+                        />
+                      );
                     }
                     if (seg.type === "steps") {
                       return (
@@ -493,7 +829,11 @@ export function ChatView({
                                 </div>
                                 {step.bodyMd && (
                                   <div className="gem-step-body">
-                                    <MarkdownView content={step.bodyMd} />
+                                    <MarkdownView
+                                      content={step.bodyMd}
+                                      provider={chat.provider}
+                                      citations={webCitations}
+                                    />
                                   </div>
                                 )}
                               </div>
@@ -524,7 +864,11 @@ export function ChatView({
                                 </div>
                                 {ev.bodyMd && (
                                   <div className="gem-step-body">
-                                    <MarkdownView content={ev.bodyMd} />
+                                    <MarkdownView
+                                      content={ev.bodyMd}
+                                      provider={chat.provider}
+                                      citations={webCitations}
+                                    />
                                   </div>
                                 )}
                               </div>
@@ -541,7 +885,11 @@ export function ChatView({
                         {seg.item.title && (
                           <div className="gem-callout-title">{seg.item.title}</div>
                         )}
-                        <MarkdownView content={seg.item.bodyMd} />
+                        <MarkdownView
+                          content={seg.item.bodyMd}
+                          provider={chat.provider}
+                          citations={webCitations}
+                        />
                       </div>
                     );
                   })}
@@ -592,6 +940,22 @@ export function ChatView({
                     timestamp={node.timestamp}
                   />
 
+                  {unavailableAtts.length > 0 && (
+                    <div className="attachments-row">
+                      {unavailableAtts.map((ua, idx) => (
+                        <div
+                          key={`${ua.id ?? ua.filename ?? idx}`}
+                          className="attachment-chip attachment-chip-unavailable"
+                          title={ua.reason ?? "Файл недоступен или удалён на сервере провайдера"}
+                        >
+                          <AlertCircle size={13} />
+                          <span>{ua.filename ?? "Файл"}</span>
+                          <span className="attachment-chip-size">недоступен</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {node.widgets.length > 0 && (
                     <div className="widgets-stack">
                       {node.widgets.map((w) => (
@@ -605,58 +969,121 @@ export function ChatView({
                     </div>
                   )}
 
-                  {(() => {
-                    const meta =
-                      typeof node.metadata === "object" && node.metadata !== null
-                        ? (node.metadata as Record<string, unknown>)
-                        : null;
-                    const batchTagMeta = meta?.batch_tag as
-                      | BatchTagMetadataPayload
-                      | undefined;
-                    const citationsMeta = Array.isArray(meta?.citations)
-                      ? (meta?.citations as VerifiedCitation[])
-                      : [];
-                    return (
-                      <>
-                        {citationsMeta.length > 0 && (
-                          <div className="ai-citations-wrap">
-                            <div className="ai-citations-label">
-                              Проверенные источники ({citationsMeta.length}):
-                            </div>
-                            <div className="ai-citations-grid">
-                              {citationsMeta.map((c, idx) => (
-                                <button
-                                  key={`${c.chat_id}_${c.node_id ?? idx}`}
-                                  type="button"
-                                  className="ai-citation-card"
-                                  onClick={() => onOpenChat?.(c.chat_id)}
-                                >
-                                  <span className="ai-citation-title">{c.title}</span>
-                                  <span className="ai-citation-snippet">
-                                    {c.snippet}
+                  {webCitations.length > 0 && (
+                    <div className="web-sources-wrap">
+                      <button
+                        type="button"
+                        className={`gem-thinking-pill ${isSourcesOpen ? "open" : ""}`}
+                        onClick={() =>
+                          setExpandedSources((prev) => ({
+                            ...prev,
+                            [node.id]: !isSourcesOpen,
+                          }))
+                        }
+                      >
+                        <Globe size={13} />
+                        <span>Источники ({webCitations.length})</span>
+                        <ChevronDown
+                          size={14}
+                          className={`gem-thinking-chevron ${isSourcesOpen ? "open" : ""}`}
+                        />
+                      </button>
+                      {isSourcesOpen && (
+                        <div className="web-sources-grid">
+                          {webCitations.map((c, idx) => {
+                            const href = c.url ?? "";
+                            const label = c.title || c.name || hostFromUrl(href);
+                            const num = c.cite_index ?? idx + 1;
+                            return (
+                              <a
+                                key={`${href}_${num}`}
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="web-source-card"
+                                title={c.snippet ?? label}
+                              >
+                                <span className="web-source-head">
+                                  <span className="web-source-idx">{num}</span>
+                                  <span className="web-source-host">
+                                    {c.site_name || hostFromUrl(href)}
                                   </span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                        {batchTagMeta &&
-                          Array.isArray(batchTagMeta.candidates) &&
-                          batchTagMeta.candidates.length > 0 && (
-                            <div style={{ marginTop: 12 }}>
-                              <BatchTagPreviewCard
-                                client={client}
-                                topic={batchTagMeta.topic}
-                                tag={batchTagMeta.tag}
-                                candidates={batchTagMeta.candidates}
-                                onOpenChat={onOpenChat}
-                                onApplied={onBatchTagApplied}
-                              />
-                            </div>
-                          )}
-                      </>
-                    );
-                  })()}
+                                  <ExternalLink size={11} />
+                                </span>
+                                <span className="web-source-title">{label}</span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {relatedQueries.length > 0 && (
+                    <div className="gem-elicitations-stack">
+                      <div className="gem-elicitations-msg">Похожие вопросы</div>
+                      <div className="gem-elicitations-chips">
+                        {relatedQueries.map((q, qIdx) => {
+                          const key = `${node.id}_rq_${qIdx}`;
+                          const isCopied = copiedQueryKey === key;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              className="gem-elicitation-chip"
+                              onClick={() => handleCopyQuery(key, q)}
+                              title={q}
+                            >
+                              {isCopied ? (
+                                <Check size={14} className="gem-status-ok" />
+                              ) : (
+                                <CornerDownRight size={14} />
+                              )}
+                              <span>{isCopied ? "Скопировано" : q}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {internalCitations.length > 0 && (
+                    <div className="ai-citations-wrap">
+                      <div className="ai-citations-label">
+                        Проверенные источники ({internalCitations.length}):
+                      </div>
+                      <div className="ai-citations-grid">
+                        {internalCitations.map((c, idx) => (
+                          <button
+                            key={`${c.chat_id}_${c.node_id ?? idx}`}
+                            type="button"
+                            className="ai-citation-card"
+                            onClick={() => onOpenChat?.(c.chat_id)}
+                          >
+                            <span className="ai-citation-title">{c.title}</span>
+                            <span className="ai-citation-snippet">
+                              {c.snippet}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {batchTagMeta &&
+                    Array.isArray(batchTagMeta.candidates) &&
+                    batchTagMeta.candidates.length > 0 && (
+                      <div style={{ marginTop: 12 }}>
+                        <BatchTagPreviewCard
+                          client={client}
+                          topic={batchTagMeta.topic}
+                          tag={batchTagMeta.tag}
+                          candidates={batchTagMeta.candidates}
+                          onOpenChat={onOpenChat}
+                          onApplied={onBatchTagApplied}
+                        />
+                      </div>
+                    )}
 
                   <div className="gem-model-actions">
                     <button

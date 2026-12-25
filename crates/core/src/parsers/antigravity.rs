@@ -74,6 +74,94 @@ fn truncate_title(raw: &str, max_chars: usize) -> String {
     }
 }
 
+fn extract_xml_tag_block(input: &str, tag: &str) -> (Option<String>, String) {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let Some(start) = input.find(&open) else {
+        return (None, input.to_string());
+    };
+    let inner_start = start + open.len();
+    let Some(rel_end) = input[inner_start..].find(&close) else {
+        return (None, input.to_string());
+    };
+    let inner = input[inner_start..inner_start + rel_end].trim().to_string();
+    let end = inner_start + rel_end + close.len();
+    let mut rest = String::with_capacity(input.len());
+    rest.push_str(&input[..start]);
+    rest.push_str(&input[end..]);
+    ((!inner.is_empty()).then_some(inner), rest)
+}
+
+fn unwrap_antigravity_user_input(raw: &str) -> (String, Option<String>, Option<String>) {
+    let (user_req, after_req) = extract_xml_tag_block(raw, "USER_REQUEST");
+    let (add_meta, after_meta) = extract_xml_tag_block(&after_req, "ADDITIONAL_METADATA");
+    let (settings, rest) = extract_xml_tag_block(&after_meta, "USER_SETTINGS_CHANGE");
+
+    let body = if let Some(req) = user_req {
+        let extra = rest.trim();
+        if extra.is_empty() {
+            req
+        } else {
+            format!("{req}\n\n{extra}")
+        }
+    } else if add_meta.is_some() || settings.is_some() {
+        rest.trim().to_string()
+    } else {
+        raw.trim().to_string()
+    };
+    (body, add_meta, settings)
+}
+
+fn unwrap_antigravity_system_message(raw: &str) -> (String, Option<String>, Option<String>) {
+    let open = "<SYSTEM_MESSAGE>";
+    let close = "</SYSTEM_MESSAGE>";
+    let Some(end) = raw.rfind(close) else {
+        return (raw.trim().to_string(), None, None);
+    };
+    let Some(start) = raw[..end].rfind(open) else {
+        return (raw.trim().to_string(), None, None);
+    };
+    let inner = raw[start + open.len()..end].trim();
+    if let Some(rest) = inner.strip_prefix("[Message]") {
+        let mut sender = None;
+        let mut priority = None;
+        if let Some(idx) = rest.find(" content=") {
+            let header = &rest[..idx];
+            let content = rest[idx + " content=".len()..].trim().to_string();
+            for part in header.split_whitespace() {
+                if let Some(s) = part.strip_prefix("sender=") {
+                    sender = Some(s.to_string());
+                } else if let Some(p) = part.strip_prefix("priority=") {
+                    priority = Some(p.to_string());
+                }
+            }
+            if !content.is_empty() {
+                return (content, sender, priority);
+            }
+        }
+    }
+    (inner.to_string(), None, None)
+}
+
+fn strip_generic_timestamps(raw: &str) -> (String, Option<String>, Option<String>) {
+    let mut started_at = None;
+    let mut completed_at = None;
+    let mut lines = raw.lines().peekable();
+    while let Some(line) = lines.peek().copied() {
+        if let Some(v) = line.strip_prefix("Created At:") {
+            started_at = Some(v.trim().to_string());
+            lines.next();
+        } else if let Some(v) = line.strip_prefix("Completed At:") {
+            completed_at = Some(v.trim().to_string());
+            lines.next();
+        } else {
+            break;
+        }
+    }
+    let body = lines.collect::<Vec<_>>().join("\n").trim().to_string();
+    (body, started_at, completed_at)
+}
+
 fn format_tool_calls_summary(tool_calls: &Value) -> String {
     let Some(arr) = tool_calls.as_array() else {
         return String::new();
@@ -189,12 +277,19 @@ pub fn parse_antigravity_transcript(
 
         match step_type {
             "USER_INPUT" => {
-                let content = val
+                let raw_content = val
                     .get("content")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .trim()
-                    .to_string();
+                    .trim();
+                let (content, additional_meta, settings_change) =
+                    unwrap_antigravity_user_input(raw_content);
+                if let Some(m) = additional_meta {
+                    meta.insert("additional_metadata".to_string(), json!(m));
+                }
+                if let Some(sc) = settings_change {
+                    meta.insert("settings_change".to_string(), json!(sc));
+                }
                 if first_user_text.is_none() && !content.is_empty() {
                     first_user_text = Some(content.clone());
                 }
@@ -265,12 +360,18 @@ pub fn parse_antigravity_transcript(
                 );
             }
             "GENERIC" => {
-                let content = val
+                let raw_content = val
                     .get("content")
                     .and_then(Value::as_str)
                     .unwrap_or("")
-                    .trim()
-                    .to_string();
+                    .trim();
+                let (content, started_at, completed_at) = strip_generic_timestamps(raw_content);
+                if let Some(sa) = started_at {
+                    meta.insert("started_at".to_string(), json!(sa));
+                }
+                if let Some(ca) = completed_at {
+                    meta.insert("completed_at".to_string(), json!(ca));
+                }
                 let err_str = val
                     .get("error")
                     .and_then(Value::as_str)
@@ -301,7 +402,35 @@ pub fn parse_antigravity_transcript(
                     Value::Object(meta),
                 );
             }
-            "SYSTEM_MESSAGE" | "CHECKPOINT" => {
+            "SYSTEM_MESSAGE" => {
+                let raw_content = val
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let (content, sender, priority) = unwrap_antigravity_system_message(raw_content);
+                if content.is_empty() {
+                    continue;
+                }
+                if let Some(s) = sender {
+                    meta.insert("system_sender".to_string(), json!(s));
+                }
+                if let Some(p) = priority {
+                    meta.insert("system_priority".to_string(), json!(p));
+                }
+                append_linear_node(
+                    &mut nodes,
+                    &mut root_ids,
+                    &mut last_id,
+                    node_id,
+                    Role::System,
+                    ts,
+                    None,
+                    content,
+                    Value::Object(meta),
+                );
+            }
+            "CHECKPOINT" => {
                 let content = val
                     .get("content")
                     .and_then(Value::as_str)

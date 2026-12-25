@@ -190,3 +190,85 @@ fn folds_tool_and_code_steps_with_attachments_into_final_assistant_node() {
     assert_eq!(parsed.asset_refs.len(), 1);
     assert_eq!(parsed.asset_refs[0].node_id, "a-final");
 }
+
+#[test]
+fn chatgpt_handles_realtime_audio_empty_transcription_dynamic_fences_and_citations() {
+    let raw = json!({
+        "conversation_id": "conv-rich",
+        "title": "Rich Media & Citations",
+        "create_time": 1730000000.0,
+        "update_time": 1730000200.0,
+        "current_node": "a-1",
+        "mapping": {
+            "u-1": {
+                "id": "u-1",
+                "parent": null,
+                "children": ["c-1"],
+                "message": {
+                    "id": "u-1",
+                    "author": { "role": "user" },
+                    "content": {
+                        "content_type": "multimodal_text",
+                        "parts": [
+                            {
+                                "content_type": "real_time_user_audio_video_asset_pointer",
+                                "audio_asset_pointer": {
+                                    "asset_pointer": "sediment://file_audio001",
+                                    "format": "wav"
+                                },
+                                "frames_asset_pointers": []
+                            },
+                            {
+                                "content_type": "audio_transcription",
+                                "text": ""
+                            },
+                            {
+                                "content_type": "audio_transcription",
+                                "text": "Hello voice"
+                            }
+                        ]
+                    }
+                }
+            },
+            "c-1": {
+                "id": "c-1",
+                "parent": "u-1",
+                "children": ["a-1"],
+                "message": {
+                    "id": "c-1",
+                    "author": { "role": "assistant" },
+                    "content": {
+                        "content_type": "code",
+                        "language": "markdown",
+                        "text": "Example:\n```js\nconsole.log(1)\n```"
+                    }
+                }
+            },
+            "a-1": {
+                "id": "a-1",
+                "parent": "c-1",
+                "children": [],
+                "message": {
+                    "id": "a-1",
+                    "author": { "role": "assistant" },
+                    "content": { "content_type": "text", "parts": ["Done."] },
+                    "metadata": {
+                        "content_references": [{
+                            "items": [{ "url": "https://example.com/doc", "title": "Ref Doc", "snippet": "S" }]
+                        }]
+                    }
+                }
+            }
+        }
+    });
+
+    let parsed = parse_chatgpt_conversation(&raw, None, None).expect("parse rich");
+    assert!(parsed.document.unknown_blocks.is_empty());
+    assert_eq!(parsed.asset_refs.len(), 1);
+    assert_eq!(parsed.asset_refs[0].file_id, "file_audio001");
+    assert_eq!(parsed.asset_refs[0].mime_type.as_deref(), Some("audio/wav"));
+    assert_eq!(parsed.document.nodes["u-1"].content_md, "Hello voice");
+    let thinking = parsed.document.nodes["a-1"].thinking.as_deref().unwrap_or("");
+    assert!(thinking.contains("````markdown\n"));
+    assert_eq!(parsed.document.nodes["a-1"].metadata["citations"][0]["url"], "https://example.com/doc");
+}

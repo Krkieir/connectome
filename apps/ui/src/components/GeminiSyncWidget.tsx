@@ -312,6 +312,7 @@ export function GeminiSyncWidget({
       )}
 
       <SyncProgressPanel
+        scope="gemini"
         progress={progress}
         syncing={syncing}
         onCancel={() => void handleCancelSync()}

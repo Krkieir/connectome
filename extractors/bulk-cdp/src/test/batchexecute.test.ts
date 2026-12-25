@@ -23,22 +23,48 @@ test("parseBatchExecuteResponse strips XSSI prefix and extracts wrb.fr frames", 
   assert.equal(chats[0]?.title, "Test Chat Title");
 });
 
-test("extractGeminiTurns parses turns and records unknown blocks without crashing", () => {
+test("extractGeminiTurns parses turns chronologically, extracts cand[37] thinking, and records unknown blocks", () => {
   const payload = [
     [
-      [null, null, ["Hello Gemini"], [[["rc_1", ["Hi! Here is **Markdown**."]]]]],
       "unexpected-scalar-turn",
+      [
+        ["c_1", "r_2"],
+        ["c_1", "r_1", "rc_1"],
+        ["Follow up"],
+        [
+          [
+            [
+              "rc_2",
+              ["Second reply.\n\nhttps://googleusercontent.com/image_agent_tag_1\nDone."],
+              ...Array(35).fill(null),
+              [["**Thinking step**\n\nChecked details."]],
+            ],
+          ],
+          null,
+          null,
+          "rc_2",
+        ],
+      ],
+      [
+        ["c_1", "r_1"],
+        ["c_1", null, null],
+        ["Hello Gemini"],
+        [[["rc_1", ["Hi! Here is **Markdown**."]]], null, null, "rc_1"],
+      ],
     ],
   ];
 
   const { nodes, rootIds, activeLeafId, unknownBlocks } = extractGeminiTurns(payload);
-  assert.equal(rootIds.length, 1);
-  assert.equal(Object.keys(nodes).length, 2);
-  assert.equal(nodes["u_0"]?.content_md, "Hello Gemini");
-  assert.equal(nodes["a_0_0"]?.content_md, "Hi! Here is **Markdown**.");
-  assert.equal(activeLeafId, "a_0_0");
+  assert.deepEqual(rootIds, ["r_1"]);
+  assert.equal(Object.keys(nodes).length, 4);
+  assert.equal(nodes["r_1"]?.content_md, "Hello Gemini");
+  assert.equal(nodes["rc_1"]?.content_md, "Hi! Here is **Markdown**.");
+  assert.equal(nodes["rc_1"]?.children_ids[0], "r_2");
+  assert.equal(nodes["rc_2"]?.thinking, "**Thinking step**\n\nChecked details.");
+  assert.ok(!nodes["rc_2"]?.content_md.includes("image_agent_tag_1"));
+  assert.equal(activeLeafId, "rc_2");
   assert.equal(unknownBlocks.length, 1);
-  assert.equal(unknownBlocks[0]?.context, "hNvQHb.turn[1]");
+  assert.equal(unknownBlocks[0]?.context, "hNvQHb.turn[2]");
 });
 
 test("computeCanonicalChatHash ignores updated_at and key insertion order", () => {

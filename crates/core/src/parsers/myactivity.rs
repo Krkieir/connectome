@@ -593,27 +593,116 @@ fn find_pagination_cursor(val: &Value) -> Option<String> {
 }
 
 fn strip_basic_html(input: &str) -> String {
-    let normalized = input
-        .replace("<br>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("</p>", "\n\n")
-        .replace("</li>", "\n")
-        .replace("<li>", "- ")
-        .replace("</h3>", "\n\n")
-        .replace("</h2>", "\n\n")
-        .replace("<hr>", "\n---\n");
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    let mut in_pre = false;
+    let mut link_href: Option<String> = None;
+    let mut list_depth = 0usize;
+    let mut ol_index: Option<usize> = None;
 
-    let mut out = String::with_capacity(normalized.len());
-    let mut in_tag = false;
-    for ch in normalized.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
+    while let Some(rel_lt) = input[i..].find('<') {
+        let text = &input[i..i + rel_lt];
+        out.push_str(text);
+        let tag_start = i + rel_lt;
+        let Some(rel_gt) = input[tag_start..].find('>') else {
+            break;
+        };
+        let raw_tag = input[tag_start + 1..tag_start + rel_gt].trim();
+        i = tag_start + rel_gt + 1;
+
+        let is_close = raw_tag.starts_with('/');
+        let tag_body = raw_tag.trim_start_matches('/').trim_end_matches('/').trim();
+        let tag_name = tag_body
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        match (is_close, tag_name.as_str()) {
+            (false, "br") => out.push('\n'),
+            (false, "hr") => out.push_str("\n---\n"),
+            (true, "p") => out.push_str("\n\n"),
+            (false, "p") => {}
+            (false, "h1") => out.push_str("\n\n# "),
+            (false, "h2") => out.push_str("\n\n## "),
+            (false, "h3") => out.push_str("\n\n### "),
+            (false, "h4") => out.push_str("\n\n#### "),
+            (true, "h1" | "h2" | "h3" | "h4") => out.push_str("\n\n"),
+            (false, "strong" | "b") if !in_pre => out.push_str("**"),
+            (true, "strong" | "b") if !in_pre => out.push_str("**"),
+            (false, "em" | "i") if !in_pre => out.push('*'),
+            (true, "em" | "i") if !in_pre => out.push('*'),
+            (false, "pre") => {
+                in_pre = true;
+                out.push_str("\n\n```\n");
+            }
+            (true, "pre") => {
+                in_pre = false;
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("```\n\n");
+            }
+            (false, "code") if !in_pre => out.push('`'),
+            (true, "code") if !in_pre => out.push('`'),
+            (false, "blockquote") => out.push_str("\n> "),
+            (true, "blockquote") => out.push_str("\n\n"),
+            (false, "ul") => {
+                list_depth += 1;
+                if list_depth == 1 {
+                    out.push('\n');
+                }
+            }
+            (true, "ul") => {
+                list_depth = list_depth.saturating_sub(1);
+                if list_depth == 0 {
+                    out.push('\n');
+                }
+            }
+            (false, "ol") => {
+                list_depth += 1;
+                ol_index = Some(1);
+                if list_depth == 1 {
+                    out.push('\n');
+                }
+            }
+            (true, "ol") => {
+                list_depth = list_depth.saturating_sub(1);
+                ol_index = None;
+                if list_depth == 0 {
+                    out.push('\n');
+                }
+            }
+            (false, "li") => {
+                let indent = "  ".repeat(list_depth.saturating_sub(1));
+                if let Some(ref mut idx) = ol_index {
+                    out.push_str(&format!("{indent}{idx}. "));
+                    *idx += 1;
+                } else {
+                    out.push_str(&format!("{indent}- "));
+                }
+            }
+            (true, "li") => {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            (false, "a") if !in_pre => {
+                link_href = extract_href_attr(tag_body);
+                if link_href.is_some() {
+                    out.push('[');
+                }
+            }
+            (true, "a") if !in_pre => {
+                if let Some(href) = link_href.take() {
+                    out.push_str(&format!("]({href})"));
+                }
+            }
             _ => {}
         }
     }
+    out.push_str(&input[i..]);
+
     out.replace("&nbsp;", " ")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
@@ -622,6 +711,24 @@ fn strip_basic_html(input: &str) -> String {
         .replace("&#39;", "'")
         .trim()
         .to_string()
+}
+
+fn extract_href_attr(tag_body: &str) -> Option<String> {
+    let lower = tag_body.to_ascii_lowercase();
+    let idx = lower.find("href=")?;
+    let rest = tag_body[idx + 5..].trim_start();
+    let (quote, after_q) = if let Some(r) = rest.strip_prefix('"') {
+        ('"', r)
+    } else if let Some(r) = rest.strip_prefix('\'') {
+        ('\'', r)
+    } else {
+        let val = rest.split_whitespace().next().unwrap_or("").trim();
+        return (val.starts_with("https://") || val.starts_with("http://"))
+            .then(|| val.to_string());
+    };
+    let end = after_q.find(quote)?;
+    let val = after_q[..end].trim();
+    (val.starts_with("https://") || val.starts_with("http://")).then(|| val.to_string())
 }
 
 #[cfg(test)]

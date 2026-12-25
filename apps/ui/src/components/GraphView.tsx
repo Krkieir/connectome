@@ -87,6 +87,24 @@ function hashColor(key: string, tones: readonly string[]): string {
   return tones[Math.abs(h) % tones.length];
 }
 
+function computeComponentDistances(graph: Graph, startNode: string): Map<string, number> {
+  const distances = new Map<string, number>();
+  if (!graph.hasNode(startNode)) return distances;
+  distances.set(startNode, 0);
+  const queue: string[] = [startNode];
+  for (let i = 0; i < queue.length; i++) {
+    const cur = queue[i];
+    const nextDist = (distances.get(cur) ?? 0) + 1;
+    graph.forEachNeighbor(cur, (nbr) => {
+      if (!distances.has(nbr)) {
+        distances.set(nbr, nextDist);
+        queue.push(nbr);
+      }
+    });
+  }
+  return distances;
+}
+
 function computeClusters(
   nodeIds: string[],
   edges: Array<{ source: string; target: string }>,
@@ -219,8 +237,11 @@ export function GraphView({
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null);
   const [hoveredProject, setHoveredProject] = useState<ProjectNode | null>(null);
+  const [hoveredStats, setHoveredStats] = useState<{ direct: number; component: number } | null>(
+    null,
+  );
   const hoveredIdRef = useRef<string | null>(null);
-  const hoveredNeighborsRef = useRef<Set<string>>(new Set());
+  const hoveredDistancesRef = useRef<Map<string, number>>(new Map());
   const nodeScaleRef = useRef(nodeScale);
 
   useEffect(() => {
@@ -233,9 +254,20 @@ export function GraphView({
     setLoading(true);
     setError(null);
     try {
+      const fetchAllInbox = async (): Promise<InboxChatItem[]> => {
+        const pageSize = 2000;
+        const maxPages = 50;
+        const out: InboxChatItem[] = [];
+        for (let page = 0; page < maxPages; page++) {
+          const chunk = await client.listInboxChats(pageSize, page * pageSize);
+          out.push(...chunk);
+          if (chunk.length < pageSize) break;
+        }
+        return out;
+      };
       const [data, inboxList] = await Promise.all([
         client.getGraph(),
-        client.listInboxChats(1000, 0).catch(() => [] as InboxChatItem[]),
+        fetchAllInbox().catch(() => [] as InboxChatItem[]),
       ]);
       if (seq !== loadSeqRef.current) return;
       setRawData(data);
@@ -568,15 +600,36 @@ export function GraphView({
           labelColor: isLight ? "#1f1f1f" : "#e3e3e3",
         };
         const hovered = hoveredIdRef.current;
-        if (hovered) {
-          if (node === hovered || hoveredNeighborsRef.current.has(node)) {
-            res.highlighted = node === hovered;
+        if (hovered && graph.hasNode(hovered)) {
+          const dist = hoveredDistancesRef.current.get(node);
+          if (dist === 0) {
+            res.highlighted = true;
+            res.size = scaledSize * 1.2;
+            res.opacity = 1;
+            res.zIndex = 4;
+            res.depth = "topNodes";
+            res.labelVisibility = "visible";
+          } else if (dist === 1) {
+            res.size = scaledSize * 1.06;
+            res.opacity = 1;
+            res.zIndex = 3;
+            res.depth = "topNodes";
+          } else if (dist === 2) {
+            res.opacity = 0.82;
             res.zIndex = 2;
+            res.depth = "topNodes";
+            if (base < labelThreshold) res.label = "";
+          } else if (dist !== undefined) {
+            res.opacity = Math.max(0.45, 0.72 - (dist - 3) * 0.08);
+            res.zIndex = 1;
+            res.depth = "topNodes";
+            if (base < labelThreshold) res.label = "";
           } else {
-            res.color = isLight
-              ? "rgba(128, 130, 134, 0.22)"
-              : "rgba(128, 130, 134, 0.16)";
+            res.color = "rgb(128, 130, 134)";
+            res.opacity = isLight ? 0.2 : 0.16;
             res.label = "";
+            res.zIndex = 0;
+            res.depth = "nodes";
           }
         } else if (selectedChatId && node === selectedChatId) {
           res.highlighted = true;
@@ -590,12 +643,36 @@ export function GraphView({
       edgeReducer: (edge, data) => {
         const res = { ...data };
         const hovered = hoveredIdRef.current;
-        if (hovered) {
-          if (graph.hasExtremity(edge, hovered)) {
-            res.color = tones[0];
-            res.zIndex = 2;
+        if (hovered && graph.hasNode(hovered)) {
+          const srcDist = hoveredDistancesRef.current.get(graph.source(edge));
+          const tgtDist = hoveredDistancesRef.current.get(graph.target(edge));
+          if (srcDist !== undefined && tgtDist !== undefined) {
+            const tier = Math.max(srcDist, tgtDist);
+            const baseSize = data.size ?? 1;
+            if (tier === 1) {
+              res.color = tones[0];
+              res.size = baseSize * 1.45;
+              res.opacity = 1;
+              res.zIndex = 3;
+              res.depth = "topEdges";
+            } else if (tier === 2) {
+              res.color = tones[1];
+              res.size = baseSize * 1.2;
+              res.opacity = 0.78;
+              res.zIndex = 2;
+              res.depth = "topEdges";
+            } else {
+              res.color = tones[2];
+              res.size = baseSize * 1.05;
+              res.opacity = Math.max(0.28, 0.58 - (tier - 3) * 0.08);
+              res.zIndex = 1;
+              res.depth = "topEdges";
+            }
           } else {
-            res.color = "rgba(128, 130, 134, 0.05)";
+            res.color = "rgb(128, 130, 134)";
+            res.opacity = 0.05;
+            res.zIndex = 0;
+            res.depth = "edges";
           }
         }
         return res;
@@ -736,7 +813,13 @@ export function GraphView({
 
     renderer.on("enterNode", ({ node }) => {
       hoveredIdRef.current = node;
-      hoveredNeighborsRef.current = new Set(graph.neighbors(node));
+      const distances = computeComponentDistances(graph, node);
+      hoveredDistancesRef.current = distances;
+      let direct = 0;
+      for (const d of distances.values()) {
+        if (d === 1) direct++;
+      }
+      setHoveredStats({ direct, component: distances.size });
       const raw = graph.getNodeAttribute(node, "raw") as GraphNode | undefined;
       const rawProj = graph.getNodeAttribute(node, "rawProject") as
         | ProjectNode
@@ -749,7 +832,8 @@ export function GraphView({
 
     renderer.on("leaveNode", () => {
       hoveredIdRef.current = null;
-      hoveredNeighborsRef.current = new Set();
+      hoveredDistancesRef.current = new Map();
+      setHoveredStats(null);
       setHoveredNode(null);
       setHoveredProject(null);
       container.style.cursor = "default";
@@ -792,6 +876,11 @@ export function GraphView({
       if (physicsRaf !== null) {
         cancelAnimationFrame(physicsRaf);
       }
+      hoveredIdRef.current = null;
+      hoveredDistancesRef.current = new Map();
+      setHoveredStats(null);
+      setHoveredNode(null);
+      setHoveredProject(null);
       renderer.kill();
       sigmaRef.current = null;
       graphRef.current = null;
@@ -1189,6 +1278,12 @@ export function GraphView({
                 return accLabel ? <span className="badge">{accLabel}</span> : null;
               })()}
               <span>{hoveredNode.message_count} сообщ.</span>
+              {hoveredStats && hoveredStats.direct > 0 && (
+                <span>{hoveredStats.direct} связ.</span>
+              )}
+              {hoveredStats && hoveredStats.component > hoveredStats.direct + 1 && (
+                <span>{hoveredStats.component} в графе</span>
+              )}
               {hoveredNode.cluster_label && (
                 <span className="badge">{hoveredNode.cluster_label}</span>
               )}

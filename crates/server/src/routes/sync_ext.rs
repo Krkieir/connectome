@@ -10,7 +10,8 @@ use axum::http::StatusCode;
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
     GoogleAccountRecord, GoogleAccountsStore,
-    PerplexitySyncClient, is_sync_history_complete, load_deepseek_session_file, load_perplexity_session_file,
+    PerplexitySyncClient, download_deepseek_doc_attachments, download_perplexity_doc_attachments,
+    is_sync_history_complete, load_deepseek_session_file, load_perplexity_session_file,
     next_new_account_id_and_label, remove_deepseek_session_file, remove_perplexity_session_file,
     save_chatgpt_session_file, save_deepseek_session_file, save_perplexity_session_file,
     set_sync_history_complete, update_account_label_if_default, update_chatgpt_session_identity,
@@ -241,7 +242,11 @@ pub async fn run_deepseek_sync_task(
         }
     }
 
-    let store_chk = store.clone();
+    let existing_markers = if full_resync {
+        std::collections::HashMap::new()
+    } else {
+        db.get_chat_sync_markers().unwrap_or_default()
+    };
     let history_source = format!("deepseek:{account_label}");
     let early_stop_allowed =
         !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
@@ -253,13 +258,16 @@ pub async fn run_deepseek_sync_task(
             }
             let mut stop = false;
             for item in page {
-                let existing = store_chk
-                    .read_chat(&format!("deepseek_{}", item.external_id))
-                    .ok()
-                    .flatten();
-                let is_known = existing.is_some();
-                let is_changed = existing
-                    .is_some_and(|ex| item.updated_at.is_some_and(|u| ex.updated_at < u));
+                let chat_id = format!("deepseek_{}", item.external_id);
+                let marker = existing_markers.get(&chat_id);
+                let is_known = marker.is_some();
+                let is_changed = marker.is_some_and(|m| {
+                    item.updated_at.is_some_and(|u| {
+                        chrono::DateTime::parse_from_rfc3339(&m.updated_at)
+                            .ok()
+                            .is_none_or(|loc| loc.with_timezone(&chrono::Utc) < u)
+                    })
+                });
                 if early.observe(is_known, is_changed) {
                     stop = true;
                     break;
@@ -277,69 +285,139 @@ pub async fn run_deepseek_sync_task(
     let mut updated = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
+    let mut media_downloaded = 0usize;
     let mut last_error: Option<String> = None;
     let mut changed_ids = Vec::new();
 
-    for (idx, item) in summaries.iter().enumerate() {
+    // Fast O(1) filter against SQLite sync markers before spawning network fetches.
+    let mut to_fetch = Vec::new();
+    for item in &summaries {
+        let chat_id = format!("deepseek_{}", item.external_id);
+        if !full_resync
+            && let Some(marker) = existing_markers.get(&chat_id)
+            && item.updated_at.is_some_and(|u| {
+                chrono::DateTime::parse_from_rfc3339(&marker.updated_at)
+                    .ok()
+                    .is_some_and(|loc| loc.with_timezone(&chrono::Utc) >= u)
+            })
+        {
+            skipped += 1;
+            continue;
+        }
+        to_fetch.push(item.clone());
+    }
+
+    const DS_CONCURRENCY: usize = 4;
+    let mut processed = skipped;
+    let mut fatal_abort = false;
+    let mut iter = to_fetch.into_iter();
+    let mut join_set = tokio::task::JoinSet::new();
+
+    let spawn_ds = |set: &mut tokio::task::JoinSet<_>, item: connectome_core::DeepSeekChatSummary| {
+        let client_c = client.clone();
+        let store_c = store.clone();
+        let label_c = account_label.clone();
+        set.spawn(async move {
+            let chat_id = format!("deepseek_{}", item.external_id);
+            let existing = store_c.read_chat(&chat_id).ok().flatten();
+            if !full_resync
+                && let Some(ref ex) = existing
+                && item.updated_at.is_some_and(|u| ex.updated_at >= u)
+            {
+                return Ok::<(String, String, bool, bool, usize), (String, String, bool)>((
+                    chat_id,
+                    item.title,
+                    false,
+                    true,
+                    0,
+                ));
+            }
+            let mut doc = client_c.fetch_chat(&item.external_id).await.map_err(|e| {
+                let msg = e.to_string();
+                let fatal = msg.contains("HTTP 401")
+                    || msg.contains("HTTP 403")
+                    || msg.to_ascii_lowercase().contains("captcha");
+                (item.title.clone(), msg, fatal)
+            })?;
+            doc.metadata["account_id"] = serde_json::json!("deepseek_default");
+            doc.metadata["account_label"] = serde_json::json!(&label_c);
+            let dl_count =
+                download_deepseek_doc_attachments(&store_c, &client_c, &mut doc, existing.as_ref())
+                    .await;
+            let _ = doc.refresh_content_hash();
+            if let Some(ref ex) = existing
+                && ex.content_hash == doc.content_hash
+            {
+                return Ok((chat_id, item.title, false, true, dl_count));
+            }
+            store_c
+                .write_chat(&doc)
+                .map_err(|e| (item.title.clone(), e.to_string(), false))?;
+            Ok((doc.id, item.title, true, existing.is_some(), dl_count))
+        });
+    };
+
+    for _ in 0..DS_CONCURRENCY {
         if state.sync_cancel.load(Ordering::Relaxed) {
             break;
         }
+        let Some(item) = iter.next() else { break };
+        spawn_ds(&mut join_set, item);
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        processed += 1;
+        let mut last_title = None;
+        match res {
+            Ok(Ok((doc_id, title, wrote, existed, dl_count))) => {
+                media_downloaded += dl_count;
+                last_title = Some(title);
+                if wrote {
+                    if existed {
+                        updated += 1;
+                    } else {
+                        imported += 1;
+                    }
+                    changed_ids.push(doc_id);
+                } else {
+                    skipped += 1;
+                }
+            }
+            Ok(Err((title, msg, fatal))) => {
+                errors += 1;
+                last_title = Some(title);
+                last_error = Some(msg);
+                if fatal {
+                    fatal_abort = true;
+                }
+            }
+            Err(je) => {
+                errors += 1;
+                last_error = Some(je.to_string());
+            }
+        }
         let prog = GeminiSyncProgress {
             phase: "syncing".to_string(),
-            current: idx + 1,
+            current: processed.min(total),
             total,
             imported,
             updated,
             skipped,
             errors,
-            chat_title: Some(item.title.clone()),
+            media_downloaded,
+            chat_title: last_title,
+            last_error: last_error.clone(),
             provider: Some("deepseek".to_string()),
             ..Default::default()
         };
         *state.last_sync_progress.write().await = Some(prog.clone());
         let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
-
-        let chat_id = format!("deepseek_{}", item.external_id);
-        let existing = store.read_chat(&chat_id).ok().flatten();
-        if !full_resync
-            && let Some(ref ex) = existing
-            && item.updated_at.is_some_and(|u| ex.updated_at >= u)
-        {
-            skipped += 1;
-            continue;
+        if fatal_abort || state.sync_cancel.load(Ordering::Relaxed) {
+            join_set.abort_all();
+            break;
         }
-
-        match client.fetch_chat(&item.external_id).await {
-            Ok(mut doc) => {
-                doc.metadata["account_id"] = serde_json::json!("deepseek_default");
-                doc.metadata["account_label"] = serde_json::json!(&account_label);
-                if let Some(ref ex) = existing
-                    && ex.content_hash == doc.content_hash
-                {
-                    skipped += 1;
-                    continue;
-                }
-                if let Err(e) = store.write_chat(&doc) {
-                    errors += 1;
-                    last_error = Some(e.to_string());
-                    continue;
-                }
-                if existing.is_some() {
-                    updated += 1;
-                } else {
-                    imported += 1;
-                }
-                changed_ids.push(doc.id);
-            }
-            Err(e) => {
-                errors += 1;
-                let msg = e.to_string();
-                let fatal = msg.contains("HTTP 401") || msg.contains("HTTP 403") || msg.to_ascii_lowercase().contains("captcha");
-                last_error = Some(msg);
-                if fatal {
-                    break;
-                }
-            }
+        if let Some(item) = iter.next() {
+            spawn_ds(&mut join_set, item);
         }
     }
 
@@ -347,7 +425,7 @@ pub async fn run_deepseek_sync_task(
         set_sync_history_complete(cache_dir, store.root(), &history_source, true);
     }
 
-    finish_provider_sync(state, db, store, "deepseek", total, imported, updated, skipped, errors, last_error, changed_ids).await
+    finish_provider_sync(state, db, store, "deepseek", total, imported, updated, skipped, errors, media_downloaded, last_error, changed_ids).await
 }
 
 // ---------- Perplexity ----------
@@ -475,7 +553,11 @@ pub async fn run_perplexity_sync_task(
         }
     }
 
-    let store_chk = store.clone();
+    let existing_markers = if full_resync {
+        std::collections::HashMap::new()
+    } else {
+        db.get_chat_sync_markers().unwrap_or_default()
+    };
     let history_source = format!("perplexity:{account_label}");
     let early_stop_allowed =
         !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
@@ -487,13 +569,16 @@ pub async fn run_perplexity_sync_task(
             }
             let mut stop = false;
             for item in page {
-                let existing = store_chk
-                    .read_chat(&format!("perplexity_{}", item.slug))
-                    .ok()
-                    .flatten();
-                let is_known = existing.is_some();
-                let is_changed = existing
-                    .is_some_and(|ex| item.updated_at.is_some_and(|u| ex.updated_at < u));
+                let chat_id = format!("perplexity_{}", item.slug);
+                let marker = existing_markers.get(&chat_id);
+                let is_known = marker.is_some();
+                let is_changed = marker.is_some_and(|m| {
+                    item.updated_at.is_some_and(|u| {
+                        chrono::DateTime::parse_from_rfc3339(&m.updated_at)
+                            .ok()
+                            .is_none_or(|loc| loc.with_timezone(&chrono::Utc) < u)
+                    })
+                });
                 if early.observe(is_known, is_changed) {
                     stop = true;
                     break;
@@ -511,73 +596,145 @@ pub async fn run_perplexity_sync_task(
     let mut updated = 0usize;
     let mut skipped = 0usize;
     let mut errors = 0usize;
+    let mut media_downloaded = 0usize;
     let mut last_error: Option<String> = None;
     let mut changed_ids = Vec::new();
 
-    for (idx, item) in summaries.iter().enumerate() {
-        if state.sync_cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let prog = GeminiSyncProgress {
-            phase: "syncing".to_string(),
-            current: idx + 1,
-            total,
-            imported,
-            updated,
-            skipped,
-            errors,
-            chat_title: Some(item.title.clone()),
-            provider: Some("perplexity".to_string()),
-            ..Default::default()
-        };
-        *state.last_sync_progress.write().await = Some(prog.clone());
-        let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
-
+    // Fast O(1) filter against SQLite sync markers before spawning network fetches.
+    let mut to_fetch = Vec::new();
+    for item in &summaries {
         let chat_id = format!("perplexity_{}", item.slug);
-        let existing = store.read_chat(&chat_id).ok().flatten();
         if !full_resync
-            && let Some(ref ex) = existing
-            && item.updated_at.is_some_and(|u| ex.updated_at >= u)
+            && let Some(marker) = existing_markers.get(&chat_id)
+            && item.updated_at.is_some_and(|u| {
+                chrono::DateTime::parse_from_rfc3339(&marker.updated_at)
+                    .ok()
+                    .is_some_and(|loc| loc.with_timezone(&chrono::Utc) >= u)
+            })
         {
             skipped += 1;
             continue;
         }
+        to_fetch.push(item.clone());
+    }
 
-        match client.fetch_thread(&item.slug).await {
-            Ok(mut doc) => {
-                doc.metadata["account_id"] = serde_json::json!("perplexity_default");
-                doc.metadata["account_label"] = serde_json::json!(&account_label);
-                if let Some(ref ex) = existing
-                    && ex.content_hash == doc.content_hash
-                {
-                    skipped += 1;
-                    continue;
-                }
-                if let Err(e) = store.write_chat(&doc) {
-                    errors += 1;
-                    last_error = Some(e.to_string());
-                    continue;
-                }
-                if existing.is_some() {
-                    updated += 1;
-                } else {
-                    imported += 1;
-                }
-                changed_ids.push(doc.id);
+    const PX_CONCURRENCY: usize = 4;
+    let mut processed = skipped;
+    let mut fatal_abort = false;
+    let mut iter = to_fetch.into_iter();
+    let mut join_set = tokio::task::JoinSet::new();
+
+    let spawn_px = |set: &mut tokio::task::JoinSet<_>, item: connectome_core::PerplexityThreadSummary| {
+        let client_c = client.clone();
+        let store_c = store.clone();
+        let label_c = account_label.clone();
+        set.spawn(async move {
+            let chat_id = format!("perplexity_{}", item.slug);
+            let existing = store_c.read_chat(&chat_id).ok().flatten();
+            if !full_resync
+                && let Some(ref ex) = existing
+                && item.updated_at.is_some_and(|u| ex.updated_at >= u)
+            {
+                return Ok::<(String, String, bool, bool, usize), (String, String, bool)>((
+                    chat_id,
+                    item.title,
+                    false,
+                    true,
+                    0,
+                ));
             }
-            Err(e) => {
-                errors += 1;
+            let mut doc = client_c.fetch_thread(&item.slug).await.map_err(|e| {
                 let msg = e.to_string();
                 let lower = msg.to_ascii_lowercase();
                 let fatal = msg.contains("HTTP 401")
                     || msg.contains("HTTP 403")
                     || lower.contains("cloudflare")
                     || lower.contains("captcha");
-                last_error = Some(msg);
-                if fatal {
-                    break;
+                (item.title.clone(), msg, fatal)
+            })?;
+            doc.metadata["account_id"] = serde_json::json!("perplexity_default");
+            doc.metadata["account_label"] = serde_json::json!(&label_c);
+            let dl_count = download_perplexity_doc_attachments(
+                &store_c,
+                &client_c,
+                &mut doc,
+                existing.as_ref(),
+            )
+            .await;
+            let _ = doc.refresh_content_hash();
+            if let Some(ref ex) = existing
+                && ex.content_hash == doc.content_hash
+            {
+                return Ok((chat_id, item.title, false, true, dl_count));
+            }
+            store_c
+                .write_chat(&doc)
+                .map_err(|e| (item.title.clone(), e.to_string(), false))?;
+            Ok((doc.id, item.title, true, existing.is_some(), dl_count))
+        });
+    };
+
+    for _ in 0..PX_CONCURRENCY {
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(item) = iter.next() else { break };
+        spawn_px(&mut join_set, item);
+    }
+
+    while let Some(res) = join_set.join_next().await {
+        processed += 1;
+        let mut last_title = None;
+        match res {
+            Ok(Ok((doc_id, title, wrote, existed, dl_count))) => {
+                media_downloaded += dl_count;
+                last_title = Some(title);
+                if wrote {
+                    if existed {
+                        updated += 1;
+                    } else {
+                        imported += 1;
+                    }
+                    changed_ids.push(doc_id);
+                } else {
+                    skipped += 1;
                 }
             }
+            Ok(Err((title, msg, fatal))) => {
+                errors += 1;
+                last_title = Some(title);
+                last_error = Some(msg);
+                if fatal {
+                    fatal_abort = true;
+                }
+            }
+            Err(je) => {
+                errors += 1;
+                last_error = Some(je.to_string());
+            }
+        }
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: processed.min(total),
+            total,
+            imported,
+            updated,
+            skipped,
+            errors,
+            media_downloaded,
+            chat_title: last_title,
+            last_error: last_error.clone(),
+            provider: Some("perplexity".to_string()),
+            ..Default::default()
+        };
+        *state.last_sync_progress.write().await = Some(prog.clone());
+        let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
+        if fatal_abort || state.sync_cancel.load(Ordering::Relaxed) {
+            join_set.abort_all();
+            break;
+        }
+        if let Some(item) = iter.next() {
+            spawn_px(&mut join_set, item);
         }
     }
 
@@ -585,7 +742,7 @@ pub async fn run_perplexity_sync_task(
         set_sync_history_complete(cache_dir, store.root(), &history_source, true);
     }
 
-    finish_provider_sync(state, db, store, "perplexity", total, imported, updated, skipped, errors, last_error, changed_ids).await
+    finish_provider_sync(state, db, store, "perplexity", total, imported, updated, skipped, errors, media_downloaded, last_error, changed_ids).await
 }
 
 // ---------- Server-side CDP browser login helper ----------
@@ -943,6 +1100,7 @@ async fn finish_provider_sync(
     updated: usize,
     skipped: usize,
     errors: usize,
+    media_downloaded: usize,
     last_error: Option<String>,
     changed_ids: Vec<String>,
 ) -> Result<(), String> {
@@ -976,6 +1134,7 @@ async fn finish_provider_sync(
         updated,
         skipped,
         errors,
+        media_downloaded,
         provider: Some(provider.to_string()),
         last_error,
         ..Default::default()

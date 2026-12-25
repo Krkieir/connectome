@@ -68,7 +68,7 @@ import { SearchModal } from "./components/SearchModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar, type SourceStatus } from "./components/Sidebar";
 import { SourcesModal } from "./components/SourcesModal";
-import { SyncProgressPanel } from "./components/SyncProgressPanel";
+import { clearSyncTimer, recordSyncProgress, SyncProgressPanel } from "./components/SyncProgressPanel";
 import {
   buildAccountCatalog,
   extractChatMetadataAccount,
@@ -84,6 +84,33 @@ type Section = "main" | "archive" | "gemini";
 
 /** Where the "back" button of an open chat leads. */
 type BackTarget = { kind: "archive" } | { kind: "chat"; id: string };
+
+interface LiveAiSession {
+  id: string;
+  savedChatId: string | null;
+  title: string;
+  model: string | null;
+  updatedAt: string;
+  turns: AiSessionTurn[];
+  streaming: boolean;
+  statusText: string | null;
+  batchTag: {
+    topic: string;
+    tag: string;
+    candidates: BatchTagCandidate[];
+  } | null;
+}
+
+function deriveDraftTitle(message: string): string {
+  const firstLine =
+    message
+      .split(/\r?\n/)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ?? "Новый чат";
+  const chars = [...firstLine];
+  if (chars.length > 60) return `${chars.slice(0, 57).join("")}...`;
+  return firstLine || "Новый чат";
+}
 
 const LAST_SYNC_KEY = "connectome.last-sync";
 const PANEL_KEY = "connectome.chat-panel";
@@ -160,19 +187,17 @@ export function App() {
   const [chosenOptions, setAiOptions] = useState<AiOptions>(DEFAULT_AI_OPTIONS);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [cliView, setCliView] = useState<CliAgentsView | null>(null);
-  const [replyBusy, setReplyBusy] = useState(false);
-  const [aiTurns, setAiTurns] = useState<AiSessionTurn[]>([]);
-  const [aiSessionChatId, setAiSessionChatId] = useState<string | null>(null);
-  const [aiStreaming, setAiStreaming] = useState(false);
-  const [aiStatusText, setAiStatusText] = useState<string | null>(null);
-  const [aiBatchTag, setAiBatchTag] = useState<{
-    topic: string;
-    tag: string;
-    candidates: BatchTagCandidate[];
-  } | null>(null);
-  /** Changes when the conversation is left, so that a late answer does not come back to it. */
-  const aiRun = useRef(0);
+  const [replyBusyChatIds, setReplyBusyChatIds] = useState<Record<string, boolean>>({});
+  const [aiSessions, setAiSessions] = useState<LiveAiSession[]>([]);
+  const [activeAiSessionId, setActiveAiSessionId] = useState<string | null>(null);
+  const aiSessionSeq = useRef(0);
+  const aiSessionsRef = useRef<LiveAiSession[]>([]);
+  const chatsRef = useRef<ChatSummaryItem[]>([]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    chatsRef.current = chats;
+  }, [chats]);
 
   // Embedded Gemini
   const [geminiRequest, setGeminiRequest] = useState<GeminiPaneRequest>({});
@@ -308,6 +333,10 @@ export function App() {
     );
     keep(
       client.onSyncProgress((p) => {
+        recordSyncProgress(p, "global");
+        if (p.provider) {
+          recordSyncProgress(p, p.provider);
+        }
         setSyncProgress(p);
         setSyncing(!isFinalPhase(p.phase));
         if (!isFinalPhase(p.phase)) return;
@@ -397,13 +426,35 @@ export function App() {
 
   // ---------- Navigation ----------
 
-  const resetAiSession = useCallback(() => {
-    aiRun.current += 1;
-    setAiTurns([]);
-    setAiSessionChatId(null);
-    setAiBatchTag(null);
-    setAiStreaming(false);
-    setAiStatusText(null);
+  const pruneSavedSessions = useCallback((keepSessionId: string | null = null) => {
+    const saved = new Set(chatsRef.current.map((c) => c.chat_id));
+    setAiSessions((prev) => {
+      const next = prev.filter(
+        (s) => s.id === keepSessionId || s.streaming || !s.savedChatId || !saved.has(s.savedChatId),
+      );
+      aiSessionsRef.current = next;
+      return next.length === prev.length ? prev : next;
+    });
+  }, []);
+
+  const updateAiSession = useCallback(
+    (sessionId: string, updater: (session: LiveAiSession) => LiveAiSession) => {
+      setAiSessions((prev) => {
+        const next = prev.map((s) => (s.id === sessionId ? updater(s) : s));
+        aiSessionsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const removeAiSession = useCallback((sessionId: string) => {
+    setAiSessions((prev) => {
+      const next = prev.filter((s) => s.id !== sessionId);
+      aiSessionsRef.current = next;
+      return next;
+    });
+    setActiveAiSessionId((cur) => (cur === sessionId ? null : cur));
   }, []);
 
   const goHome = useCallback(() => {
@@ -414,33 +465,58 @@ export function App() {
     setCurrentBranchLeafId(null);
     setBackTo(null);
     setComposerText("");
-    resetAiSession();
+    setActiveAiSessionId(null);
+    pruneSavedSessions(null);
     setEditedProjectId(null);
     setMobileSidebarOpen(false);
-  }, [resetAiSession]);
+  }, [pruneSavedSessions]);
 
   const openChat = useCallback(
     async (chatId: string, back: BackTarget | null = null) => {
+      const live = aiSessionsRef.current.find(
+        (s) => s.id === chatId || s.savedChatId === chatId,
+      );
+      const isPersisted =
+        live?.savedChatId != null && chatsRef.current.some((c) => c.chat_id === live.savedChatId);
+      if (live && (live.streaming || !isPersisted)) {
+        openSeq.current += 1;
+        setMobileSidebarOpen(false);
+        setSelectedChatId(null);
+        setActiveChatData(null);
+        setCurrentBranchLeafId(null);
+        setBackTo(back);
+        setSection("main");
+        setEditedProjectId(null);
+        setComposerText("");
+        setActiveAiSessionId(live.id);
+        pruneSavedSessions(live.id);
+        setErrorMsg(null);
+        return;
+      }
+
       const seq = ++openSeq.current;
       setMobileSidebarOpen(false);
+      const targetId = live?.savedChatId ?? chatId;
       try {
-        const data = await client.getChat(chatId);
+        const data = await client.getChat(targetId);
         if (seq !== openSeq.current) return;
-        setSelectedChatId(chatId);
+        if (live) removeAiSession(live.id);
+        setSelectedChatId(targetId);
         setActiveChatData((prev) => {
-          if (prev?.chat.id !== chatId) setComposerText("");
+          if (prev?.chat.id !== targetId) setComposerText("");
           return data;
         });
         setBackTo(back);
         setSection("main");
         setEditedProjectId(null);
-        resetAiSession();
+        setActiveAiSessionId(null);
+        pruneSavedSessions(null);
         setErrorMsg(null);
       } catch (err) {
         if (seq === openSeq.current) setErrorMsg(errorText(err));
       }
     },
-    [client, resetAiSession],
+    [client, pruneSavedSessions, removeAiSession],
   );
 
   const openArchive = useCallback(
@@ -505,14 +581,16 @@ export function App() {
 
   const replyInChat = async () => {
     const text = composerText.trim();
-    if (!text || !activeChatData || replyBusy || !agentReady()) return;
+    if (!text || !activeChatData || !agentReady()) return;
     const { chat } = activeChatData;
+    const targetChatId = chat.id;
+    if (replyBusyChatIds[targetChatId]) return;
     const seq = openSeq.current;
     const forked =
       typeof chat.metadata === "object" &&
       chat.metadata !== null &&
       "forked_from" in chat.metadata;
-    setReplyBusy(true);
+    setReplyBusyChatIds((prev) => ({ ...prev, [targetChatId]: true }));
     notify(`${cliAgent?.label ?? "AI"} отвечает…`);
     try {
       let answeredIn: string;
@@ -561,35 +639,70 @@ export function App() {
     } catch (err) {
       setErrorMsg(errorText(err));
     } finally {
-      setReplyBusy(false);
+      setReplyBusyChatIds((prev) => {
+        if (!prev[targetChatId]) return prev;
+        const next = { ...prev };
+        delete next[targetChatId];
+        return next;
+      });
     }
   };
 
   /** `fresh` starts a new conversation about the archive instead of continuing the open one. */
   const askArchive = async (question: string, fresh: boolean) => {
     const text = question.trim();
-    if (!text || (!fresh && aiStreaming)) return;
+    if (!text) return;
     if (backend === "gemini") {
       await askGemini(text);
       return;
     }
-    if (fresh) goHome();
-    if (!agentReady()) return;
-    const run = fresh ? aiRun.current : ++aiRun.current;
-    const current = () => run === aiRun.current;
-    const turns = fresh ? [] : aiTurns;
-    const sessionChatId = fresh ? null : aiSessionChatId;
 
-    if (!cliAgent && aiOptions.mode === "batch_tag") {
-      const tag = aiOptions.targetTag.trim();
-      if (!tag) {
-        notify("Укажите в параметрах ответа, какой тег поставить");
-        return;
+    const existing = fresh
+      ? null
+      : (aiSessionsRef.current.find((s) => s.id === activeAiSessionId) ?? null);
+    if (!fresh && (!existing || existing.streaming)) return;
+    if (!agentReady()) return;
+
+    const nowIso = new Date().toISOString();
+    const isBatchTag = !cliAgent && aiOptions.mode === "batch_tag";
+    if (isBatchTag && !aiOptions.targetTag.trim()) {
+      notify("Укажите в параметрах ответа, какой тег поставить");
+      return;
+    }
+
+    const sessionId = existing ? existing.id : `pending_${Date.now()}_${++aiSessionSeq.current}`;
+    const turns = existing ? existing.turns : [];
+    const sessionChatId = existing ? existing.savedChatId : null;
+
+    if (fresh) goHome();
+
+    const ensureSession = (next: LiveAiSession) => {
+      if (existing) {
+        updateAiSession(sessionId, () => next);
+      } else {
+        setAiSessions((prev) => {
+          const updated = [next, ...prev];
+          aiSessionsRef.current = updated;
+          return updated;
+        });
       }
-      setAiStreaming(true);
-      setAiTurns([]);
-      setAiBatchTag({ topic: text, tag, candidates: [] });
+      setActiveAiSessionId(sessionId);
       setComposerText("");
+    };
+
+    if (isBatchTag) {
+      const tag = aiOptions.targetTag.trim();
+      ensureSession({
+        id: sessionId,
+        savedChatId: sessionChatId,
+        title: existing?.title ?? deriveDraftTitle(text),
+        model: model?.model ?? null,
+        updatedAt: nowIso,
+        turns: [],
+        streaming: true,
+        statusText: null,
+        batchTag: { topic: text, tag, candidates: [] },
+      });
       try {
         const candidates = await client.aiBatchTagPreview({
           topic: text,
@@ -597,14 +710,15 @@ export function App() {
           max_candidates: 50,
           model,
         });
-        if (current()) setAiBatchTag({ topic: text, tag, candidates });
+        updateAiSession(sessionId, (s) => ({
+          ...s,
+          batchTag: { topic: text, tag, candidates },
+          streaming: false,
+        }));
       } catch (err) {
-        if (current()) {
-          setErrorMsg(errorText(err));
-          setAiBatchTag(null);
-        }
-      } finally {
-        if (current()) setAiStreaming(false);
+        setErrorMsg(errorText(err));
+        if (turns.length === 0) removeAiSession(sessionId);
+        else updateAiSession(sessionId, (s) => ({ ...s, batchTag: null, streaming: false }));
       }
       return;
     }
@@ -613,22 +727,31 @@ export function App() {
       ? { type: "filtered", tags: [aiOptions.scopeTag] }
       : { type: "all" };
     const history = turns.map((t) => ({ role: t.role, content: t.content }));
-    const answerId = `a_${Date.now()}`;
+    const answerId = `a_${Date.now()}_${aiSessionSeq.current}`;
     const updateAnswer = (change: (turn: AiSessionTurn) => AiSessionTurn) => {
-      if (current()) setAiTurns((prev) => prev.map((t) => (t.id === answerId ? change(t) : t)));
+      updateAiSession(sessionId, (s) => ({
+        ...s,
+        turns: s.turns.map((t) => (t.id === answerId ? change(t) : t)),
+      }));
     };
     const onDelta = (delta: string) =>
       updateAnswer((t) => ({ ...t, content: t.content + delta }));
 
-    setAiBatchTag(null);
-    setAiStatusText(cliAgent ? `${cliAgent.label} отвечает…` : null);
-    setAiTurns([
-      ...turns,
-      { id: `u_${Date.now()}`, role: "user", content: text },
-      { id: answerId, role: "assistant", content: "" },
-    ]);
-    setComposerText("");
-    setAiStreaming(true);
+    ensureSession({
+      id: sessionId,
+      savedChatId: sessionChatId,
+      title: existing?.title ?? deriveDraftTitle(text),
+      model: cliAgent ? cliAgent.label : (model?.model ?? null),
+      updatedAt: nowIso,
+      turns: [
+        ...turns,
+        { id: `u_${Date.now()}_${aiSessionSeq.current}`, role: "user", content: text },
+        { id: answerId, role: "assistant", content: "" },
+      ],
+      streaming: true,
+      statusText: cliAgent ? `${cliAgent.label} отвечает…` : null,
+      batchTag: null,
+    });
 
     try {
       let savedChatId: string | null | undefined;
@@ -656,22 +779,25 @@ export function App() {
             model,
           },
           onDelta,
-          (status) => current() && setAiStatusText(status),
+          (status) => updateAiSession(sessionId, (s) => ({ ...s, statusText: status })),
         );
-        updateAnswer((t) => ({
-          ...t,
-          content: res.answer,
-          citations: res.citations,
-          model: res.model,
+        updateAiSession(sessionId, (s) => ({
+          ...s,
+          turns: s.turns.map((t) =>
+            t.id === answerId
+              ? { ...t, content: res.answer, citations: res.citations, model: res.model }
+              : t,
+          ),
+          batchTag:
+            res.kind === "batch_tag_preview" && res.batch_tag_name
+              ? {
+                  topic: res.batch_tag_topic ?? text,
+                  tag: res.batch_tag_name,
+                  candidates: res.batch_tag_candidates,
+                }
+              : s.batchTag,
         }));
         savedChatId = res.saved_chat_id;
-        if (current() && res.kind === "batch_tag_preview" && res.batch_tag_name) {
-          setAiBatchTag({
-            topic: res.batch_tag_topic ?? text,
-            tag: res.batch_tag_name,
-            candidates: res.batch_tag_candidates,
-          });
-        }
       } else {
         const res =
           aiOptions.mode === "rag"
@@ -707,15 +833,24 @@ export function App() {
         }));
         savedChatId = res.saved_chat_id;
       }
-      if (current() && savedChatId) setAiSessionChatId(savedChatId);
+      updateAiSession(sessionId, (s) => ({
+        ...s,
+        savedChatId: savedChatId ?? s.savedChatId,
+        streaming: false,
+        statusText: null,
+      }));
       void refreshLists();
     } catch (err) {
-      updateAnswer((t) => ({ ...t, content: `Не удалось получить ответ. ${errorText(err)}` }));
-    } finally {
-      if (current()) {
-        setAiStreaming(false);
-        setAiStatusText(null);
-      }
+      updateAiSession(sessionId, (s) => ({
+        ...s,
+        turns: s.turns.map((t) =>
+          t.id === answerId
+            ? { ...t, content: `Не удалось получить ответ. ${errorText(err)}` }
+            : t,
+        ),
+        streaming: false,
+        statusText: null,
+      }));
     }
   };
 
@@ -876,6 +1011,7 @@ export function App() {
       return;
     }
     setErrorMsg(null);
+    clearSyncTimer("global");
     setSyncProgress(null);
     setSyncingAll(true);
     try {
@@ -1023,9 +1159,9 @@ export function App() {
       const draft = composerText.trim();
       if (chat) {
         await (geminiChatId(chat) ? continueInGemini(chat) : newGeminiChatWithContext(chat, draft));
-      } else if (aiSessionChatId) {
+      } else if (activeAiSession?.savedChatId) {
         try {
-          await newGeminiChatWithContext((await client.getChat(aiSessionChatId)).chat, draft);
+          await newGeminiChatWithContext((await client.getChat(activeAiSession.savedChatId)).chat, draft);
         } catch (err) {
           setErrorMsg(errorText(err));
         }
@@ -1063,8 +1199,54 @@ export function App() {
   // ---------- Derived state ----------
 
   const chat = section === "main" ? (activeChatData?.chat ?? null) : null;
-  const inAiSession = aiTurns.length > 0 || aiBatchTag !== null || aiStreaming;
+  const activeAiSession = useMemo(
+    () => (activeAiSessionId ? (aiSessions.find((s) => s.id === activeAiSessionId) ?? null) : null),
+    [aiSessions, activeAiSessionId],
+  );
+  const inAiSession = section === "main" && !chat && activeAiSession !== null;
   const isHome = section === "main" && !chat && !inAiSession;
+  const replyBusy = chat ? Boolean(replyBusyChatIds[chat.id]) : false;
+
+  const savedChatIdSet = useMemo(() => new Set(chats.map((c) => c.chat_id)), [chats]);
+  const sidebarChats = useMemo(() => {
+    const pending: ChatSummaryItem[] = aiSessions
+      .filter((s) => !s.savedChatId || !savedChatIdSet.has(s.savedChatId))
+      .map((s) => ({
+        chat_id: s.id,
+        external_id: s.id,
+        provider: "connectome",
+        title: s.title,
+        custom_title: null,
+        model: s.model,
+        updated_at: s.updatedAt,
+        message_count: s.turns.filter((t) => t.content.trim().length > 0).length,
+        attachment_count: 0,
+        widget_count: 0,
+        is_pinned: false,
+        tags: [],
+      }));
+    return pending.length > 0 ? [...pending, ...chats] : chats;
+  }, [aiSessions, chats, savedChatIdSet]);
+
+  const busyChatIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of aiSessions) {
+      if (!s.streaming) continue;
+      ids.add(s.savedChatId && savedChatIdSet.has(s.savedChatId) ? s.savedChatId : s.id);
+    }
+    for (const [id, busy] of Object.entries(replyBusyChatIds)) {
+      if (busy) ids.add(id);
+    }
+    return ids;
+  }, [aiSessions, savedChatIdSet, replyBusyChatIds]);
+
+  const activeSidebarChatId = chat
+    ? chat.id
+    : activeAiSession
+      ? activeAiSession.savedChatId && savedChatIdSet.has(activeAiSession.savedChatId)
+        ? activeAiSession.savedChatId
+        : activeAiSession.id
+      : null;
   const activeSummary = chats.find((c) => c.chat_id === chat?.id) ?? null;
   const isPinned = activeSummary?.is_pinned ?? false;
   const annotation = activeChatData?.annotation ?? null;
@@ -1118,9 +1300,9 @@ export function App() {
           : ""
         : chat
           ? (annotation?.custom_title ?? chat.title)
-          : isHome
-            ? ""
-            : "Ответ по архиву";
+          : activeAiSession
+            ? activeAiSession.title
+            : "";
 
   const subtitle =
     section === "gemini"
@@ -1175,12 +1357,13 @@ export function App() {
       )}
 
       <Sidebar
-        section={section === "archive" ? "archive" : chat ? "chat" : "home"}
+        section={section === "archive" ? "archive" : activeSidebarChatId ? "chat" : "home"}
         collapsed={sidebarCollapsed && !mobileSidebarOpen}
         mobileOpen={mobileSidebarOpen}
-        chats={chats}
+        chats={sidebarChats}
         projects={projects}
-        selectedChatId={selectedChatId}
+        selectedChatId={activeSidebarChatId}
+        busyChatIds={busyChatIds}
         selectedProjectId={archiveFilter.project || null}
         status={sourceStatus}
         onToggleCollapsed={() => {
@@ -1460,9 +1643,13 @@ export function App() {
           <div className="gem-sync-toast">
             <SyncProgressPanel
               compact
+              scope="global"
               progress={syncProgress}
               syncing={false}
-              onDismiss={() => setSyncProgress(null)}
+              onDismiss={() => {
+                clearSyncTimer("global");
+                setSyncProgress(null);
+              }}
               onOpenSettings={() => setShowSources(true)}
             />
           </div>
@@ -1523,6 +1710,7 @@ export function App() {
             <div className={`ct-chat ${continuedHere ? "ct-under-gemini" : ""}`}>
               <div className="ct-chat-main">
                 <ChatView
+                  key={shownChat.chat.id}
                   chat={shownChat.chat}
                   widgetUrls={shownChat.widget_urls}
                   client={client}
@@ -1567,17 +1755,20 @@ export function App() {
                 />
               )}
             </div>
-          ) : inAiSession ? (
+          ) : inAiSession && activeAiSession ? (
             <>
               <AiHomeSessionView
                 client={client}
-                turns={aiTurns}
-                streaming={aiStreaming}
-                statusText={aiStatusText}
-                batchTag={aiBatchTag}
+                turns={activeAiSession.turns}
+                streaming={activeAiSession.streaming}
+                statusText={activeAiSession.statusText}
+                batchTag={activeAiSession.batchTag}
                 onBatchTagApplied={() => void refreshLists()}
                 onOpenChat={(id) =>
-                  void openChat(id, aiSessionChatId ? { kind: "chat", id: aiSessionChatId } : null)
+                  void openChat(id, {
+                    kind: "chat",
+                    id: activeAiSession.savedChatId ?? activeAiSession.id,
+                  })
                 }
               />
               <Composer
@@ -1586,7 +1777,7 @@ export function App() {
                 inputRef={composerRef}
                 value={composerText}
                 onValueChange={setComposerText}
-                busy={aiStreaming}
+                busy={activeAiSession.streaming}
                 placeholder="Уточните или спросите ещё…"
                 onSubmit={() => void askArchive(composerText, false)}
               />
@@ -1635,7 +1826,10 @@ export function App() {
           onAutoSyncUpdated={setAutoSync}
           onSyncAll={() => void syncAll()}
           onCancelSync={cancelSync}
-          onDismissProgress={() => setSyncProgress(null)}
+          onDismissProgress={() => {
+            clearSyncTimer("global");
+            setSyncProgress(null);
+          }}
           onChanged={() => {
             void refreshLists();
             void refreshSources();

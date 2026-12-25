@@ -235,10 +235,22 @@ async function downloadChatGptAssets(
         .split(";")[0]!
         .trim();
       const preferredName = meta.file_name || ref.filename;
+      const lowerRaw = rawMime.toLowerCase();
       const mimeType =
-        !rawMime || rawMime === "application/octet-stream"
+        !lowerRaw || lowerRaw === "application/octet-stream" || lowerRaw === "binary/octet-stream"
           ? inferMimeFromBytesOrName(bytes, preferredName) ?? rawMime
           : rawMime;
+      if (mimeType === "text/html" || mimeType === "application/xhtml+xml") {
+        continue;
+      }
+      const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart().toLowerCase();
+      if (
+        head.startsWith("<!doctype html") ||
+        head.startsWith("<html") ||
+        ((mimeType.includes("xml") || head.startsWith("<?xml")) && head.includes("<error>"))
+      ) {
+        continue;
+      }
       const sha256 = sha256Hex(bytes);
       const ext = extensionFromMimeOrName(mimeType, preferredName);
       const filename = preferredName || `${ref.fileId}.${ext}`;

@@ -75,9 +75,95 @@ function formatDuration(totalSec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+interface SyncTimerState {
+  startedAt: number;
+  finishedAt: number | null;
+  phaseBase: {
+    phase: string;
+    startedAt: number;
+    startCurrent: number;
+  } | null;
+}
+
+const syncTimers = new Map<string, SyncTimerState>();
+
+function isTerminalPhase(phase: string): boolean {
+  return phase === "done" || phase === "cancelled" || phase === "error";
+}
+
+/**
+ * Persists sync run start/finish timestamps and ETA baseline outside React component state,
+ * so closing/reopening SourcesModal or unmounting SyncProgressPanel never resets the timer.
+ */
+export function recordSyncProgress(
+  progress: GeminiSyncProgress,
+  scope = "global",
+  nowMs = Date.now(),
+): SyncTimerState {
+  const phase = progress.phase || "auth";
+  const terminal = isTerminalPhase(phase);
+  const existing = syncTimers.get(scope);
+
+  if (terminal) {
+    const next: SyncTimerState = existing
+      ? {
+          startedAt: existing.startedAt,
+          finishedAt: existing.finishedAt ?? nowMs,
+          phaseBase: existing.phaseBase,
+        }
+      : {
+          startedAt: nowMs,
+          finishedAt: nowMs,
+          phaseBase: null,
+        };
+    syncTimers.set(scope, next);
+    return next;
+  }
+
+  // Starting a fresh active run (either no timer yet, or previous run already finished).
+  if (!existing || existing.finishedAt !== null) {
+    const fresh: SyncTimerState = {
+      startedAt: nowMs,
+      finishedAt: null,
+      phaseBase:
+        phase === "syncing" || phase === "myactivity"
+          ? { phase, startedAt: nowMs, startCurrent: progress.current ?? 0 }
+          : null,
+    };
+    syncTimers.set(scope, fresh);
+    return fresh;
+  }
+
+  let phaseBase = existing.phaseBase;
+  if (phase === "syncing" || phase === "myactivity") {
+    if (!phaseBase || phaseBase.phase !== phase) {
+      phaseBase = {
+        phase,
+        startedAt: nowMs,
+        startCurrent: progress.current ?? 0,
+      };
+    }
+  } else {
+    phaseBase = null;
+  }
+
+  const updated: SyncTimerState = {
+    startedAt: existing.startedAt,
+    finishedAt: null,
+    phaseBase,
+  };
+  syncTimers.set(scope, updated);
+  return updated;
+}
+
+export function clearSyncTimer(scope = "global"): void {
+  syncTimers.delete(scope);
+}
+
 export function SyncProgressPanel({
   progress,
   syncing,
+  scope = "global",
   compact = false,
   onCancel,
   onDismiss,
@@ -85,61 +171,53 @@ export function SyncProgressPanel({
 }: {
   progress: GeminiSyncProgress | null;
   syncing: boolean;
+  scope?: string;
   compact?: boolean;
   onCancel?: () => void;
   onDismiss?: () => void;
   onOpenSettings?: () => void;
 }) {
-  const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
-  const [phaseBase, setPhaseBase] = useState<{
-    phase: string;
-    startedAt: number;
-    startCurrent: number;
-  } | null>(null);
+  const [, setTick] = useState(0);
 
   const phase = progress?.phase ?? "auth";
-  const isTerminal = phase === "done" || phase === "cancelled" || phase === "error";
+  const isTerminal = isTerminalPhase(phase);
   const isActive = syncing && !isTerminal;
   const hasProgress = Boolean(progress);
 
+  // Sync module-level timer whenever progress/syncing changes.
   useEffect(() => {
-    if (isActive) {
-      const ts = Date.now();
-      setStartedAt((prev) => prev ?? ts);
-      setNow(ts);
-      const id = window.setInterval(() => setNow(Date.now()), 1000);
-      return () => window.clearInterval(id);
+    if (progress) {
+      recordSyncProgress(progress, scope);
+      setTick((t) => t + 1);
+    } else if (syncing) {
+      const existing = syncTimers.get(scope);
+      if (!existing || existing.finishedAt !== null) {
+        syncTimers.set(scope, {
+          startedAt: Date.now(),
+          finishedAt: null,
+          phaseBase: null,
+        });
+        setTick((t) => t + 1);
+      }
+    } else {
+      syncTimers.delete(scope);
     }
-    if (!hasProgress && !syncing) {
-      setStartedAt(null);
-      setPhaseBase(null);
-    }
-    return undefined;
-  }, [isActive, hasProgress, syncing]);
+  }, [progress, syncing, scope]);
 
   useEffect(() => {
-    if (!isActive) return;
-    if (phase === "auth" && (progress?.current ?? 0) === 0) {
-      setStartedAt(Date.now());
-      setPhaseBase(null);
-      return;
-    }
-    if (phase === "syncing" || phase === "myactivity") {
-      setPhaseBase((prev) => {
-        if (prev && prev.phase === phase) return prev;
-        return {
-          phase,
-          startedAt: Date.now(),
-          startCurrent: progress?.current ?? 0,
-        };
-      });
-    } else {
-      setPhaseBase(null);
-    }
-  }, [isActive, phase, progress?.current]);
+    if (!isActive) return undefined;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isActive]);
 
   if (!progress && !syncing) return null;
+
+  const timerState = syncTimers.get(scope) ?? (progress ? recordSyncProgress(progress, scope) : null);
+  const startedAt = timerState?.startedAt ?? (hasProgress || syncing ? now : null);
+  const effectiveNow = timerState?.finishedAt ?? now;
+  const phaseBase = timerState?.phaseBase ?? null;
 
   const current = progress?.current ?? 0;
   const total = progress?.total ?? 0;
@@ -150,14 +228,14 @@ export function SyncProgressPanel({
         ? Math.min(100, Math.round((current / total) * 100))
         : 0;
 
-  const elapsedSec = startedAt ? Math.max(0, (now - startedAt) / 1000) : 0;
+  const elapsedSec = startedAt !== null ? Math.max(0, (effectiveNow - startedAt) / 1000) : 0;
   const phaseProcessed =
     phaseBase && phaseBase.phase === phase
       ? Math.max(0, current - phaseBase.startCurrent)
       : 0;
   const phaseElapsed =
     phaseBase && phaseBase.phase === phase
-      ? Math.max(0, (now - phaseBase.startedAt) / 1000)
+      ? Math.max(0, (effectiveNow - phaseBase.startedAt) / 1000)
       : 0;
   const etaSec =
     isActive &&

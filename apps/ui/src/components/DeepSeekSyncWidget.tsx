@@ -267,6 +267,7 @@ export function DeepSeekSyncWidget({
 
       {progress && (
         <SyncProgressPanel
+          scope="deepseek"
           progress={progress}
           syncing={syncing}
           onCancel={() => void client.cancelDeepSeekSync()}
