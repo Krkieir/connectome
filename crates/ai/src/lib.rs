@@ -22,7 +22,8 @@ pub use config::{
 pub use error::AiError;
 pub use gateway::{
     GATEWAY_CHILD_ENV, GATEWAY_HEADER, GatewayError, McpGateway, McpGatewayConfig, McpGatewayView,
-    McpServerConfig, McpToolInfo, McpTransport,
+    McpServerConfig, McpToolInfo, McpTransport, agent_gateway_request, run_agent_gateway,
+    serve_agent_gateway,
 };
 pub use pipelines::{
     AgentRequest, AgentResponse, AgentResultKind, AskRequest, AskResponse, AskScope,

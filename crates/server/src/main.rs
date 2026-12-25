@@ -121,6 +121,14 @@ fn parse_cli() -> Result<CliArgs, String> {
 
 #[tokio::main]
 async fn main() {
+    if let Some(cache_dir) = connectome_ai::agent_gateway_request() {
+        if let Err(e) = connectome_ai::run_agent_gateway(cache_dir).await {
+            eprintln!("Agent MCP gateway error: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let cli = match parse_cli() {
         Ok(c) => c,
         Err(e) => {

@@ -50,7 +50,8 @@ pub struct McpServerConfig {
     /// Upstream tool names the user allowed. Everything else is hidden and refused.
     #[serde(default)]
     pub enabled_tools: Vec<String>,
-    /// Also offer the allowed tools to the built-in agent, which reads untrusted archived chats.
+    /// Also offer the allowed tools to agents that answer in Connectome (the built-in one and
+    /// Claude Code). They read untrusted archived chats.
     #[serde(default)]
     pub expose_to_agent: bool,
     #[serde(default = "default_timeout_sec")]
@@ -82,6 +83,13 @@ impl McpGatewayConfig {
         let json = serde_json::to_vec_pretty(self)
             .map_err(|e| GatewayError::Config(e.to_string()))?;
         write_atomic(path, &json).map_err(|e| GatewayError::Config(e.to_string()))
+    }
+
+    /// Whether agents in Connectome would get at least one external tool.
+    pub fn has_agent_tools(&self) -> bool {
+        self.servers
+            .iter()
+            .any(|s| s.enabled && s.expose_to_agent && !s.enabled_tools.is_empty())
     }
 
     pub fn validate(&self) -> Result<(), GatewayError> {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use connectome_ai::{
-    GatewayError, McpGateway, McpGatewayConfig, McpServerConfig, McpTransport,
+    GatewayError, McpGateway, McpGatewayConfig, McpServerConfig, McpTransport, serve_agent_gateway,
 };
 use connectome_core::ArchiveStore;
 use connectome_mcp::{McpContext, handle_jsonrpc_line};
@@ -174,4 +174,56 @@ async fn self_reference_does_not_recurse_over_real_stdio() {
     let tools = by_id[&1]["result"]["tools"].as_array().expect("tools");
     let external: Vec<_> = names(tools).into_iter().filter(|n| n.contains("__")).collect();
     assert_eq!(external, vec!["me__list_tags"]);
+}
+
+#[tokio::test]
+async fn agent_server_offers_only_servers_exposed_to_agents() {
+    let (hub, ext) = (temp_base("gw_agent_hub"), temp_base("gw_agent_ext"));
+    let mut open = stdio_server("open", &ext, &["get_archive_stats"]);
+    open.expose_to_agent = true;
+    save(&hub, vec![open, stdio_server("closed", &ext, &["get_archive_stats"])]);
+
+    let requests: String = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "open__get_archive_stats", "arguments": {} } }),
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": { "name": "closed__get_archive_stats", "arguments": {} } }),
+        json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": { "name": "search_chats", "arguments": {} } }),
+    ]
+    .iter()
+    .map(|r| format!("{r}\n"))
+    .collect();
+
+    let gateway = Arc::new(McpGateway::new(&hub.join("cache")));
+    let (client, server) = tokio::io::duplex(1024 * 1024);
+    let (input, output) = tokio::io::split(server);
+    let serve = tokio::spawn(serve_agent_gateway(gateway, input, output));
+    let (reader, mut writer) = tokio::io::split(client);
+    writer.write_all(requests.as_bytes()).await.expect("write");
+
+    let mut lines = BufReader::new(reader).lines();
+    let mut answers = std::collections::HashMap::new();
+    while answers.len() < 5 {
+        let line = tokio::time::timeout(Duration::from_secs(30), lines.next_line())
+            .await
+            .expect("answer in time")
+            .expect("read")
+            .expect("open stream");
+        let answer: Value = serde_json::from_str(&line).expect("json");
+        answers.insert(answer["id"].as_i64().expect("id"), answer["result"].clone());
+    }
+    serve.abort();
+
+    assert_eq!(answers[&1]["serverInfo"]["name"], "connectome");
+    let tools = answers[&2]["tools"].as_array().expect("tools");
+    assert_eq!(names(tools), vec!["open__get_archive_stats"]);
+    assert_eq!(answers[&3]["isError"], json!(false));
+    assert_eq!(answers[&4]["isError"], json!(true));
+    assert_eq!(answers[&5]["isError"], json!(true), "the archive is not reachable");
+    let _ = fs::remove_dir_all(&hub);
+    let _ = fs::remove_dir_all(&ext);
 }

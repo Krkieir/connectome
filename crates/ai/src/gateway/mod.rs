@@ -1,6 +1,7 @@
 //! MCP gateway: connects to user-configured external MCP servers and re-exposes their allowed
 //! tools as `<server_id>__<tool>` through `connectome-mcp`, `POST /mcp` and the built-in agent.
 
+mod agent_stdio;
 mod client;
 mod config;
 
@@ -15,6 +16,9 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use tokio::sync::Mutex;
 
+pub use agent_stdio::{
+    AGENT_GATEWAY_ARG, agent_gateway_request, run_agent_gateway, serve_agent_gateway,
+};
 use client::McpClient;
 pub(crate) use client::resolve_command;
 pub use config::{McpGatewayConfig, McpServerConfig, McpTransport, SECRET_MASK};
@@ -25,7 +29,7 @@ pub const GATEWAY_CHILD_ENV: &str = "CONNECTOME_MCP_GATEWAY_CHILD";
 /// HTTP counterpart of [`GATEWAY_CHILD_ENV`].
 pub const GATEWAY_HEADER: &str = "x-connectome-gateway";
 
-const CONFIG_FILE: &str = "mcp_servers.json";
+pub(crate) const CONFIG_FILE: &str = "mcp_servers.json";
 const CALL_LOG_FILE: &str = "mcp_calls.jsonl";
 const CALL_LOG_MAX_BYTES: u64 = 1024 * 1024;
 /// How long `tools/list` waits for one server. A slower one keeps connecting in the background.
