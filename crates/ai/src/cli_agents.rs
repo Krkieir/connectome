@@ -2,14 +2,16 @@
 //!
 //! Each turn is one headless process that gets the conversation on stdin, so the archive stays the
 //! only owner of the history and a chat can move between agents. Archived chats are untrusted text:
-//! the agents run in an empty folder with their command and file-editing tools turned off.
+//! the agents run in an empty folder with their command and file-editing tools turned off. On
+//! request Claude Code also gets the external MCP tools the user exposed to agents, for that one
+//! process only: its own configuration is neither read nor changed.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use connectome_core::{ArchiveStore, ChatDocument, Role, collect_branch_nodes};
+use connectome_core::{ArchiveStore, ChatDocument, Role, collect_branch_nodes, write_atomic};
 use connectome_index::IndexDb;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use crate::error::AiError;
-use crate::gateway::resolve_command;
+use crate::gateway::{AGENT_GATEWAY_ARG, CONFIG_FILE, McpGatewayConfig, resolve_command};
 use crate::pipelines::{ContinueChatResponse, append_exchange};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -26,6 +28,10 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Older messages are dropped first when a chat is longer than this.
 const MAX_HISTORY_CHARS: usize = 120_000;
 const STDERR_TAIL_LINES: usize = 8;
+const WORKSPACE_DIR: &str = "cli_workspace";
+const MCP_CONFIG_FILE: &str = "cli_agent_mcp.json";
+/// Name of our MCP server inside the agent.
+const MCP_SERVER_NAME: &str = "connectome";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +50,8 @@ pub struct CliAgentStatus {
     pub logged_in: bool,
     /// Models that can be requested; empty when the agent has no way to list them.
     pub models: Vec<String>,
+    /// Whether `CliChatRequest::use_mcp` works with this agent.
+    pub supports_mcp: bool,
     pub install_command: String,
     pub login_command: String,
 }
@@ -68,6 +76,9 @@ pub struct CliChatRequest {
     pub chat_id: Option<String>,
     #[serde(default)]
     pub target_node_id: Option<String>,
+    /// Offer the external MCP tools exposed to agents for this message.
+    #[serde(default)]
+    pub use_mcp: bool,
 }
 
 impl CliAgent {
@@ -160,7 +171,12 @@ impl CliAgent {
         find_program(self.program(), &dirs)
     }
 
-    fn chat_args(self, model: Option<&str>) -> Vec<String> {
+    fn supports_mcp(self) -> bool {
+        self == Self::ClaudeCode
+    }
+
+    /// `mcp_config` is used only by agents with `supports_mcp`.
+    fn chat_args(self, model: Option<&str>, mcp_config: Option<&str>) -> Vec<String> {
         let mut args: Vec<&str> = match self {
             // Deny rules win over every other permission rule and over the agent's `auto` mode.
             Self::Antigravity => vec![
@@ -188,12 +204,29 @@ impl CliAgent {
                 "--verbose",
                 "--include-partial-messages",
                 "--no-session-persistence",
-                "--safe-mode",
                 "--strict-mcp-config",
                 "--tools",
                 "",
             ],
         };
+        if self == Self::ClaudeCode {
+            match mcp_config {
+                // Safe mode also drops servers from `--mcp-config`, so the user's settings, hooks,
+                // plugins and skills are turned off one by one (see also `CLAUDE_MCP_ENV`).
+                Some(path) => args.extend([
+                    "--setting-sources",
+                    "",
+                    "--disable-slash-commands",
+                    "--mcp-config",
+                    path,
+                    "--allowedTools",
+                    CLAUDE_MCP_TOOLS,
+                    "--permission-mode",
+                    "dontAsk",
+                ]),
+                None => args.push("--safe-mode"),
+            }
+        }
         if let Some(model) = model {
             args.extend(["--model", model]);
         }
@@ -211,6 +244,42 @@ impl CliAgent {
             Self::Codex | Self::ClaudeCode => prompt.to_string(),
         }
     }
+}
+
+/// Every tool of the server named [`MCP_SERVER_NAME`]; the gateway decides which ones exist.
+const CLAUDE_MCP_TOOLS: &str = "mcp__connectome";
+/// Completes the isolation that `--safe-mode` gives without MCP, and waits for slow servers: by
+/// default a headless turn may start before their tools are listed.
+const CLAUDE_MCP_ENV: [(&str, &str); 5] = [
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    ("ENABLE_TOOL_SEARCH", "false"),
+    ("MCP_CONNECTION_NONBLOCKING", "0"),
+    ("MCP_CONNECT_TIMEOUT_MS", "30000"),
+];
+
+/// Writes the MCP configuration for one agent process: this program itself, serving only tools
+/// exposed to agents. The file has no secrets, they stay in `mcp_servers.json`.
+fn write_mcp_config(cache_dir: &Path) -> Result<PathBuf, AiError> {
+    let servers = McpGatewayConfig::load_or_default(&cache_dir.join(CONFIG_FILE))
+        .map_err(|e| AiError::Agent(e.to_string()))?;
+    if !servers.has_agent_tools() {
+        return Err(AiError::Agent(
+            "Нет MCP-инструментов для агента. В настройках внешних MCP-серверов отметьте инструменты \
+             и включите «Доступен моделям в Connectome»"
+                .to_string(),
+        ));
+    }
+    // The agent starts in another folder, so relative paths would not work.
+    let cache_dir = std::path::absolute(cache_dir)?;
+    let config = json!({ "mcpServers": { MCP_SERVER_NAME: {
+        "type": "stdio",
+        "command": std::env::current_exe()?,
+        "args": [Path::new(AGENT_GATEWAY_ARG), &cache_dir],
+    }}});
+    let path = cache_dir.join(MCP_CONFIG_FILE);
+    write_atomic(&path, &serde_json::to_vec_pretty(&config)?)?;
+    Ok(path)
 }
 
 fn find_program(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
@@ -271,6 +340,7 @@ async fn agent_status(agent: CliAgent) -> CliAgentStatus {
         version: None,
         logged_in: false,
         models: Vec::new(),
+        supports_mcp: agent.supports_mcp(),
         install_command: agent.install_command(),
         login_command: format!("{} {}", agent.program(), agent.login_args().join(" ")),
     };
@@ -399,11 +469,12 @@ pub fn open_cli_agent_login(agent: CliAgent) -> Result<(), AiError> {
     }
 }
 
-/// Sends one message through a CLI agent and saves the exchange to the archive.
+/// Sends one message through a CLI agent and saves the exchange to the archive. `cache_dir` holds
+/// the agent's empty working folder and the MCP gateway settings.
 pub async fn cli_agent_chat<F>(
     store: &ArchiveStore,
     db: &IndexDb,
-    workspace: &Path,
+    cache_dir: &Path,
     req: &CliChatRequest,
     on_delta: F,
 ) -> Result<ContinueChatResponse, AiError>
@@ -414,14 +485,14 @@ where
         .agent
         .find()
         .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
-    chat_with_program(&program, store, db, workspace, req, on_delta).await
+    chat_with_program(&program, store, db, cache_dir, req, on_delta).await
 }
 
 async fn chat_with_program<F>(
     program: &Path,
     store: &ArchiveStore,
     db: &IndexDb,
-    workspace: &Path,
+    cache_dir: &Path,
     req: &CliChatRequest,
     mut on_delta: F,
 ) -> Result<ContinueChatResponse, AiError>
@@ -432,6 +503,12 @@ where
     if let Some(bad) = model.filter(|m| !valid_model(m)) {
         return Err(AiError::Agent(format!("Недопустимое имя модели: {bad}")));
     }
+    if req.use_mcp && !req.agent.supports_mcp() {
+        return Err(AiError::Agent(format!(
+            "{} не поддерживает MCP-инструменты в Connectome",
+            req.agent.label()
+        )));
+    }
     let history = match &req.chat_id {
         Some(id) => {
             let path = store.resolve_safe(&format!("chats/{id}.json"))?;
@@ -440,10 +517,18 @@ where
         }
         None => Vec::new(),
     };
-    std::fs::create_dir_all(workspace)?;
+    let workspace = cache_dir.join(WORKSPACE_DIR);
+    std::fs::create_dir_all(&workspace)?;
+    let mcp_config = req.use_mcp.then(|| write_mcp_config(cache_dir)).transpose()?;
 
     let prompt = build_prompt(&history, &req.message);
-    let run = run_agent(req.agent, program, workspace, model, &prompt, &mut on_delta);
+    let mut cmd = command(program);
+    let mcp_arg = mcp_config.as_ref().map(|p| p.to_string_lossy());
+    cmd.args(req.agent.chat_args(model, mcp_arg.as_deref())).current_dir(&workspace);
+    if mcp_config.is_some() {
+        cmd.envs(CLAUDE_MCP_ENV);
+    }
+    let run = run_agent(req.agent, cmd, &prompt, &mut on_delta);
     let reply = tokio::time::timeout(CHAT_TIMEOUT, run)
         .await
         .map_err(|_| AiError::Agent(format!("{} не ответил за 15 минут", req.agent.label())))??;
@@ -574,15 +659,11 @@ impl Reply {
 
 async fn run_agent(
     agent: CliAgent,
-    program: &Path,
-    workspace: &Path,
-    model: Option<&str>,
+    mut cmd: Command,
     prompt: &str,
     on_delta: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Reply, AiError> {
-    let mut child = command(program)
-        .args(agent.chat_args(model))
-        .current_dir(workspace)
+    let mut child = cmd
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| AiError::Agent(format!("Не удалось запустить {}: {e}", agent.label())))?;
@@ -709,13 +790,22 @@ mod tests {
 
     #[test]
     fn agents_run_without_write_access() {
-        let args = |a: CliAgent| a.chat_args(Some("m")).join(" ");
+        let args = |a: CliAgent| a.chat_args(Some("m"), None).join(" ");
         assert!(args(CliAgent::Codex).contains("--sandbox read-only"));
         assert!(args(CliAgent::Codex).ends_with("--model m -"));
         assert!(args(CliAgent::Antigravity).contains(r#""deny":["command(*)","write_file(*)","mcp(*)"]"#));
-        let claude = CliAgent::ClaudeCode.chat_args(None);
+        let claude = CliAgent::ClaudeCode.chat_args(None, None);
         let tools = claude.iter().position(|a| a == "--tools").expect("--tools");
         assert_eq!(claude[tools + 1], "");
+        assert!(claude.contains(&"--safe-mode".to_string()));
+
+        // With MCP only our server is loaded and pre-approved; built-in tools stay off.
+        let with_mcp = CliAgent::ClaudeCode.chat_args(None, Some("cfg.json"));
+        let has = |pair: [&str; 2]| with_mcp.windows(2).any(|w| w == pair);
+        assert!(has(["--tools", ""]) && has(["--setting-sources", ""]));
+        assert!(has(["--mcp-config", "cfg.json"]) && has(["--permission-mode", "dontAsk"]));
+        assert!(has(["--allowedTools", &format!("mcp__{MCP_SERVER_NAME}")]));
+        assert!(with_mcp.contains(&"--strict-mcp-config".to_string()));
         for a in CliAgent::ALL {
             assert!(!args(a).contains("dangerously"));
         }
@@ -772,12 +862,22 @@ mod tests {
             model: None,
             chat_id: None,
             target_node_id: None,
+            use_mcp: false,
         };
 
         let failing = fake_program(&root, &[json!({"type":"turn.failed","error":{"message":"no login"}})]);
         let err = chat_with_program(&failing, &store, &db, &work, &req, |_| {}).await;
         assert!(err.expect_err("must fail").to_string().contains("no login"));
         assert!(db.list_chats(10, 0).expect("list").is_empty());
+
+        // MCP is refused for other agents and when nothing is exposed to agents.
+        req.use_mcp = true;
+        let err = chat_with_program(&failing, &store, &db, &work, &req, |_| {}).await;
+        assert!(err.expect_err("codex").to_string().contains("не поддерживает MCP"));
+        req.agent = CliAgent::ClaudeCode;
+        let err = chat_with_program(&failing, &store, &db, &work, &req, |_| {}).await;
+        assert!(err.expect_err("no servers").to_string().contains("Нет MCP-инструментов"));
+        (req.agent, req.use_mcp) = (CliAgent::Codex, false);
 
         let ok = fake_program(
             &root,

@@ -739,6 +739,8 @@ export interface CliAgentStatus {
   logged_in: boolean;
   /** Empty when the agent has no way to list its models. */
   models: string[];
+  /** Whether `use_mcp` works with this agent. */
+  supports_mcp: boolean;
   install_command: string;
   login_command: string;
 }
@@ -756,6 +758,8 @@ export interface CliChatRequest {
   model?: string | null;
   chat_id?: string | null;
   target_node_id?: string | null;
+  /** Offer the external MCP tools exposed to agents for this message. */
+  use_mcp?: boolean;
 }
 
 export interface EmbeddingStatus {

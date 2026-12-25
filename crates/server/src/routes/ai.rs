@@ -176,12 +176,12 @@ pub async fn cli_agent_chat_sse(
 > {
     require_auth_for_cli(&state)?;
     let (store, db) = require_store_and_db(&state).await?;
-    let workspace = state.runtime.read().await.local_cache_dir.join("cli_workspace");
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(64);
 
     tokio::spawn(async move {
         let tx_delta = tx.clone();
-        let chat = cli_agent_chat(&store, &db, &workspace, &req, |delta| {
+        let chat = cli_agent_chat(&store, &db, &cache_dir, &req, |delta| {
             let payload = serde_json::json!({ "delta": delta }).to_string();
             let _ = tx_delta.try_send(Ok(Event::default().event("delta").data(payload)));
         });

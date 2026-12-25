@@ -2148,15 +2148,15 @@ pub async fn cli_agent_chat(
     req: connectome_ai::CliChatRequest,
     on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::ContinueChatResponse, String> {
-    let (workspace, store, db) = {
+    let (cache_dir, store, db) = {
         let rt = state.runtime.read().await;
         let store = rt
             .store
             .clone()
             .ok_or_else(|| "Archive directory is not configured".to_string())?;
-        (rt.local_cache_dir.join("cli_workspace"), store, rt.db.clone())
+        (rt.local_cache_dir.clone(), store, rt.db.clone())
     };
-    connectome_ai::cli_agent_chat(&store, &db, &workspace, &req, |delta| {
+    connectome_ai::cli_agent_chat(&store, &db, &cache_dir, &req, |delta| {
         let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
     })
     .await

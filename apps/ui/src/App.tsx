@@ -600,6 +600,7 @@ export function App() {
           agent: cliAgent.id,
           message: text,
           model: aiOptions.cliModel || null,
+          use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
           chat_id: chat.id,
           target_node_id: currentBranchLeafId,
         });
@@ -761,6 +762,7 @@ export function App() {
             agent: cliAgent.id,
             message: text,
             model: aiOptions.cliModel || null,
+            use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
             chat_id: sessionChatId,
           },
           onDelta,

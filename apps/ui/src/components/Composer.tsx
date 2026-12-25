@@ -22,6 +22,8 @@ export interface AiOptions {
   /** `null` until the user picks one: then the main model answers. */
   agent: AgentId | null;
   cliModel: string;
+  /** Let the CLI agent use external MCP tools. Off by default: archived chats are untrusted. */
+  cliMcp: boolean;
   scopeTag: string;
   onlyUser: boolean;
   targetTag: string;
@@ -31,6 +33,7 @@ export const DEFAULT_AI_OPTIONS: AiOptions = {
   mode: "auto",
   agent: null,
   cliModel: "",
+  cliMcp: false,
   scopeTag: "",
   onlyUser: false,
   targetTag: "",
@@ -49,7 +52,12 @@ export function findCliAgent(options: AiOptions, view: CliAgentsView | null): Cl
 
 /** What differs from the defaults, in a few words. */
 function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
-  if (agent) return options.cliModel ? `${agent.label}, ${options.cliModel}` : agent.label;
+  if (agent) {
+    const parts = [agent.label];
+    if (options.cliModel) parts.push(options.cliModel);
+    if (options.cliMcp && agent.supports_mcp) parts.push("MCP");
+    return parts.join(", ");
+  }
   const model = modelOf(options.agent)?.model;
   if (!model) return "Выбрать модель";
   if (inChat) return model;
@@ -111,7 +119,7 @@ function AiOptionsMenu({
             <Select
               value={options.agent ?? ""}
               onChange={(value) =>
-                set({ agent: choices.find((c) => c.id === value)?.id ?? null, cliModel: "" })
+                set({ agent: choices.find((c) => c.id === value)?.id ?? null, cliModel: "", cliMcp: false })
               }
             >
               {options.agent === null && (
@@ -150,6 +158,19 @@ function AiOptionsMenu({
                   </option>
                 ))}
               </Select>
+            </label>
+          )}
+          {agent?.supports_mcp && (
+            <label
+              className="checkbox-inline"
+              title="Внешние MCP-серверы, у которых в настройках включено «Доступен моделям в Connectome»"
+            >
+              <input
+                type="checkbox"
+                checked={options.cliMcp}
+                onChange={(e) => set({ cliMcp: e.target.checked })}
+              />
+              <span>Инструменты MCP</span>
             </label>
           )}
           {!inChat && modelOf(options.agent) && (
