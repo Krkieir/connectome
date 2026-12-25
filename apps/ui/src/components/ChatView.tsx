@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -364,12 +364,20 @@ export function ChatView({
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
+  const scrollRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     setBranchChoices({});
     setExpandedThinking({});
     setExpandedToolNodes({});
     setExpandedSources({});
     setExpandedUserMsgs({});
+  }, [chat.id]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
   }, [chat.id]);
 
   const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
@@ -461,7 +469,7 @@ export function ChatView({
   };
 
   return (
-    <div className="gem-chat-scroll">
+    <div ref={scrollRef} className="gem-chat-scroll">
       <div className="gem-chat-column">
         {steps.map(({ node, siblingsCount, siblingIndex, parentKey }) => {
           const isThinkingOpen = Boolean(expandedThinking[node.id]);

@@ -209,6 +209,7 @@ export function ChatPreviewSheet({
           <div className="gem-preview-sheet-state">В чате нет сообщений.</div>
         ) : (
           <ChatView
+            key={data.chat.id}
             chat={data.chat}
             widgetUrls={data.widget_urls}
             client={client}

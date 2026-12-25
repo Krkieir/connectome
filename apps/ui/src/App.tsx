@@ -1718,6 +1718,7 @@ export function App() {
             <div className="ct-chat">
               <div className="ct-chat-main">
                 <ChatView
+                  key={chat.id}
                   chat={chat}
                   widgetUrls={activeChatData.widget_urls}
                   client={client}
