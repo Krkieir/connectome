@@ -23,4 +23,14 @@ node dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --out ../..
 
 # Выгрузка тест-фикстуры конкретного чата:
 node dist/index.js --cdp-url http://127.0.0.1:9222 --provider gemini --save-fixture <chat_id>
+
+# Вход через CDP, который использует connectome-server
+# (учитывает CONNECTOME_CDP_URL, CONNECTOME_CHROME_PATH, CONNECTOME_CDP_PROFILE_DIR):
+node dist/index.js --login --provider <gemini|chatgpt|deepseek|perplexity>
+```
+
+## Один тест
+
+```bash
+npm run build && node --test dist/test/batchexecute.test.js
 ```
