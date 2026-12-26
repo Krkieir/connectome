@@ -87,8 +87,10 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 - Filen E2EE cloud sync.
 - Native WebView login windows for Gemini, MyActivity, ChatGPT, DeepSeek, and Perplexity (`WebViewLoginPlugin` + `LoginWebViewActivity` with isolated `androidx.webkit` `ProfileStore` profiles when supported by System WebView).
 - Embedded Gemini pane (`GeminiPanePlugin` + `ClippedPaneLayout`) sharing the same `google_<account_id>` `ProfileStore` profile, with `gemini_pane.css`/`gemini_frame.js` document-start injection, clipped start-screen shape + touch pass-through, menu holes, and auto-saving opened chats (no JS bridge).
+- **Local CLI agents (`codex`, `claude_code`, `opencode`) and standalone `stdio` MCP servers** via bundled Termux `proot` (`prootLibs/arm64-v8a/libproot.so`, `useLegacyPackaging = true`, `extractNativeLibs = true`) + on-demand official Ubuntu 24.04.5 ARM64 rootfs (SHA-256 verified, ~30 MB download) with `node`/`npm`/`python3`/`git`, native `LinuxTerminalActivity` (clickable OAuth URLs), and `LinuxRuntimeService` (Foreground Service + WakeLock).
 - LLM API providers, HTTP MCP gateway, manual JSON import, and manual cookie/token sync.
 
-**Intentionally disabled / stubbed on Android:**
-- Local CLI agents (`agy`, `codex`, `claude`, `opencode`) and stdio MCP transports.
+**Intentionally limited / desktop-only on Android:**
+- `use_mcp` bridge inside Claude Code CLI (external MCP for built-in agent & standalone `stdio`/HTTP MCP servers work).
 - `hostname` subprocess in `antigravity_client` (falls back to `HOSTNAME` env or `"android"`).
+- Note: Android 12+ Phantom Process Killer may terminate heavy child process trees (>32 processes) unless disabled via `adb shell device_config put activity_manager max_phantom_processes 2147483647`.

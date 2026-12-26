@@ -1,4 +1,6 @@
 #[cfg(target_os = "android")]
+mod android_linux;
+#[cfg(target_os = "android")]
 mod android_login;
 mod cloud_sync_commands;
 mod commands;
@@ -33,6 +35,7 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(android_login::plugin())
+        .plugin(android_linux::plugin())
         .plugin(gemini_pane::plugin());
 
     builder
@@ -123,6 +126,8 @@ pub fn run() {
             gemini_pane::save_on_exit(app.handle());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                #[cfg(target_os = "android")]
+                android_linux::init_runtime(&handle).await;
                 let state = handle.state::<AppState>();
                 let saved_dir = state.runtime.read().await.archive_dir.clone();
                 #[cfg(mobile)]

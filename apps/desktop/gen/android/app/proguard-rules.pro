@@ -31,3 +31,13 @@
     public <init>(android.app.Activity);
     public *;
 }
+-keep class app.connectome.desktop.LinuxRuntimePlugin {
+    public <init>(android.app.Activity);
+    public *;
+}
+-keep class app.connectome.desktop.LinuxRuntimeService {
+    public *;
+}
+-keep class app.connectome.desktop.LinuxTerminalActivity {
+    public *;
+}

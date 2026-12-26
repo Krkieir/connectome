@@ -2326,24 +2326,93 @@ pub async fn get_cli_agents(
 
 #[tauri::command]
 pub async fn install_cli_agent(
+    app: AppHandle,
     state: State<'_, AppState>,
     agent: connectome_ai::CliAgent,
 ) -> Result<connectome_ai::CliAgentStatus, String> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    connectome_ai::install_cli_agent(&cache_dir, agent)
-        .await
-        .map_err(|e| e.to_string())
+    #[cfg(target_os = "android")]
+    {
+        let install_cmd = agent
+            .android_install_command()
+            .ok_or_else(|| {
+                format!(
+                    "Установите {} вручную внутри Ubuntu: {}",
+                    agent.label(),
+                    agent.install_command()
+                )
+            })?
+            .to_string();
+        let need_bootstrap = !connectome_ai::is_node_ready();
+        let res = crate::android_linux::open_terminal(
+            &app,
+            crate::android_linux::TerminalRequest {
+                title: format!("Установка {}", agent.label()),
+                command: install_cmd,
+                cwd: "/root".to_string(),
+                env: std::collections::BTreeMap::new(),
+                bootstrap_first: need_bootstrap,
+            },
+        )
+        .await?;
+        let view = connectome_ai::list_cli_agents(&cache_dir, true).await;
+        let status = view
+            .agents
+            .into_iter()
+            .find(|a| a.id == agent)
+            .ok_or_else(|| "Агент не найден после установки".to_string())?;
+        if !status.installed && !res.ok {
+            return Err(format!(
+                "Установка {} завершилась с кодом {}",
+                agent.label(),
+                res.exit_code
+            ));
+        }
+        return Ok(status);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        connectome_ai::install_cli_agent(&cache_dir, agent)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
 pub async fn login_cli_agent(
+    app: AppHandle,
     state: State<'_, AppState>,
     agent: connectome_ai::CliAgent,
     account_id: Option<String>,
 ) -> Result<(), String> {
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
-    connectome_ai::open_cli_agent_login(&cache_dir, agent, account_id.as_deref())
-        .map_err(|e| e.to_string())
+    #[cfg(target_os = "android")]
+    {
+        let (cmd, env_pairs) = agent
+            .android_login_spec(&cache_dir, account_id.as_deref())
+            .map_err(|e| e.to_string())?;
+        let env: std::collections::BTreeMap<String, String> = env_pairs.into_iter().collect();
+        let need_bootstrap = !connectome_ai::is_node_ready();
+        let _ = crate::android_linux::open_terminal(
+            &app,
+            crate::android_linux::TerminalRequest {
+                title: format!("Вход в {}", agent.label()),
+                command: cmd,
+                cwd: "/root".to_string(),
+                env,
+                bootstrap_first: need_bootstrap,
+            },
+        )
+        .await?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = &app;
+        connectome_ai::open_cli_agent_login(&cache_dir, agent, account_id.as_deref())
+            .map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -2378,10 +2447,19 @@ pub enum AiStreamEvent {
 
 #[tauri::command]
 pub async fn cli_agent_chat(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: connectome_ai::CliChatRequest,
     on_event: tauri::ipc::Channel<AiStreamEvent>,
 ) -> Result<connectome_ai::ContinueChatResponse, String> {
+    #[cfg(target_os = "android")]
+    let _fg_guard = crate::android_linux::ForegroundGuard::start(
+        &app,
+        &format!("Выполняется запрос {}", req.agent.label()),
+    )
+    .await;
+    #[cfg(not(target_os = "android"))]
+    let _ = &app;
     let (cache_dir, store, db) = {
         let rt = state.runtime.read().await;
         let store = rt
