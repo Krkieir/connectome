@@ -27,3 +27,7 @@
 -keep class app.connectome.desktop.LoginWebViewActivity {
     public *;
 }
+-keep class app.connectome.desktop.GeminiPanePlugin {
+    public <init>(android.app.Activity);
+    public *;
+}

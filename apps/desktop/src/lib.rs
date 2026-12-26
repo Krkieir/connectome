@@ -31,7 +31,9 @@ pub fn run() {
 
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(android_login::plugin());
+    let builder = builder
+        .plugin(android_login::plugin())
+        .plugin(gemini_pane::plugin());
 
     builder
         .register_uri_scheme_protocol("archive-media", |ctx, request| {

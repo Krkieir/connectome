@@ -245,7 +245,7 @@ class LoginWebViewActivity : AppCompatActivity() {
       setSupportMultipleWindows(false)
       useWideViewPort = true
       loadWithOverviewMode = true
-      userAgentString = sanitizeUserAgent(userAgentString)
+      userAgentString = sanitizeWebViewUserAgent(userAgentString)
     }
 
     wv.webChromeClient = object : WebChromeClient() {
@@ -310,15 +310,6 @@ class LoginWebViewActivity : AppCompatActivity() {
     })
 
     wv.loadUrl(startUrl)
-  }
-
-  private fun sanitizeUserAgent(raw: String): String {
-    // Google Sign-In often rejects WebView UAs containing "; wv" (403 disallowed_useragent).
-    return raw
-      .replace("; wv", "")
-      .replace(Regex("Version/\\d+\\.\\d+\\s+"), "")
-      .replace(Regex("\\s{2,}"), " ")
-      .trim()
   }
 
   private fun updateHost(url: String?) {

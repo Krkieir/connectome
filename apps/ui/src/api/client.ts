@@ -464,7 +464,7 @@ export class TauriApiClient implements ApiClient {
 
   readonly hasGeminiPane =
     typeof navigator === "undefined" ||
-    !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    !/iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   geminiOpen(
     request: GeminiPaneRequest,
