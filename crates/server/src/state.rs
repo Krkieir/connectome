@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use connectome_ai::McpGateway;
+use connectome_core::cloud::CloudSyncProgress;
 use connectome_core::{ArchiveStore, AutoSyncStatus};
 use connectome_index::{ArchiveWatcher, IndexDb, IndexUpdateEvent};
 use connectome_widgets::WidgetServerHandle;
@@ -44,6 +45,8 @@ pub enum ServerEvent {
     SyncProgress(GeminiSyncProgress),
     #[serde(rename = "ai-embedding-progress")]
     AiEmbeddingProgress { embedded_chats: i64, total_chats: i64 },
+    #[serde(rename = "cloud-sync-progress")]
+    CloudSyncProgress(CloudSyncProgress),
 }
 
 pub struct ServerRuntime {
@@ -64,6 +67,10 @@ pub struct AppState {
     pub last_sync_progress: Arc<RwLock<Option<GeminiSyncProgress>>>,
     pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
     pub auto_sync_notify: Arc<Notify>,
+    pub cloud_sync_in_progress: Arc<AtomicBool>,
+    pub cloud_sync_cancel: Arc<AtomicBool>,
+    pub last_cloud_sync_progress: Arc<RwLock<Option<CloudSyncProgress>>>,
+    pub cloud_sync_notify: Arc<Notify>,
     pub auth_token: Option<String>,
     pub mcp_allow_write: bool,
     pub mcp_gateway: Arc<McpGateway>,

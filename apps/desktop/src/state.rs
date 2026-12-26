@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use connectome_ai::McpGateway;
+use connectome_core::cloud::CloudSyncProgress;
 use connectome_core::{ArchiveStore, AutoSyncStatus, load_auto_sync_config, write_atomic};
 use connectome_index::{
     ArchiveWatcher, GraphConfig, IndexDb, rebuild_graph_edges, sync_from_archive,
@@ -45,6 +46,10 @@ pub struct AppState {
     pub sync_in_progress: Arc<AtomicBool>,
     pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
     pub auto_sync_notify: Arc<Notify>,
+    pub cloud_sync_in_progress: Arc<AtomicBool>,
+    pub cloud_sync_cancel: Arc<AtomicBool>,
+    pub last_cloud_sync_progress: Arc<RwLock<Option<CloudSyncProgress>>>,
+    pub cloud_sync_notify: Arc<Notify>,
     pub login_window_target: RwLock<Option<(String, String)>>,
     pub resolving_account_emails: Arc<AtomicBool>,
     pub mcp_gateway: McpGateway,
@@ -81,6 +86,10 @@ impl AppState {
                 &initial_auto_sync,
             ))),
             auto_sync_notify: Arc::new(Notify::new()),
+            cloud_sync_in_progress: Arc::new(AtomicBool::new(false)),
+            cloud_sync_cancel: Arc::new(AtomicBool::new(false)),
+            last_cloud_sync_progress: Arc::new(RwLock::new(None)),
+            cloud_sync_notify: Arc::new(Notify::new()),
             login_window_target: RwLock::new(None),
             resolving_account_emails: Arc::new(AtomicBool::new(false)),
             mcp_gateway,

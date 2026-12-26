@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cloud_sync_commands;
 mod commands;
 mod commands_ext;
 mod gemini_pane;
@@ -123,6 +124,7 @@ fn main() {
                     warn!("Failed to auto-activate saved archive_dir: {err}");
                 }
                 commands::spawn_auto_sync_scheduler(handle.clone());
+                cloud_sync_commands::spawn_cloud_sync_scheduler(handle.clone());
             });
             Ok(())
         })
@@ -191,6 +193,14 @@ fn main() {
             commands::get_auto_sync_status,
             commands::save_auto_sync_config_cmd,
             commands::trigger_auto_sync_now,
+            cloud_sync_commands::get_cloud_sync_snapshot,
+            cloud_sync_commands::save_cloud_sync_config_cmd,
+            cloud_sync_commands::filen_sign_in_cmd,
+            cloud_sync_commands::cloud_sign_out_cmd,
+            cloud_sync_commands::cloud_list_folders_cmd,
+            cloud_sync_commands::cloud_create_folder_cmd,
+            cloud_sync_commands::cloud_sync_now_cmd,
+            cloud_sync_commands::cloud_cancel_sync_cmd,
             commands::toggle_pin_chat,
             commands::get_ai_config,
             commands::save_ai_config,
@@ -201,6 +211,8 @@ fn main() {
             commands::get_cli_agents,
             commands::install_cli_agent,
             commands::login_cli_agent,
+            commands::logout_cli_agent,
+            commands::remove_cli_account_data,
             commands::cli_agent_chat,
             commands::ai_agent,
             commands::ai_ask,
@@ -211,8 +223,6 @@ fn main() {
             commands::fork_chat_cmd,
             commands::ai_continue_chat,
             commands::ai_embedding_status,
-            commands::logout_cli_agent,
-            commands::remove_cli_account_data,
             commands::ai_rebuild_embeddings,
             commands::reharvest_chat_widgets,
             commands::get_map_route,

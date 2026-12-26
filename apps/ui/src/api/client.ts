@@ -10,6 +10,9 @@ import type {
   CliAgentStatus,
   CliAgentsView,
   CliChatRequest,
+  CloudSyncConfig,
+  CloudSyncProgress,
+  CloudSyncSnapshot,
   McpGatewayConfig,
   McpGatewayView,
   McpToolInfo,
@@ -63,9 +66,11 @@ import type {
   ProjectSummary,
   ProjectSynthesisPreview,
   ProvidersSnapshot,
+  RemoteCloudFolder,
   RouteChatResult,
   SearchHit,
   SearchQuery,
+  StartCloudSyncResponse,
   StartSyncOptions,
   StatsQuery,
   SyncReport,
@@ -190,6 +195,15 @@ export interface ApiClient {
   getAutoSyncStatus(): Promise<AutoSyncStatus>;
   saveAutoSyncConfig(config: AutoSyncConfig): Promise<AutoSyncStatus>;
   triggerAutoSyncNow(): Promise<AutoSyncStatus>;
+  getCloudSyncSnapshot(): Promise<CloudSyncSnapshot>;
+  saveCloudSyncConfig(config: CloudSyncConfig): Promise<CloudSyncSnapshot>;
+  filenSignIn(email: string, password: string, twoFactorCode: string): Promise<CloudSyncSnapshot>;
+  cloudSignOut(provider: string): Promise<CloudSyncSnapshot>;
+  cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]>;
+  cloudCreateFolder(provider: string, parentId: string, name: string): Promise<string>;
+  cloudSyncNow(): Promise<StartCloudSyncResponse>;
+  cloudCancelSync(): Promise<CloudSyncSnapshot>;
+  onCloudSyncProgress(handler: (progress: CloudSyncProgress) => void): Promise<() => void>;
   togglePinChat(chatId: string, pinned: boolean): Promise<void>;
   onSyncProgress(handler: (progress: GeminiSyncProgress) => void): Promise<() => void>;
   onAuthUpdated(handler: () => void): Promise<() => void>;
@@ -763,6 +777,50 @@ export class TauriApiClient implements ApiClient {
     return invoke<void>("cancel_gemini_sync");
   }
 
+  getCloudSyncSnapshot(): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("get_cloud_sync_snapshot");
+  }
+
+  saveCloudSyncConfig(config: CloudSyncConfig): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("save_cloud_sync_config_cmd", { config });
+  }
+
+  filenSignIn(email: string, password: string, twoFactorCode: string): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("filen_sign_in_cmd", { email, password, twoFactorCode });
+  }
+
+  cloudSignOut(provider: string): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("cloud_sign_out_cmd", { provider });
+  }
+
+  cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]> {
+    return invoke<RemoteCloudFolder[]>("cloud_list_folders_cmd", { provider, parentId });
+  }
+
+  cloudCreateFolder(provider: string, parentId: string, name: string): Promise<string> {
+    return invoke<string>("cloud_create_folder_cmd", { provider, parentId, name });
+  }
+
+  cloudSyncNow(): Promise<StartCloudSyncResponse> {
+    return invoke<StartCloudSyncResponse>("cloud_sync_now_cmd");
+  }
+
+  cloudCancelSync(): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("cloud_cancel_sync_cmd");
+  }
+
+  async onCloudSyncProgress(
+    handler: (progress: CloudSyncProgress) => void,
+  ): Promise<() => void> {
+    const unlisten = await listen<CloudSyncProgress>(
+      "cloud-sync-progress",
+      (e) => {
+        handler(e.payload);
+      },
+    );
+    return unlisten;
+  }
+
   togglePinChat(chatId: string, pinned: boolean): Promise<void> {
     return invoke<void>("toggle_pin_chat", { chatId, pinned });
   }
@@ -1013,6 +1071,7 @@ export class HttpApiClient implements ApiClient {
   private eventSourceToken = "";
   private archiveListeners = new Set<(event: IndexUpdateEvent) => void>();
   private syncListeners = new Set<(progress: GeminiSyncProgress) => void>();
+  private cloudSyncListeners = new Set<(progress: CloudSyncProgress) => void>();
 
   constructor(baseUrl = "") {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
@@ -1071,6 +1130,14 @@ export class HttpApiClient implements ApiClient {
         // ignore malformed SSE payload
       }
     });
+    es.addEventListener("cloud-sync-progress", (e: MessageEvent) => {
+      try {
+        const payload = JSON.parse(e.data) as CloudSyncProgress;
+        this.cloudSyncListeners.forEach((cb) => cb(payload));
+      } catch {
+        // ignore malformed SSE payload
+      }
+    });
     this.eventSource = es;
     this.eventSourceToken = token;
   }
@@ -1079,6 +1146,7 @@ export class HttpApiClient implements ApiClient {
     if (
       this.archiveListeners.size === 0 &&
       this.syncListeners.size === 0 &&
+      this.cloudSyncListeners.size === 0 &&
       this.eventSource
     ) {
       this.eventSource.close();
@@ -1594,6 +1662,79 @@ export class HttpApiClient implements ApiClient {
     return this.request<void>("/api/v1/sync/gemini/cancel", { method: "POST" });
   }
 
+  getCloudSyncSnapshot(): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/status");
+  }
+
+  saveCloudSyncConfig(config: CloudSyncConfig): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/config", {
+      method: "PUT",
+      body: JSON.stringify(config),
+    });
+  }
+
+  filenSignIn(email: string, password: string, twoFactorCode: string): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/filen/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email,
+        password,
+        two_factor_code: twoFactorCode,
+      }),
+    });
+  }
+
+  cloudSignOut(provider: string): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>(
+      `/api/v1/cloud/${encodeURIComponent(provider)}/logout`,
+      { method: "POST" },
+    );
+  }
+
+  cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]> {
+    return this.request<RemoteCloudFolder[]>(
+      `/api/v1/cloud/${encodeURIComponent(provider)}/folders/list`,
+      {
+        method: "POST",
+        body: JSON.stringify({ parent_id: parentId }),
+      },
+    );
+  }
+
+  async cloudCreateFolder(provider: string, parentId: string, name: string): Promise<string> {
+    const res = await this.request<{ id: string }>(
+      `/api/v1/cloud/${encodeURIComponent(provider)}/folders/create`,
+      {
+        method: "POST",
+        body: JSON.stringify({ parent_id: parentId, name }),
+      },
+    );
+    return res.id;
+  }
+
+  cloudSyncNow(): Promise<StartCloudSyncResponse> {
+    return this.request<StartCloudSyncResponse>("/api/v1/cloud/sync", {
+      method: "POST",
+    });
+  }
+
+  cloudCancelSync(): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/cancel", {
+      method: "POST",
+    });
+  }
+
+  async onCloudSyncProgress(
+    handler: (progress: CloudSyncProgress) => void,
+  ): Promise<() => void> {
+    this.cloudSyncListeners.add(handler);
+    this.ensureEventSource();
+    return () => {
+      this.cloudSyncListeners.delete(handler);
+      this.cleanupEventSourceIfIdle();
+    };
+  }
+
   async togglePinChat(chatId: string, pinned: boolean): Promise<void> {
     await this.request(`/api/v1/chats/${encodeURIComponent(chatId)}/pin`, {
       method: "POST",
@@ -1731,6 +1872,14 @@ export class HttpApiClient implements ApiClient {
 
   loginCliAgent(): Promise<void> {
     return Promise.reject(new Error("Вход доступен только в десктопном приложении"));
+  }
+
+  logoutCliAgent(): Promise<void> {
+    return Promise.reject(new Error("Выход доступен только в десктопном приложении"));
+  }
+
+  removeCliAccountData(): Promise<void> {
+    return Promise.reject(new Error("Удаление аккаунта доступно только в десктопном приложении"));
   }
 
   cliAgentChat(
@@ -1872,14 +2021,6 @@ export class HttpApiClient implements ApiClient {
       method: "POST",
       body: JSON.stringify({ source_id: sourceId, target_id: targetId }),
     });
-  }
-
-  logoutCliAgent(): Promise<void> {
-    return Promise.reject(new Error("Выход доступен только в десктопном приложении"));
-  }
-
-  removeCliAccountData(): Promise<void> {
-    return Promise.reject(new Error("Удаление аккаунта доступно только в десктопном приложении"));
   }
 
   pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink> {

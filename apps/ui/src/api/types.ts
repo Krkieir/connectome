@@ -1281,3 +1281,78 @@ export interface GeneratedVideoMeta {
   attachment_id?: string | null;
   download_url?: string | null;
 }
+
+export type CloudSyncDirection = "both" | "up" | "down" | "off";
+
+export interface CloudFolderSelection {
+  id: string;
+  path: string;
+}
+
+export interface RemoteCloudFolder {
+  id: string;
+  name: string;
+}
+
+export interface CloudSyncConfig {
+  provider: string;
+  direction: CloudSyncDirection;
+  interval_minutes: number;
+  folders: Record<string, CloudFolderSelection>;
+}
+
+export interface CloudProviderInfo {
+  id: string;
+  display_name: string;
+  implemented: boolean;
+  coming_soon: boolean;
+  account: string | null;
+  root_folder_id: string | null;
+  folder: CloudFolderSelection | null;
+}
+
+export interface CloudConflictNote {
+  path: string;
+  message: string;
+  merged: boolean;
+}
+
+export interface CloudSyncSummary {
+  uploaded: number;
+  downloaded: number;
+  merged: number;
+  conflicts: number;
+  deleted: number;
+  skipped: number;
+  errors: string[];
+  conflict_notes: CloudConflictNote[];
+}
+
+export interface CloudSyncProgress {
+  phase: string;
+  done: number;
+  total: number;
+  current_path: string | null;
+}
+
+export interface CloudPersistedStatus {
+  last_sync_ms: number | null;
+  last_error: string | null;
+  last_summary: CloudSyncSummary | null;
+  file_count: number;
+  conflicts: CloudConflictNote[];
+  recent_log: string[];
+}
+
+export interface CloudSyncSnapshot {
+  config: CloudSyncConfig;
+  providers: CloudProviderInfo[];
+  running: boolean;
+  progress: CloudSyncProgress | null;
+  status: CloudPersistedStatus;
+}
+
+export interface StartCloudSyncResponse {
+  started: boolean;
+  snapshot: CloudSyncSnapshot;
+}

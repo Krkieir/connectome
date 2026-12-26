@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  Cloud,
   FileUp,
   FolderOpen,
   Moon,
@@ -15,12 +16,14 @@ import type { ApiClient } from "../api/client";
 import type { AiConfig, AppConfig, ChatDocument, CliAgentsView } from "../api/types";
 import type { ThemeMode } from "../utils/palette";
 import { AiSettingsSection } from "./AiSettingsSection";
+import { CloudSyncSection } from "./CloudSyncSection";
 import { McpGatewaySection } from "./McpGatewaySection";
 
-export type SettingsTab = "general" | "ai" | "mcp" | "service";
+export type SettingsTab = "general" | "cloud" | "ai" | "mcp" | "service";
 
 const TABS: { id: SettingsTab; label: string; icon: typeof Plug }[] = [
   { id: "general", label: "Общие", icon: SlidersHorizontal },
+  { id: "cloud", label: "Облако", icon: Cloud },
   { id: "ai", label: "Модели AI", icon: Sparkles },
   { id: "mcp", label: "MCP-серверы", icon: Plug },
   { id: "service", label: "Обслуживание", icon: Wrench },
@@ -204,6 +207,13 @@ export function SettingsModal({
                   </div>
                 )}
               </>
+            )}
+
+            {tab === "cloud" && (
+              <CloudSyncSection
+                client={client}
+                archiveReady={Boolean(config?.archive_dir)}
+              />
             )}
 
             {tab === "ai" && (

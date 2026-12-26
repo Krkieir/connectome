@@ -1,0 +1,181 @@
+.ct-cloud-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+}
+
+.ct-cloud-provider {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--composer-line);
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.ct-cloud-provider:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+.ct-cloud-provider.active {
+  border-color: var(--gem-sys-color--primary);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 10%, transparent);
+}
+
+.ct-cloud-provider:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.ct-cloud-provider-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.ct-cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ct-cloud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.ct-cloud-field input {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--composer-line);
+  background: var(--gem-sys-color--surface-container-high, transparent);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13.5px;
+}
+
+.ct-cloud-account-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ct-cloud-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--composer-line);
+  background: color-mix(in srgb, var(--gem-sys-color--on-surface) 3%, transparent);
+}
+
+.ct-cloud-crumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.ct-cloud-folder-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 190px;
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.ct-cloud-folder-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ct-cloud-folder-item:hover {
+  background: var(--hover-bg);
+}
+
+.ct-cloud-new-folder {
+  display: flex;
+  gap: 8px;
+}
+
+.ct-cloud-new-folder input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--composer-line);
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13px;
+}
+
+.ct-cloud-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ct-cloud-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gem-sys-color--on-surface) 12%, transparent);
+  overflow: hidden;
+}
+
+.ct-cloud-progress-fill {
+  height: 100%;
+  background: var(--gem-sys-color--primary);
+  transition: width 160ms ease;
+}
+
+.ct-cloud-meta {
+  font-size: 12.5px;
+  color: var(--gem-sys-color--on-surface-variant);
+  word-break: break-word;
+}
+
+.ct-cloud-log {
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--composer-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.ct-cloud-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

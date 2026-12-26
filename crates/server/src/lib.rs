@@ -24,7 +24,7 @@ use tower_http::trace::TraceLayer;
 use crate::assets::serve_spa;
 use crate::auth::require_auth;
 use crate::config::load_or_init_config;
-use crate::routes::{ai, api, mcp, projects, sync, sync_ext};
+use crate::routes::{ai, api, cloud_sync, mcp, projects, sync, sync_ext};
 use crate::state::{AppState, ServerEvent, ServerRuntime};
 
 #[derive(Debug, Clone)]
@@ -111,6 +111,10 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
             &initial_auto_sync_cfg,
         ))),
         auto_sync_notify: Arc::new(Notify::new()),
+        cloud_sync_in_progress: Arc::new(AtomicBool::new(false)),
+        cloud_sync_cancel: Arc::new(AtomicBool::new(false)),
+        last_cloud_sync_progress: Arc::new(RwLock::new(None)),
+        cloud_sync_notify: Arc::new(Notify::new()),
         auth_token,
         mcp_allow_write: opts.mcp_allow_write
             || env_flag("CONNECTOME_MCP_ALLOW_WRITE"),
@@ -119,6 +123,7 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         http_client: reqwest::Client::new(),
     };
     sync::spawn_auto_sync_scheduler(state.clone());
+    cloud_sync::spawn_cloud_sync_scheduler(state.clone());
     Ok(state)
 }
 
@@ -213,6 +218,20 @@ pub fn build_router(state: AppState) -> Router {
             get(sync::get_auto_sync_status).post(sync::save_auto_sync_config_route),
         )
         .route("/sync/auto/run-now", post(sync::trigger_auto_sync_now))
+        .route("/cloud/status", get(cloud_sync::get_cloud_status))
+        .route("/cloud/config", put(cloud_sync::save_cloud_config))
+        .route("/cloud/filen/login", post(cloud_sync::filen_login))
+        .route("/cloud/{provider}/logout", post(cloud_sync::cloud_logout))
+        .route(
+            "/cloud/{provider}/folders/list",
+            post(cloud_sync::cloud_list_folders),
+        )
+        .route(
+            "/cloud/{provider}/folders/create",
+            post(cloud_sync::cloud_create_folder),
+        )
+        .route("/cloud/sync", post(cloud_sync::cloud_sync_now))
+        .route("/cloud/cancel", post(cloud_sync::cloud_cancel_sync))
         .route("/ai/config", get(ai::get_ai_config).post(ai::save_ai_config))
         .route("/ai/models", post(ai::list_ai_models))
         .route("/ai/agent", post(ai::ai_agent_sse))

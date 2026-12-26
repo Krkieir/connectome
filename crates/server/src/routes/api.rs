@@ -908,12 +908,16 @@ pub async fn sse_events(
                         ServerEvent::ArchiveUpdated(_) => "archive-updated",
                         ServerEvent::SyncProgress(_) => "gemini-sync-progress",
                         ServerEvent::AiEmbeddingProgress { .. } => "ai-embedding-progress",
+                        ServerEvent::CloudSyncProgress(_) => "cloud-sync-progress",
                     };
                     let data = match &evt {
                         ServerEvent::ArchiveUpdated(p) => {
                             serde_json::to_string(p).unwrap_or_default()
                         }
                         ServerEvent::SyncProgress(p) => {
+                            serde_json::to_string(p).unwrap_or_default()
+                        }
+                        ServerEvent::CloudSyncProgress(p) => {
                             serde_json::to_string(p).unwrap_or_default()
                         }
                         ServerEvent::AiEmbeddingProgress {
