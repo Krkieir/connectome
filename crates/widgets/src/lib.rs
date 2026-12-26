@@ -11,12 +11,17 @@
 
 pub mod error;
 pub mod harvester;
+pub mod maps;
 pub mod rewriter;
 pub mod server;
 
 pub use error::WidgetError;
 pub use harvester::{
     DEFAULT_MAX_ASSET_BYTES, DEFAULT_TIMEOUT_SECS, HarvesterConfig, VendorHarvester,
+};
+pub use maps::{
+    MapRouteGeometry, fetch_and_cache_osm_tile, fetch_osrm_route, is_valid_tile_coord,
+    parse_lat_lng_pair, parse_osrm_geojson_response,
 };
 pub use rewriter::{
     collect_external_urls, is_external_vendor_url, normalize_fetch_url, rewrite_widget_html,
