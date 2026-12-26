@@ -1393,12 +1393,23 @@ export function App() {
     onNotice: notify,
   };
 
+  const covered =
+    palette !== null ||
+    settingsTab !== null ||
+    showSources ||
+    showSynthesis ||
+    newProjectName !== null ||
+    editedProjectId !== null ||
+    authPromptOpen ||
+    mobileSidebarOpen;
+
   const home = (
     <HomePage
       theme={theme}
       localChatsCount={config?.total_chats ?? 0}
       messagesCount={config?.total_messages ?? 0}
       isSyncing={syncBusy}
+      paused={covered}
       chats={chats}
       tags={tags}
       onSync={() => void syncAll()}
@@ -1730,16 +1741,7 @@ export function App() {
               request={geminiRequest}
               rowOnly={geminiRowOnly}
               light={theme === "light"}
-              covered={
-                palette !== null ||
-                settingsTab !== null ||
-                showSources ||
-                showSynthesis ||
-                newProjectName !== null ||
-                editedProjectId !== null ||
-                authPromptOpen ||
-                mobileSidebarOpen
-              }
+              covered={covered}
               openMenus={openMenus}
               onError={setErrorMsg}
             />

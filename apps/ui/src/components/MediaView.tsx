@@ -14,8 +14,17 @@ import {
 import type { ApiClient } from "../api/client";
 import type { GoogleAccountSummary, MediaItem } from "../api/types";
 import { resolveChatAccountLabel } from "../utils/accounts";
+import { isMobileViewport } from "../utils/mobile";
 
 type MediaFilter = "all" | "images" | "video" | "files";
+
+const PAGE_DESKTOP = 120;
+const PAGE_MOBILE = 48;
+const DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+});
 
 interface MediaViewProps {
   client: ApiClient;
@@ -37,11 +46,7 @@ function formatDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
+  return DATE_FMT.format(d);
 }
 
 function getCategory(mime: string): Exclude<MediaFilter, "all"> {
@@ -71,6 +76,12 @@ export function MediaView({
   const [filter, setFilter] = useState<MediaFilter>("all");
   const [brokenKeys, setBrokenKeys] = useState<Record<string, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const pageSize = useMemo(() => (isMobileViewport() ? PAGE_MOBILE : PAGE_DESKTOP), []);
+  const [limit, setLimit] = useState(pageSize);
+
+  useEffect(() => {
+    setLimit(pageSize);
+  }, [filter, query, visibleChatIds, pageSize]);
 
   const loadMedia = useCallback(async () => {
     setLoading(true);
@@ -260,8 +271,9 @@ export function MediaView({
             </p>
           </div>
         ) : (
+          <>
           <div className="media-grid">
-            {filtered.map((item, idx) => {
+            {filtered.slice(0, limit).map((item, idx) => {
               const itemKey = `${item.chat_id}:${item.node_id}:${item.attachment_id}`;
               const url = client.mediaUrl(item.relative_path);
               const isImage =
@@ -284,6 +296,7 @@ export function MediaView({
                         src={url}
                         alt={item.filename}
                         loading="lazy"
+                        decoding="async"
                         className="media-thumb-img"
                         onError={() =>
                           setBrokenKeys((prev) =>
@@ -339,6 +352,16 @@ export function MediaView({
               );
             })}
           </div>
+          {filtered.length > limit && (
+            <button
+              type="button"
+              className="btn-secondary ct-list-more"
+              onClick={() => setLimit((n) => n + pageSize)}
+            >
+              Показать ещё {Math.min(pageSize, filtered.length - limit)}
+            </button>
+          )}
+          </>
         )}
       </div>
 

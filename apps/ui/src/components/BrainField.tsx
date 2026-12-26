@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { memo, useEffect, useMemo, useRef } from "react";
 import { TONES, type ThemeMode } from "../utils/palette";
 import { getProviderLabel, getProviderTone } from "../utils/providers";
 
@@ -21,6 +21,8 @@ export interface BrainFieldProps {
   theme: ThemeMode;
   /** Ускоряет импульсы во время синхронизации */
   isSyncing?: boolean;
+  /** Останавливает цикл отрисовки, когда главная скрыта под меню или окном */
+  paused?: boolean;
   /** Подсвечивает один чат или область тега */
   highlight?: BrainHighlight | null;
   onSelectChat?: (chatId: string) => void;
@@ -31,6 +33,7 @@ const MAX_CHATS = 600;
 const TISSUE_POINTS = 620;
 const LINKS_PER_POINT = 3;
 const MAX_LINK = 0.34;
+const MAX_LINK_SQ = MAX_LINK * MAX_LINK;
 export const DEPTH_BUCKETS = 5;
 const PULSE_COUNT = 46;
 const INTRO_MS = 1700;
@@ -118,14 +121,17 @@ export function buildScene(chats: BrainFieldChat[]): Scene {
   const groups = Array.from(byTag.entries()).sort((a, b) => b[1].length - a[1].length);
   const taken = new Uint8Array(count);
   groups.forEach(([tag, members], g) => {
-    const y = 1 - (2 * (g + 0.5)) / groups.length;
-    const phi = g * 2.39996;
-    const s = Math.sqrt(1 - y * y);
-    const ax = Math.cos(phi) * s * 0.7;
-    const ay = y * 0.6 + 0.05;
-    const az = Math.sin(phi) * s;
-    const order = Array.from({ length: count }, (_, i) => i).filter((i) => !taken[i]);
+    const order: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (!taken[i]) order.push(i);
+    }
     if (tag !== "") {
+      const y = 1 - (2 * (g + 0.5)) / groups.length;
+      const phi = g * 2.39996;
+      const s = Math.sqrt(1 - y * y);
+      const ax = Math.cos(phi) * s * 0.7;
+      const ay = y * 0.6 + 0.05;
+      const az = Math.sin(phi) * s;
       const dist = (i: number) =>
         (pos[i * 3] - ax) ** 2 + (pos[i * 3 + 1] - ay) ** 2 + (pos[i * 3 + 2] - az) ** 2;
       order.sort((a, b) => dist(a) - dist(b));
@@ -141,18 +147,22 @@ export function buildScene(chats: BrainFieldChat[]): Scene {
   const adjacency: number[][] = Array.from({ length: count }, () => []);
   const links: number[] = [];
   for (let i = 0; i < count; i++) {
+    const ix = pos[i * 3];
+    const iy = pos[i * 3 + 1];
+    const iz = pos[i * 3 + 2];
     const near: { j: number; d: number }[] = [];
     for (let j = 0; j < count; j++) {
       if (j === i) continue;
-      const d = Math.hypot(
-        pos[i * 3] - pos[j * 3],
-        pos[i * 3 + 1] - pos[j * 3 + 1],
-        pos[i * 3 + 2] - pos[j * 3 + 2],
-      );
-      if (d < MAX_LINK) near.push({ j, d });
+      const dx = ix - pos[j * 3];
+      const dy = iy - pos[j * 3 + 1];
+      const dz = iz - pos[j * 3 + 2];
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < MAX_LINK_SQ) near.push({ j, d: dSq });
     }
     near.sort((a, b) => a.d - b.d);
-    for (const { j } of near.slice(0, LINKS_PER_POINT)) {
+    const limit = Math.min(LINKS_PER_POINT, near.length);
+    for (let n = 0; n < limit; n++) {
+      const j = near[n].j;
       if (adjacency[i].includes(j)) continue;
       adjacency[i].push(j);
       adjacency[j].push(i);
@@ -180,10 +190,11 @@ function createGlowSprite(color: string): HTMLCanvasElement {
   return sprite;
 }
 
-export const BrainField: React.FC<BrainFieldProps> = ({
+export const BrainField: React.FC<BrainFieldProps> = memo(({
   chats,
   theme,
   isSyncing = false,
+  paused = false,
   highlight = null,
   onSelectChat,
 }) => {
@@ -196,8 +207,8 @@ export const BrainField: React.FC<BrainFieldProps> = ({
   const scene = useMemo(() => buildScene(visible), [visible]);
 
   // Кадр читает свежие значения из ref, чтобы не пересоздавать цикл отрисовки
-  const live = useRef({ isSyncing, highlight, onSelectChat });
-  live.current = { isSyncing, highlight, onSelectChat };
+  const live = useRef({ isSyncing, paused, highlight, onSelectChat });
+  live.current = { isSyncing, paused, highlight, onSelectChat };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -237,6 +248,8 @@ export const BrainField: React.FC<BrainFieldProps> = ({
     const sy = new Float32Array(count);
     const depth = new Float32Array(count);
     const flare = new Float32Array(count);
+    const linkBuckets: number[][] = Array.from({ length: DEPTH_BUCKETS }, () => []);
+    const nodeBuckets: number[][] = Array.from({ length: DEPTH_BUCKETS }, () => []);
 
     const rng = createRng(99);
     const pulses = Array.from({ length: PULSE_COUNT }, (_, i) => {
@@ -252,7 +265,7 @@ export const BrainField: React.FC<BrainFieldProps> = ({
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (reduced) draw(performance.now());
+      if (width > 0 && height > 0) draw(performance.now());
     };
 
     const project = (now: number) => {
@@ -291,11 +304,15 @@ export const BrainField: React.FC<BrainFieldProps> = ({
     };
 
     const updateHover = () => {
+      if (!pointer && hovered === -1) return;
       let best = -1;
       if (pointer && !drag?.moved) {
         let bestScore = HIT_RADIUS;
         for (const i of chatNodes) {
-          const score = Math.hypot(sx[i] - pointer.x, sy[i] - pointer.y) + (1 - depth[i]) * 6;
+          const dx = sx[i] - pointer.x;
+          const dy = sy[i] - pointer.y;
+          if (Math.abs(dx) > HIT_RADIUS || Math.abs(dy) > HIT_RADIUS) continue;
+          const score = Math.sqrt(dx * dx + dy * dy) + (1 - depth[i]) * 6;
           if (score < bestScore) {
             bestScore = score;
             best = i;
@@ -323,21 +340,39 @@ export const BrainField: React.FC<BrainFieldProps> = ({
     };
 
     const draw = (now: number) => {
+      if (width <= 0 || height <= 0) return;
       project(now);
       updateHover();
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = isDark ? "lighter" : "source-over";
       const dimmed = live.current.highlight !== null || hovered >= 0;
 
+      // Один проход раскладывает связи и точки ткани по корзинам глубины
+      for (let b = 0; b < DEPTH_BUCKETS; b++) {
+        linkBuckets[b].length = 0;
+        nodeBuckets[b].length = 0;
+      }
+      for (let l = 0; l < links.length; l += 2) {
+        const d = (depth[links[l]] + depth[links[l + 1]]) * 0.5;
+        const b = Math.min(DEPTH_BUCKETS - 1, Math.floor(d * DEPTH_BUCKETS));
+        linkBuckets[b].push(l);
+      }
+      for (let i = 0; i < count; i++) {
+        if (chatOf[i] >= 0) continue;
+        const b = Math.min(DEPTH_BUCKETS - 1, Math.floor(depth[i] * DEPTH_BUCKETS));
+        nodeBuckets[b].push(i);
+      }
+
       // Связи рисуются пачками по глубине: один stroke на группу
       ctx.lineWidth = isDark ? 0.8 : 0.9;
       for (let bucket = 0; bucket < DEPTH_BUCKETS; bucket++) {
+        const list = linkBuckets[bucket];
+        if (list.length === 0) continue;
         ctx.beginPath();
-        for (let l = 0; l < links.length; l += 2) {
+        for (let k = 0; k < list.length; k++) {
+          const l = list[k];
           const a = links[l];
           const b = links[l + 1];
-          const d = (depth[a] + depth[b]) / 2;
-          if (Math.min(DEPTH_BUCKETS - 1, Math.floor(d * DEPTH_BUCKETS)) !== bucket) continue;
           ctx.moveTo(sx[a], sy[a]);
           ctx.lineTo(sx[b], sy[b]);
         }
@@ -347,10 +382,11 @@ export const BrainField: React.FC<BrainFieldProps> = ({
       }
 
       for (let bucket = 0; bucket < DEPTH_BUCKETS; bucket++) {
+        const list = nodeBuckets[bucket];
+        if (list.length === 0) continue;
         ctx.beginPath();
-        for (let i = 0; i < count; i++) {
-          if (chatOf[i] >= 0) continue;
-          if (Math.min(DEPTH_BUCKETS - 1, Math.floor(depth[i] * DEPTH_BUCKETS)) !== bucket) continue;
+        for (let k = 0; k < list.length; k++) {
+          const i = list[k];
           const r = 0.6 + depth[i] * 0.9;
           ctx.moveTo(sx[i] + r, sy[i]);
           ctx.arc(sx[i], sy[i], r, 0, Math.PI * 2);
@@ -364,7 +400,7 @@ export const BrainField: React.FC<BrainFieldProps> = ({
           const x = sx[p.a] + (sx[p.b] - sx[p.a]) * p.t;
           const y = sy[p.a] + (sy[p.b] - sy[p.a]) * p.t;
           const tail = Math.max(0, p.t - 0.55);
-          const d = (depth[p.a] + depth[p.b]) / 2;
+          const d = (depth[p.a] + depth[p.b]) * 0.5;
           ctx.globalAlpha = 0.25 + d * 0.75;
           ctx.strokeStyle = p.color;
           ctx.lineWidth = 1.4;
@@ -418,11 +454,30 @@ export const BrainField: React.FC<BrainFieldProps> = ({
     };
 
     const loop = (now: number) => {
+      raf = 0;
+      if (document.hidden || live.current.paused) return;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       step(dt);
       draw(now);
       raf = requestAnimationFrame(loop);
+    };
+
+    const startLoop = () => {
+      if (reduced || raf || document.hidden || live.current.paused) return;
+      last = performance.now();
+      raf = requestAnimationFrame(loop);
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else {
+        startLoop();
+      }
     };
 
     const toLocal = (e: PointerEvent) => {
@@ -472,16 +527,18 @@ export const BrainField: React.FC<BrainFieldProps> = ({
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     resize();
+    document.addEventListener("visibilitychange", onVisibility);
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointercancel", onLeave);
     canvas.addEventListener("pointerleave", onLeave);
-    if (!reduced) raf = requestAnimationFrame(loop);
+    startLoop();
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
@@ -489,7 +546,7 @@ export const BrainField: React.FC<BrainFieldProps> = ({
       canvas.removeEventListener("pointerleave", onLeave);
       label.dataset.visible = "false";
     };
-  }, [scene, theme, visible]);
+  }, [scene, theme, visible, paused]);
 
   return (
     <div className="ct-brain">
@@ -502,4 +559,4 @@ export const BrainField: React.FC<BrainFieldProps> = ({
       <div ref={labelRef} className="ct-brain-label" data-visible="false" aria-hidden="true" />
     </div>
   );
-};
+});

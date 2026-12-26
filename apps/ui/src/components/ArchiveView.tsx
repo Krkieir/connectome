@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 import {
   BarChart3,
   Images,
@@ -25,10 +25,17 @@ import { pluralRu } from "../utils/format";
 import type { ThemeMode } from "../utils/palette";
 import { ArchiveList } from "./ArchiveList";
 import { FilterBar } from "./FilterBar";
-import { GraphView } from "./GraphView";
-import { MediaView } from "./MediaView";
 import { PROJECT_KIND_LABELS } from "./ProjectCard";
-import { StatsView } from "./StatsView";
+
+const GraphView = lazy(() =>
+  import("./GraphView").then((m) => ({ default: m.GraphView })),
+);
+const MediaView = lazy(() =>
+  import("./MediaView").then((m) => ({ default: m.MediaView })),
+);
+const StatsView = lazy(() =>
+  import("./StatsView").then((m) => ({ default: m.StatsView })),
+);
 
 export type ArchiveMode = "list" | "graph" | "media" | "stats";
 
@@ -202,34 +209,40 @@ export function ArchiveView({
       </div>
 
       {mode === "graph" ? (
-        <GraphView
-          client={client}
-          theme={theme}
-          selectedChatId={selectedChatId}
-          refreshSignal={refreshSignal}
-          accounts={accounts}
-          filter={filter}
-          visibleChatIds={visibleIds}
-          onProjectChange={selectProject}
-          onProjectsChanged={onProjectsChanged}
-          onSelectChat={onSelectChat}
-        />
+        <Suspense fallback={<div className="ct-empty">Загрузка графа…</div>}>
+          <GraphView
+            client={client}
+            theme={theme}
+            selectedChatId={selectedChatId}
+            refreshSignal={refreshSignal}
+            accounts={accounts}
+            filter={filter}
+            visibleChatIds={visibleIds}
+            onProjectChange={selectProject}
+            onProjectsChanged={onProjectsChanged}
+            onSelectChat={onSelectChat}
+          />
+        </Suspense>
       ) : mode === "media" ? (
-        <MediaView
-          client={client}
-          refreshSignal={refreshSignal}
-          accounts={accounts}
-          visibleChatIds={visibleIds}
-          onSelectChat={onSelectChat}
-        />
+        <Suspense fallback={<div className="ct-empty">Загрузка медиа…</div>}>
+          <MediaView
+            client={client}
+            refreshSignal={refreshSignal}
+            accounts={accounts}
+            visibleChatIds={visibleIds}
+            onSelectChat={onSelectChat}
+          />
+        </Suspense>
       ) : mode === "stats" ? (
-        <StatsView
-          client={client}
-          refreshSignal={refreshSignal}
-          filter={filter}
-          onFilterChange={changeFilter}
-          onSelectChat={onSelectChat}
-        />
+        <Suspense fallback={<div className="ct-empty">Загрузка статистики…</div>}>
+          <StatsView
+            client={client}
+            refreshSignal={refreshSignal}
+            filter={filter}
+            onFilterChange={changeFilter}
+            onSelectChat={onSelectChat}
+          />
+        </Suspense>
       ) : visible.length > 0 ? (
         <ArchiveList
           // A new filter is a new list: start from its first page.

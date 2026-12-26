@@ -1,10 +1,12 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Image as ImageIcon, Pin } from "lucide-react";
 import type { ChatSummaryItem } from "../api/types";
 import { dateGroupLabel, formatRelativeDay, pluralRu } from "../utils/format";
+import { isMobileViewport } from "../utils/mobile";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 
-const PAGE = 200;
+const PAGE_DESKTOP = 200;
+const PAGE_MOBILE = 60;
 
 interface ArchiveListProps {
   chats: ChatSummaryItem[];
@@ -16,7 +18,7 @@ interface ArchiveListProps {
 }
 
 /** Every chat of the archive, newest first, grouped by date. */
-export function ArchiveList({
+export const ArchiveList = memo(function ArchiveList({
   chats,
   accountLabel,
   scrollMemo,
@@ -24,12 +26,18 @@ export function ArchiveList({
   onSelectTag,
 }: ArchiveListProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const pageSize = useMemo(() => (isMobileViewport() ? PAGE_MOBILE : PAGE_DESKTOP), []);
   // Enough rows for the remembered position, 45 px being the shortest row.
-  const [limit, setLimit] = useState(() => PAGE + Math.ceil((scrollMemo.current ?? 0) / 45));
+  const [limit, setLimit] = useState(
+    () => pageSize + Math.ceil((scrollMemo.current ?? 0) / 45),
+  );
 
   useLayoutEffect(() => {
     if (ref.current) ref.current.scrollTop = scrollMemo.current ?? 0;
   }, [scrollMemo]);
+
+  const now = new Date();
+  let prevGroup = "";
 
   return (
     <div
@@ -40,9 +48,10 @@ export function ArchiveList({
       }}
     >
       <div className="ct-list-inner">
-        {chats.slice(0, limit).map((c, i) => {
-          const group = dateGroupLabel(c.updated_at);
-          const isFirst = i === 0 || dateGroupLabel(chats[i - 1].updated_at) !== group;
+        {chats.slice(0, limit).map((c) => {
+          const group = dateGroupLabel(c.updated_at, now);
+          const isFirst = group !== prevGroup;
+          prevGroup = group;
           const account = accountLabel(c);
           return (
             <Fragment key={c.chat_id}>
@@ -86,7 +95,7 @@ export function ArchiveList({
                   ))}
                 </span>
                 <time className="ct-row-date" dateTime={c.updated_at}>
-                  {formatRelativeDay(c.updated_at)}
+                  {formatRelativeDay(c.updated_at, now)}
                 </time>
               </div>
             </Fragment>
@@ -96,12 +105,12 @@ export function ArchiveList({
           <button
             type="button"
             className="btn-secondary ct-list-more"
-            onClick={() => setLimit((n) => n + PAGE)}
+            onClick={() => setLimit((n) => n + pageSize)}
           >
-            Показать ещё {Math.min(PAGE, chats.length - limit)}
+            Показать ещё {Math.min(pageSize, chats.length - limit)}
           </button>
         )}
       </div>
     </div>
   );
-}
+});

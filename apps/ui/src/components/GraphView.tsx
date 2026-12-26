@@ -26,6 +26,7 @@ import type {
 import { type ArchiveFilter, isNarrowed } from "../utils/archiveFilter";
 import { TONES, type ThemeMode } from "../utils/palette";
 import { getProviderLabel, getProviderTone } from "../utils/providers";
+import { isMobileViewport } from "../utils/mobile";
 import { PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import { resolveChatAccountLabel } from "../utils/accounts";
@@ -548,6 +549,7 @@ export function GraphView({
       }
     }
 
+    const mobile = isMobileViewport();
     if (graph.order === 1) {
       const onlyId = graph.nodes()[0];
       graph.setNodeAttribute(onlyId, "x", 0);
@@ -556,7 +558,9 @@ export function GraphView({
       circular.assign(graph, { scale: 100 });
       if (graph.size > 0) {
         forceAtlas2.assign(graph, {
-          iterations: Math.min(120, 40 + graph.order),
+          iterations: mobile
+            ? Math.min(60, 24 + graph.order)
+            : Math.min(120, 40 + graph.order),
           settings: {
             gravity: 1,
             scalingRatio: repulsion,
@@ -597,6 +601,14 @@ export function GraphView({
         itemSizesReference: "screen",
         zoomToSizeRatioFunction: (ratio) =>
           ratio > 1 ? Math.pow(ratio, 0.25) : Math.sqrt(Math.max(ratio, 0.05)),
+        ...(mobile
+          ? {
+              hideEdgesOnMove: true,
+              hideLabelsOnMove: true,
+              antialiasEdges: false,
+              labelDensity: 0.5,
+            }
+          : {}),
       },
       nodeReducer: (node, data) => {
         const base =
@@ -789,9 +801,9 @@ export function GraphView({
         }
       });
 
-      // Soft repulsion among neighbors/local nodes (fast O(N^2) cap for <= 350 nodes)
+      // Soft repulsion among neighbors/local nodes (fast O(N^2) cap)
       const nodeIds = graph.nodes();
-      if (nodeIds.length <= 350) {
+      if (nodeIds.length <= (mobile ? 160 : 350)) {
         const repK = repulsion * 0.0015;
         for (let i = 0; i < nodeIds.length; i++) {
           const a = nodeIds[i];

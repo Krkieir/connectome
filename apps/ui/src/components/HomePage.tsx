@@ -14,6 +14,7 @@ export interface HomePageProps {
   localChatsCount?: number;
   messagesCount?: number;
   isSyncing?: boolean;
+  paused?: boolean;
   chats?: HomePageChat[];
   tags?: { tag: string; count: number }[];
   onSync?: () => void;
@@ -26,6 +27,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   localChatsCount = 0,
   messagesCount = 0,
   isSyncing = false,
+  paused = false,
   chats = [],
   tags = [],
   onSync,
@@ -51,6 +53,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         chats={chats}
         theme={theme}
         isSyncing={isSyncing}
+        paused={paused}
         highlight={highlight}
         onSelectChat={onSelectChat}
       />

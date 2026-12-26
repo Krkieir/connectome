@@ -12,5 +12,16 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("highlight.js")) return "hljs";
+          if (id.includes("katex")) return "katex";
+          if (id.includes("sigma") || id.includes("graphology")) return "graph";
+          if (id.includes("react-dom") || id.includes("react/")) return "react";
+        },
+      },
+    },
   },
 });

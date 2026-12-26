@@ -1,4 +1,11 @@
 const DAY_MS = 86_400_000;
+const DAY_MONTH_FMT = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" });
+const DAY_MONTH_YEAR_FMT = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const MONTH_FMT = new Intl.DateTimeFormat("ru-RU", { month: "long" });
 
 /** Русская форма слова для числа: 1 чат, 2 чата, 5 чатов */
 export function pluralRu(n: number, one: string, few: string, many: string): string {
@@ -23,11 +30,9 @@ export function formatRelativeDay(iso: string, now = new Date()): string {
   if (days <= 0) return "сегодня";
   if (days === 1) return "вчера";
   if (days < 7) return `${days} ${pluralRu(days, "день", "дня", "дней")} назад`;
-  return date.toLocaleDateString("ru-RU", {
-    day: "numeric",
-    month: "short",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+  return date.getFullYear() === now.getFullYear()
+    ? DAY_MONTH_FMT.format(date)
+    : DAY_MONTH_YEAR_FMT.format(date);
 }
 
 /** Заголовок группы в списке чатов */
@@ -39,7 +44,7 @@ export function dateGroupLabel(iso: string, now = new Date()): string {
   if (days === 1) return "Вчера";
   if (days < 7) return "За неделю";
   if (days < 30) return "За месяц";
-  const month = date.toLocaleDateString("ru-RU", { month: "long" });
+  const month = MONTH_FMT.format(date);
   const label = month.charAt(0).toUpperCase() + month.slice(1);
   return date.getFullYear() === now.getFullYear() ? label : `${label} ${date.getFullYear()}`;
 }

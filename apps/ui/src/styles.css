@@ -2360,6 +2360,8 @@ html, body, #root {
   overflow: hidden;
   border: 1px solid var(--gem-sys-color--outline-variant);
   background: var(--gem-sys-color--surface-container);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
   transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -2423,8 +2425,7 @@ html, body, #root {
   font-weight: 500;
   text-transform: capitalize;
   color: #fff;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.74);
 }
 
 .media-card-body {

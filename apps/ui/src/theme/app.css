@@ -642,6 +642,8 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 14px;
   padding: 0 12px;
   border-radius: 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
 }
 
 .ct-row:hover {
@@ -1095,6 +1097,14 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 12px;
   background: color-mix(in srgb, var(--gem-sys-color--surface-container) 90%, transparent);
   backdrop-filter: blur(12px);
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  .ct-home-modes {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--gem-sys-color--surface-container);
+  }
 }
 
 .ct-home-modes button {

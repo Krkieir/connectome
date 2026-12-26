@@ -981,6 +981,24 @@ button.gem-hm-cell:hover {
   }
 }
 
+@media (max-width: 900px), (pointer: coarse) {
+  .modal-backdrop,
+  .gem-modal-backdrop,
+  .gem-search-modal-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .gem-graph-search,
+  .gem-graph-floating-bar .gem-icon-btn,
+  .gem-graph-settings-panel,
+  .gem-graph-tooltip {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--gem-sys-color--surface-container);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
