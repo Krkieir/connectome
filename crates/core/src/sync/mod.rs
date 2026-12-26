@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod antigravity_client;
 pub mod auto_sync;
 pub mod chatgpt_client;
+pub mod cloud;
 pub mod deepseek_client;
 pub mod gemini_client;
 pub mod myactivity_client;
