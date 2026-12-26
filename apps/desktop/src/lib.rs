@@ -11,6 +11,8 @@ mod state;
 
 use std::fs;
 use tauri::Manager;
+#[cfg(mobile)]
+use tauri::{Emitter, RunEvent};
 use tauri::http::Response;
 use tracing::warn;
 
@@ -247,10 +249,61 @@ pub fn run() {
             projects_commands::ai_synthesize_projects_apply_cmd,
             projects_commands::ai_route_chat_to_project_cmd,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .unwrap_or_else(|err| {
-            eprintln!("error while running tauri application: {err}");
+            eprintln!("error while building tauri application: {err}");
             std::process::exit(1);
+        })
+        .run(|app_handle, event| {
+            #[cfg(mobile)]
+            if matches!(event, RunEvent::Resumed) {
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    use std::sync::atomic::Ordering;
+                    let Some(state) = handle.try_state::<AppState>() else {
+                        return;
+                    };
+                    if state.sync_in_progress.load(Ordering::Acquire)
+                        || state.cloud_sync_in_progress.load(Ordering::Acquire)
+                    {
+                        return;
+                    }
+                    let (db, store_opt) = {
+                        let rt = state.runtime.read().await;
+                        (rt.db.clone(), rt.store.clone())
+                    };
+                    let Some(store) = store_opt else {
+                        return;
+                    };
+                    let res = tokio::task::spawn_blocking(move || {
+                        let report = connectome_index::sync_from_archive(&db, &store)?;
+                        let has_changes = !report.added_or_updated_chats.is_empty()
+                            || !report.removed_chats.is_empty()
+                            || !report.updated_annotations.is_empty();
+                        if has_changes {
+                            let _ = connectome_index::rebuild_graph_edges(
+                                &db,
+                                &store,
+                                &connectome_index::GraphConfig::default(),
+                            );
+                        }
+                        Ok::<_, connectome_index::IndexError>((has_changes, report))
+                    })
+                    .await;
+                    if let Ok(Ok((true, report))) = res {
+                        let _ = handle.emit(
+                            "archive-updated",
+                            connectome_index::IndexUpdateEvent {
+                                updated_chat_ids: report.added_or_updated_chats,
+                                removed_chat_ids: report.removed_chats,
+                                updated_annotation_chat_ids: report.updated_annotations,
+                            },
+                        );
+                    }
+                });
+            }
+            #[cfg(not(mobile))]
+            let _ = (app_handle, event);
         });
 }
 
