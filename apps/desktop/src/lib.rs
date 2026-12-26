@@ -1,6 +1,10 @@
 mod cloud_sync_commands;
 mod commands;
 mod commands_ext;
+#[cfg(not(mobile))]
+mod gemini_pane;
+#[cfg(mobile)]
+#[path = "gemini_pane_mobile.rs"]
 mod gemini_pane;
 mod projects_commands;
 mod state;

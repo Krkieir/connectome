@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+#[cfg(not(mobile))]
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -9,17 +11,19 @@ use connectome_core::{
     ChatAnnotation, ChatDocument, ChatGptSyncClient, DEFAULT_EARLY_STOP_THRESHOLD,
     DeltaEarlyStop, GeminiIndexMap, GeminiSyncClient, GoogleAccountRecord, GoogleAccountSummary,
     MarkdownExportOptions, MyActivityClient, ProvidersSnapshot, WidgetKind, WidgetRef,
-    account_profile_dir, build_providers_snapshot, chat_matches_local_with_cached_media,
+    build_providers_snapshot, chat_matches_local_with_cached_media,
     check_all_accounts_health, collect_sync_accounts, detect_google_account_email,
     export_chat_to_file, is_auto_pause_error, is_default_account_label, is_sync_history_complete, load_auto_sync_config,
     load_chatgpt_session_file, load_gemini_session_file, load_google_accounts,
     myactivity_entry_to_chat_document, next_new_account_id_and_label,
     parse_chatgpt_conversations_export, parse_gemini_fixture_json, remove_chatgpt_session_file,
     save_auto_sync_config, save_chatgpt_session_file, save_google_accounts,
-    set_account_myactivity_cookies, set_sync_history_complete, store_downloaded_attachment, summarize_google_accounts,
+    set_sync_history_complete, store_downloaded_attachment, summarize_google_accounts,
     update_account_label_if_default, update_chatgpt_session_identity,
     upsert_google_account_cookies, write_atomic,
 };
+#[cfg(not(mobile))]
+use connectome_core::{account_profile_dir, set_account_myactivity_cookies};
 use connectome_index::{
     ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexDb, IndexUpdateEvent, SearchHit,
     SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph as query_graph,
@@ -29,7 +33,9 @@ use connectome_widgets::VendorHarvester;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(not(mobile))]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 use tracing::warn;
 
 use crate::state::{AppConfig, AppState};
@@ -490,6 +496,7 @@ pub struct GeminiSyncProgress {
     pub last_error: Option<String>,
 }
 
+#[cfg(not(mobile))]
 pub(crate) fn spawn_resolve_account_email(
     local_cache_dir: PathBuf,
     account_id: String,
@@ -505,6 +512,7 @@ pub(crate) fn spawn_resolve_account_email(
     });
 }
 
+#[cfg(not(mobile))]
 pub(crate) fn collect_gemini_cookies_from_webview(win: &tauri::Webview) -> Option<String> {
     let mut jar: BTreeMap<String, String> = BTreeMap::new();
     for domain_url in ["https://gemini.google.com", "https://google.com"] {
@@ -527,6 +535,16 @@ pub(crate) fn collect_gemini_cookies_from_webview(win: &tauri::Webview) -> Optio
     Some(header)
 }
 
+#[cfg(mobile)]
+async fn flush_open_login_window(
+    _app: &AppHandle,
+    _state: &AppState,
+    _local_cache_dir: &std::path::Path,
+) -> Option<String> {
+    None
+}
+
+#[cfg(not(mobile))]
 async fn flush_open_login_window(
     app: &AppHandle,
     state: &AppState,
@@ -580,6 +598,13 @@ pub async fn open_gemini_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (account_id, app, state);
+        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
 
     if let Some(existing_win) = app.get_webview_window("gemini-login") {
@@ -670,8 +695,10 @@ pub async fn open_gemini_login(
     });
 
     Ok(())
+    }
 }
 
+#[cfg(not(mobile))]
 fn collect_myactivity_cookies_from_window(win: &tauri::WebviewWindow) -> Option<String> {
     let myactivity_url = "https://myactivity.google.com".parse::<tauri::Url>().ok()?;
     let myact_cookies = win.cookies_for_url(myactivity_url).ok()?;
@@ -712,6 +739,13 @@ async fn ensure_myactivity_cookies_for_account(
         return Ok(saved_myact.clone());
     }
 
+    #[cfg(mobile)]
+    {
+        let _ = (app, account_label);
+        return Err("Окно входа в MyActivity недоступно на Android — используйте ручной ввод MyActivity cookie".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
     if let Some(existing_win) = app.get_webview_window("myactivity-auth") {
         let _ = existing_win.close();
         for _ in 0..15 {
@@ -756,6 +790,7 @@ async fn ensure_myactivity_cookies_for_account(
 
     let _ = win.close();
     Err("Таймаут ожидания авторизации на myactivity.google.com".to_string())
+    }
 }
 
 #[tauri::command]
@@ -958,13 +993,16 @@ pub async fn rename_google_account(
 
 #[tauri::command]
 pub async fn logout_gemini(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("gemini-login") {
-        let _ = win.clear_all_browsing_data();
-        let _ = win.close();
-    }
-    if let Some(win) = app.get_webview_window("myactivity-auth") {
-        let _ = win.clear_all_browsing_data();
-        let _ = win.close();
+    #[cfg(not(mobile))]
+    {
+        if let Some(win) = app.get_webview_window("gemini-login") {
+            let _ = win.clear_all_browsing_data();
+            let _ = win.close();
+        }
+        if let Some(win) = app.get_webview_window("myactivity-auth") {
+            let _ = win.clear_all_browsing_data();
+            let _ = win.close();
+        }
     }
     *state.login_window_target.write().await = None;
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
@@ -2573,6 +2611,7 @@ pub struct ImportChatGptJsonResult {
     pub skipped: usize,
 }
 
+#[cfg(not(mobile))]
 fn collect_chatgpt_cookies_from_window(win: &tauri::WebviewWindow) -> Option<String> {
     let url = "https://chatgpt.com/".parse::<tauri::Url>().ok()?;
     let cookies = win.cookies_for_url(url).ok()?;
@@ -2592,6 +2631,13 @@ pub async fn open_chatgpt_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
 
     if let Some(existing) = app.get_webview_window("chatgpt-login") {
@@ -2627,6 +2673,7 @@ pub async fn open_chatgpt_login(
     });
 
     Ok(())
+    }
 }
 
 #[tauri::command]
@@ -2636,11 +2683,14 @@ pub async fn check_chatgpt_auth(
 ) -> Result<ChatGptAuthStatus, String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
 
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("chatgpt-login")
         && let Some(header) = collect_chatgpt_cookies_from_window(&win)
     {
         let _ = save_chatgpt_session_file(&local_cache_dir, &header, None, None, "webview");
     }
+    #[cfg(mobile)]
+    let _ = &app;
 
     Ok(match load_chatgpt_session_file(&local_cache_dir) {
         Some(s) => ChatGptAuthStatus {
@@ -2704,9 +2754,12 @@ pub async fn set_chatgpt_manual_auth(
 #[tauri::command]
 pub async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("chatgpt-login") {
         let _ = win.close();
     }
+    #[cfg(mobile)]
+    let _ = &app;
     remove_chatgpt_session_file(&local_cache_dir)
 }
 
@@ -2746,6 +2799,7 @@ pub async fn start_chatgpt_sync(
         (rt.local_cache_dir.clone(), store)
     };
 
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("chatgpt-login")
         && let Some(header) = collect_chatgpt_cookies_from_window(&win)
     {

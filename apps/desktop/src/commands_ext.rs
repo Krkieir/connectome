@@ -1,21 +1,30 @@
+#[cfg(not(mobile))]
 use std::fs;
 use std::path::Path;
+#[cfg(not(mobile))]
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(mobile))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+#[cfg(not(mobile))]
 use std::time::Duration;
 
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
     PerplexitySyncClient, download_deepseek_doc_attachments, download_perplexity_doc_attachments,
     is_sync_history_complete, load_deepseek_session_file,
-    load_perplexity_session_file, parse_deepseek_user_token,
+    load_perplexity_session_file,
     remove_deepseek_session_file, remove_perplexity_session_file, save_deepseek_session_file,
     save_perplexity_session_file, set_sync_history_complete, update_deepseek_session_identity,
     update_perplexity_session_identity,
 };
+#[cfg(not(mobile))]
+use connectome_core::parse_deepseek_user_token;
 use connectome_index::{GraphConfig, IndexDb, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, State};
+#[cfg(not(mobile))]
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::commands::{GeminiSyncProgress, SyncFlagReset, spawn_auto_process};
 use crate::state::AppState;
@@ -51,6 +60,7 @@ pub struct PerplexityAuthStatus {
     pub updated_at: Option<String>,
 }
 
+#[cfg(not(mobile))]
 fn collect_cookies_for(win: &tauri::WebviewWindow, url_str: &str) -> Option<String> {
     let url = url_str.parse::<tauri::Url>().ok()?;
     let cookies = win.cookies_for_url(url).ok()?;
@@ -67,10 +77,12 @@ fn collect_cookies_for(win: &tauri::WebviewWindow, url_str: &str) -> Option<Stri
 
 // ---------- DeepSeek Desktop ----------
 
+#[cfg(not(mobile))]
 const DEEPSEEK_URL: &str = "https://chat.deepseek.com/";
 
 /// Reads `localStorage.userToken`, the Bearer token DeepSeek's API requires. Returns `None`
 /// while the window is not signed in, shows another site (OAuth), or does not answer in time.
+#[cfg(not(mobile))]
 async fn read_deepseek_token(win: &tauri::WebviewWindow) -> Option<String> {
     const SCRIPT: &str = "(() => { try { return location.hostname === 'chat.deepseek.com' \
         ? localStorage.getItem('userToken') : null; } catch { return null; } })()";
@@ -91,6 +103,7 @@ async fn read_deepseek_token(win: &tauri::WebviewWindow) -> Option<String> {
 
 /// Saves the login of an open DeepSeek window. A window that is not signed in never replaces a
 /// stored session that has a token.
+#[cfg(not(mobile))]
 async fn capture_deepseek_session(win: &tauri::WebviewWindow, cache_dir: &Path) -> bool {
     let token = read_deepseek_token(win).await;
     let existing = load_deepseek_session_file(cache_dir);
@@ -116,6 +129,13 @@ pub async fn open_deepseek_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
     if let Some(existing) = app.get_webview_window("deepseek-login") {
         let _ = existing.set_focus();
@@ -156,6 +176,7 @@ pub async fn open_deepseek_login(
         }
     });
     Ok(())
+    }
 }
 
 #[tauri::command]
@@ -164,9 +185,12 @@ pub async fn check_deepseek_auth(
     state: State<'_, AppState>,
 ) -> Result<DeepSeekAuthStatus, String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("deepseek-login") {
         capture_deepseek_session(&win, &local_cache_dir).await;
     }
+    #[cfg(mobile)]
+    let _ = &app;
 
     if let Some(s) = load_deepseek_session_file(&local_cache_dir)
         && s.email.is_none()
@@ -225,10 +249,13 @@ pub async fn set_deepseek_manual_auth(
 #[tauri::command]
 pub async fn logout_deepseek(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("deepseek-login") {
         // Not `close()`: that would save the session again.
         let _ = win.destroy();
     }
+    #[cfg(mobile)]
+    let _ = &app;
     remove_deepseek_session_file(&local_cache_dir)
 }
 
@@ -497,6 +524,13 @@ pub async fn open_perplexity_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, state);
+        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
     if let Some(existing) = app.get_webview_window("perplexity-login") {
         let _ = existing.set_focus();
@@ -527,6 +561,7 @@ pub async fn open_perplexity_login(
         }
     });
     Ok(())
+    }
 }
 
 #[tauri::command]
@@ -535,11 +570,14 @@ pub async fn check_perplexity_auth(
     state: State<'_, AppState>,
 ) -> Result<PerplexityAuthStatus, String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("perplexity-login")
         && let Some(header) = collect_cookies_for(&win, "https://www.perplexity.ai/")
     {
         let _ = save_perplexity_session_file(&local_cache_dir, &header, None, "webview");
     }
+    #[cfg(mobile)]
+    let _ = &app;
 
     if let Some(s) = load_perplexity_session_file(&local_cache_dir)
         && s.email.is_none()
@@ -591,9 +629,12 @@ pub async fn set_perplexity_manual_auth(
 pub async fn logout_perplexity(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
     remove_perplexity_session_file(&local_cache_dir)?;
+    #[cfg(not(mobile))]
     if let Some(win) = app.get_webview_window("perplexity-login") {
         let _ = win.close();
     }
+    #[cfg(mobile)]
+    let _ = &app;
     Ok(())
 }
 
