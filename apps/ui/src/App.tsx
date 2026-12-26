@@ -34,6 +34,7 @@ import type {
   ChatDocument,
   ChatSummaryItem,
   CliAgentsView,
+  DeepResearchReportMeta,
   GeminiPaneRequest,
   GeminiSyncProgress,
   GetChatResponse,
@@ -41,6 +42,7 @@ import type {
   ProjectSummary,
   ProvidersSnapshot,
   TagCount,
+  WidgetRef,
 } from "./api/types";
 import {
   agentChoices,
@@ -52,6 +54,7 @@ import { AiHomeSessionView, type AiSessionTurn } from "./components/AiHomeSessio
 import { type ArchiveMode, ArchiveModeSwitch, ArchiveView } from "./components/ArchiveView";
 import { ChatPanel, type ChatPanelTab } from "./components/ChatPanel";
 import { ChatView } from "./components/ChatView";
+import { GeminiDeepResearchPanel } from "./components/GeminiRichCards";
 import {
   type AiOptions,
   Composer,
@@ -177,6 +180,10 @@ export function App() {
     () => window.innerWidth > 1200 && window.localStorage.getItem(PANEL_KEY) === "1",
   );
   const [panelTab, setPanelTab] = useState<ChatPanelTab>("notes");
+  const [activeReport, setActiveReport] = useState<{
+    report: DeepResearchReportMeta;
+    widgets: WidgetRef[];
+  } | null>(null);
   const [exportThinking, setExportThinking] = useState(true);
   const [exportImages, setExportImages] = useState(true);
   const openSeq = useRef(0);
@@ -194,6 +201,10 @@ export function App() {
   const aiSessionsRef = useRef<LiveAiSession[]>([]);
   const chatsRef = useRef<ChatSummaryItem[]>([]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    setActiveReport(null);
+  }, [activeChatData?.chat.id]);
 
   useEffect(() => {
     chatsRef.current = chats;
@@ -1719,6 +1730,9 @@ export function App() {
                   onActiveLeafChange={setCurrentBranchLeafId}
                   onOpenChat={(id) => void openChat(id, { kind: "chat", id: shownChat.chat.id })}
                   onBatchTagApplied={() => void refreshLists()}
+                  onMenuOpenChange={trackMenu}
+                  activeReportId={activeReport?.report.id ?? null}
+                  onToggleReport={setActiveReport}
                 />
                 {chat && (
                   <Composer
@@ -1739,7 +1753,17 @@ export function App() {
                   />
                 )}
               </div>
-              {chat && panelOpen && (
+              {activeReport && (
+                <GeminiDeepResearchPanel
+                  report={activeReport.report}
+                  widgets={activeReport.widgets}
+                  widgetUrls={shownChat.widget_urls}
+                  client={client}
+                  onClose={() => setActiveReport(null)}
+                  onMenuOpenChange={trackMenu}
+                />
+              )}
+              {chat && panelOpen && !activeReport && (
                 <ChatPanel
                   key={chat.id}
                   chat={chat}

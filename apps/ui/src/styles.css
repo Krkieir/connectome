@@ -4130,3 +4130,688 @@ html, body, #root {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- Gemini Audio Overview & Deep Research (exact replica from live Gemini) ---------- */
+
+:root {
+  --gem-lumi-surface-dim: #171717;
+  --gem-lumi-surface-bright: #1f1f1f;
+  --gem-lumi-on-surface: #e6e6e6;
+  --gem-lumi-on-surface-variant: rgba(255, 255, 255, 0.55);
+  --gem-lumi-disabled-text: rgba(255, 255, 255, 0.38);
+  --gem-lumi-accent: #1f3b9b;
+  --gem-lumi-accent-container: #192967;
+  --gem-audio-bg: #1e1f20;
+  --gem-audio-fg: #e3e3e3;
+  --gem-audio-muted: #c4c7c5;
+  --gem-audio-accent: #a8c7fa;
+  --gem-audio-on-accent: #062e6f;
+  --gem-audio-track: #444746;
+  --gem-audio-hover: #333537;
+}
+
+:root[data-theme="light"] {
+  --gem-lumi-surface-dim: #f2f0f0;
+  --gem-lumi-surface-bright: #ffffff;
+  --gem-lumi-on-surface: #000000;
+  --gem-lumi-on-surface-variant: rgba(0, 0, 0, 0.55);
+  --gem-lumi-disabled-text: rgba(0, 0, 0, 0.38);
+  --gem-lumi-accent: #9dd2ff;
+  --gem-lumi-accent-container: #dcf1ff;
+  --gem-audio-bg: #f0f4f9;
+  --gem-audio-fg: #1f1f1f;
+  --gem-audio-muted: #444746;
+  --gem-audio-accent: #0b57d0;
+  --gem-audio-on-accent: #ffffff;
+  --gem-audio-track: #e1e3e1;
+  --gem-audio-hover: #dde3ea;
+}
+
+/* --- Audio Overview podcast player (<audio-player> .audio-container.podcast) --- */
+
+.gem-audio-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.gem-audio-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 708px;
+}
+
+.gem-audio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--gem-audio-bg);
+  color: var(--gem-audio-fg);
+  font-family: var(--font-family);
+}
+
+.gem-audio-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gem-audio-title {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--gem-audio-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-audio-subtitle {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--gem-audio-muted);
+}
+
+.gem-audio-offline-hint {
+  font-weight: 400;
+  opacity: 0.78;
+}
+
+.gem-audio-track-area {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.gem-audio-slider-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  width: 100%;
+}
+
+.gem-audio-slider-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--gem-audio-track);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.gem-audio-slider-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--gem-audio-accent);
+}
+
+.gem-audio-slider-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent !important;
+  cursor: pointer;
+}
+
+.gem-audio-slider-input:disabled {
+  cursor: default;
+}
+
+.gem-audio-slider-input::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent !important;
+}
+
+.gem-audio-slider-input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px !important;
+  height: 20px !important;
+  margin-top: -8px !important;
+  border: none;
+  border-radius: 9999px !important;
+  background: var(--gem-audio-accent) !important;
+  box-shadow: 0 2px 1px -1px rgba(0, 0, 0, 0.2), 0 1px 1px 0 rgba(0, 0, 0, 0.14), 0 1px 3px 0 rgba(0, 0, 0, 0.12);
+  transition: transform 0.12s ease;
+}
+
+.gem-audio-slider-input:not(:disabled):hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+}
+
+.gem-audio-slider-input::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+.gem-audio-slider-input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--gem-audio-accent);
+  box-shadow: 0 2px 1px -1px rgba(0, 0, 0, 0.2), 0 1px 1px 0 rgba(0, 0, 0, 0.14), 0 1px 3px 0 rgba(0, 0, 0, 0.12);
+}
+
+.gem-audio-time-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -2px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--gem-audio-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.gem-audio-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+}
+
+.gem-audio-middle-btns {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+
+.gem-audio-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-audio-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.gem-audio-icon-btn:hover:not(:disabled) {
+  background: var(--gem-audio-hover);
+}
+
+.gem-audio-icon-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gem-audio-speed-text {
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.gem-audio-speed-text.compact {
+  font-size: 11px;
+}
+
+.gem-audio-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  background: var(--gem-audio-accent);
+  color: var(--gem-audio-on-accent);
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.12s ease;
+}
+
+.gem-audio-play-btn:hover:not(:disabled) {
+  opacity: 0.85;
+}
+
+.gem-audio-play-btn:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+/* --- Deep Research Confirmation Plan Card (<deep-research-confirmation-widget>) --- */
+
+.gem-dr-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 24px;
+  border-radius: 28px;
+  background: var(--gem-lumi-surface-dim);
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+}
+
+.gem-dr-plan-title {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 24px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-steps {
+  display: flex;
+  flex-direction: column;
+  margin-left: 8px;
+}
+
+.gem-dr-step {
+  display: flex;
+  flex-direction: column;
+}
+
+.gem-dr-step-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-step-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-step-desc-wrap {
+  margin: 2px 0 2px 12px;
+  border-left: 1px solid var(--gem-sys-color--outline-variant);
+  min-height: 16px;
+}
+
+.gem-dr-step-desc-wrap.last {
+  margin: 0;
+  min-height: 0;
+  border-left: none;
+}
+
+.gem-dr-step-desc {
+  margin: 8px 0 8px 24px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--gem-lumi-on-surface-variant);
+  white-space: pre-wrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+}
+
+.gem-dr-step-desc.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+.gem-dr-toggle-wrap {
+  margin-left: 16px;
+  margin-bottom: 8px;
+}
+
+.gem-dr-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-lumi-on-surface);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 17px;
+  cursor: pointer;
+}
+
+.gem-dr-toggle-btn:hover {
+  background: var(--hover-bg);
+}
+
+.gem-dr-time-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 0 8px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-actions {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.gem-dr-btn-edit,
+.gem-dr-btn-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 16px;
+  border: none;
+  border-radius: 9999px;
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: default;
+}
+
+.gem-dr-btn-edit {
+  background: transparent;
+  color: var(--gem-lumi-disabled-text);
+}
+
+.gem-dr-btn-confirm {
+  background: var(--gem-lumi-accent);
+  color: var(--gem-lumi-on-surface);
+}
+
+/* --- Deep Research Entry Chip (<immersive-entry-chip> -> <gem-processing-card>) --- */
+
+.gem-dr-chip {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 16px;
+  width: 100%;
+  margin: 12px 0;
+  padding: 20px;
+  border-radius: 28px;
+  background: var(--gem-lumi-surface-dim);
+  color: var(--gem-lumi-on-surface);
+  font-family: var(--font-family);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.gem-dr-chip:hover {
+  background: color-mix(in srgb, var(--gem-lumi-on-surface) 5%, var(--gem-lumi-surface-dim));
+}
+
+.gem-dr-chip.selected {
+  background: var(--gem-lumi-accent-container);
+}
+
+.gem-dr-chip-icon {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gem-lumi-on-surface);
+}
+
+.gem-dr-chip-title {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 24px;
+  color: var(--gem-lumi-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.gem-dr-chip-sub {
+  grid-column: 2;
+  grid-row: 2;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-dr-chip-actions {
+  grid-column: 2;
+  grid-row: 3;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.gem-dr-open-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 9999px;
+  background: var(--gem-lumi-accent);
+  color: var(--gem-lumi-on-surface);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.gem-dr-open-btn:hover {
+  opacity: 0.88;
+}
+
+/* --- Deep Research Immersive Side Panel (<immersive-panel>) --- */
+
+.gem-dr-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: min(56vw, 760px);
+  min-width: 400px;
+  margin: 12px 16px 12px 8px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 24px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-sys-color--on-surface);
+  overflow: hidden;
+}
+
+.gem-dr-panel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  height: 60px;
+  padding: 0 20px 0 24px;
+  gap: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 55%, transparent);
+}
+
+.gem-dr-panel-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--gem-sys-color--on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-dr-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.gem-dr-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-variant);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.gem-dr-toolbar-btn:hover {
+  background: var(--hover-bg);
+}
+
+.gem-dr-toolbar-btn-filled {
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-dr-toolbar-btn-filled:hover {
+  background: var(--gem-sys-color--surface-container-highest);
+}
+
+.gem-dr-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-variant);
+  cursor: pointer;
+}
+
+.gem-dr-close-btn:hover {
+  background: var(--hover-bg);
+}
+
+.gem-dr-toc-list {
+  max-height: 60vh;
+  overflow-y: auto;
+  min-width: 260px;
+}
+
+.gem-dr-toc-item.level-1 {
+  font-weight: 500;
+  padding-left: 10px;
+}
+
+.gem-dr-toc-item.level-2 {
+  font-weight: 400;
+  padding-left: 20px;
+}
+
+.gem-dr-toc-item.level-3 {
+  font-weight: 400;
+  font-size: 12.5px;
+  color: var(--gem-sys-color--on-surface-variant);
+  padding-left: 32px;
+}
+
+.gem-dr-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 48px 48px;
+}
+
+.gem-dr-panel-content {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.gem-dr-panel-widgets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 24px;
+}
+
+.gem-dr-panel-sources {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+@media screen and (max-width: 960px) {
+  .gem-dr-panel {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    z-index: 80;
+  }
+
+  .gem-dr-panel-scroll {
+    padding: 16px 20px 32px;
+  }
+
+  .gem-audio-middle-btns {
+    gap: 16px;
+  }
+
+  .gem-dr-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gem-dr-btn-edit,
+  .gem-dr-btn-confirm {
+    width: 100%;
+  }
+}

@@ -34,8 +34,17 @@ import {
   type BatchTagMetadataPayload,
 } from "./BatchTagPreviewCard";
 import { GeminiSparkle } from "./GeminiSparkle";
+import {
+  GeminiAudioOverviewCard,
+  GeminiDeepResearchChipCard,
+  GeminiDeepResearchPlanCard,
+  extractNodeAudioOverviews,
+  extractNodeDeepResearchPlan,
+  extractNodeDeepResearchReport,
+} from "./GeminiRichCards";
 import { MarkdownView } from "./MarkdownView";
 import { WidgetFrame } from "./WidgetFrame";
+import type { DeepResearchReportMeta, WidgetRef } from "../api/types";
 
 const SYNTHETIC_IMAGE_RE = /^image_\d+\.jpg$/i;
 
@@ -347,6 +356,9 @@ export function ChatView({
   onActiveLeafChange,
   onOpenChat,
   onBatchTagApplied,
+  onMenuOpenChange,
+  activeReportId,
+  onToggleReport,
 }: {
   chat: ChatDocument;
   widgetUrls: Record<string, string>;
@@ -354,6 +366,9 @@ export function ChatView({
   onActiveLeafChange?: (leafId: string | null) => void;
   onOpenChat?: (chatId: string) => void;
   onBatchTagApplied?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
+  activeReportId?: string | null;
+  onToggleReport?: (payload: { report: DeepResearchReportMeta; widgets: WidgetRef[] } | null) => void;
 }) {
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
@@ -730,8 +745,38 @@ export function ChatView({
                   groups: [],
                   inlineAttachmentIds: [] as string[],
                 };
+          const {
+            items: audioOverviews,
+            handledAttachmentIds: audioHandledAttIds,
+          } =
+            chat.provider === "gemini"
+              ? extractNodeAudioOverviews(meta, node.content_md, node.attachments)
+              : { items: [], handledAttachmentIds: new Set<string>() };
+
+          const deepResearchPlan =
+            chat.provider === "gemini"
+              ? extractNodeDeepResearchPlan(meta)
+              : null;
+
+          const { report: deepResearchReport, reportWidgetIds } =
+            chat.provider === "gemini"
+              ? extractNodeDeepResearchReport(
+                  meta,
+                  node.content_md,
+                  node.timestamp,
+                  node.widgets,
+                )
+              : { report: null, reportWidgetIds: new Set<string>() };
+
           const remainingAttachments = node.attachments.filter(
-            (att) => !inlineAttachmentIds.includes(att.id),
+            (att) =>
+              !inlineAttachmentIds.includes(att.id) &&
+              !audioHandledAttIds.has(att.id) &&
+              !(deepResearchReport && deepResearchReport.id === "dr_legacy"),
+          );
+
+          const remainingWidgets = node.widgets.filter(
+            (w) => !reportWidgetIds.has(w.id),
           );
 
           const isSourcesOpen = Boolean(expandedSources[node.id]);
@@ -894,6 +939,46 @@ export function ChatView({
                     );
                   })}
 
+                  {deepResearchPlan && (
+                    <GeminiDeepResearchPlanCard plan={deepResearchPlan} />
+                  )}
+
+                  {deepResearchReport && (
+                    <GeminiDeepResearchChipCard
+                      report={deepResearchReport}
+                      active={activeReportId === deepResearchReport.id}
+                      onOpen={() =>
+                        onToggleReport?.(
+                          activeReportId === deepResearchReport.id
+                            ? null
+                            : { report: deepResearchReport, widgets: node.widgets },
+                        )
+                      }
+                    />
+                  )}
+
+                  {audioOverviews.length > 0 && (
+                    <div className="gem-audio-stack">
+                      {audioOverviews.map((ov, ovIdx) => {
+                        const matchedAtt = ov.attachment_id
+                          ? node.attachments.find((a) => a.id === ov.attachment_id)
+                          : node.attachments.find((a) =>
+                              a.mime_type.toLowerCase().startsWith("audio/"),
+                            );
+                        return (
+                          <GeminiAudioOverviewCard
+                            key={`${node.id}_aud_${ovIdx}`}
+                            item={ov}
+                            attachment={matchedAtt}
+                            client={client}
+                            sourceUrl={chat.source_url}
+                            onMenuOpenChange={onMenuOpenChange}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {elicitationGroups.length > 0 && (
                     <div className="gem-elicitations-stack">
                       {elicitationGroups.map((group, gIdx) => (
@@ -956,9 +1041,9 @@ export function ChatView({
                     </div>
                   )}
 
-                  {node.widgets.length > 0 && (
+                  {remainingWidgets.length > 0 && (
                     <div className="widgets-stack">
-                      {node.widgets.map((w) => (
+                      {remainingWidgets.map((w) => (
                         <WidgetFrame
                           key={w.id}
                           widget={w}

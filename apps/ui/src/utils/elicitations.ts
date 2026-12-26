@@ -239,7 +239,7 @@ export function extractElicitations(
 
   // 3. Strip internal Gemini placeholder URLs (http and https)
   cleaned = cleaned.replace(
-    /^[ \t]*https?:\/\/googleusercontent\.com\/(?:image_generation_content\/|immersive_entry_chip\/|image_collection\/|map_content\/|youtube_content\/|deep_research_confirmation_content\/|generated_music_content\/|generated_video_content\/|image_agent_tag_|lmdx_image\/|file_content\/)\S*[ \t]*$/gm,
+    /^[ \t]*https?:\/\/googleusercontent\.com\/(?:image_generation_content\/|immersive_entry_chip\/|image_collection\/|map_content\/|youtube_content\/|deep_research_confirmation_content\/|action_card_content\/|audio_gen_chip\/|generated_music_content\/|generated_video_content\/|image_agent_tag_|lmdx_image\/|file_content\/)\S*[ \t]*$/gm,
     "",
   );
 

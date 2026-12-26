@@ -287,6 +287,7 @@ struct ParsedCandidate {
     attachments: Vec<AttachmentRef>,
     widgets: Vec<WidgetRef>,
     pending_widgets: Vec<(String, String)>,
+    extra_meta: serde_json::Map<String, Value>,
 }
 
 /// Parses a `hNvQHb` payload into a `ChatDocument` using the provided `GeminiIndexMap`.
@@ -451,6 +452,9 @@ pub fn parse_gemini_h_nv_q_hb(
                         pending.insert(sha.clone(), Value::String(html.clone()));
                     }
                     meta.insert("_pending_widgets".to_string(), Value::Object(pending));
+                }
+                for (k, v) in &cand.extra_meta {
+                    meta.insert(k.clone(), v.clone());
                 }
 
                 let node = MessageNode {
@@ -983,6 +987,26 @@ fn collect_image_agent_entries(
     }
 }
 
+fn is_valid_mime_type(s: &str) -> bool {
+    if s.is_empty() || s.len() > 100 || s.starts_with('$') || s.contains(' ') {
+        return false;
+    }
+    let Some((kind, sub)) = s.split_once('/') else {
+        return false;
+    };
+    if sub.contains('/') || sub.is_empty() {
+        return false;
+    }
+    let valid_kind = matches!(
+        kind,
+        "image" | "audio" | "video" | "text" | "application" | "font" | "model" | "multipart"
+    );
+    valid_kind
+        && sub
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-'))
+}
+
 fn guess_mime_from_filename(filename: &str, url: &str) -> String {
     let lower = filename.to_ascii_lowercase();
     let ext = lower.rsplit('.').next().unwrap_or("");
@@ -1026,10 +1050,18 @@ fn guess_mime_from_filename(filename: &str, url: &str) -> String {
         "gz" | "tgz" => return "application/gzip".to_string(),
         "tar" => return "application/x-tar".to_string(),
         "mp3" => return "audio/mpeg".to_string(),
+        "m4a" => return "audio/mp4".to_string(),
+        "aac" => return "audio/aac".to_string(),
+        "ogg" | "opus" => return "audio/ogg".to_string(),
+        "flac" => return "audio/flac".to_string(),
         "wav" => return "audio/wav".to_string(),
         "mp4" => return "video/mp4".to_string(),
         "webm" => return "video/webm".to_string(),
         _ => {}
+    }
+
+    if url.contains("=m140") || url.contains("=m139") || url.contains("=m141") {
+        return "audio/mp4".to_string();
     }
 
     if url.starts_with("https://lh3.googleusercontent.com/")
@@ -1072,12 +1104,12 @@ fn collect_gemini_media_attachments_with_parent(
                     let explicit_mime = arr
                         .iter()
                         .filter_map(Value::as_str)
-                        .find(|s| s.contains('/') && !s.starts_with("http"))
+                        .find(|s| is_valid_mime_type(s))
                         .or_else(|| {
                             parent_arr.and_then(|p| {
                                 p.iter()
                                     .filter_map(Value::as_str)
-                                    .find(|s| s.contains('/') && !s.starts_with("http"))
+                                    .find(|s| is_valid_mime_type(s))
                             })
                         })
                         .map(ToString::to_string);
@@ -1200,7 +1232,8 @@ fn scan_value_for_html_widgets(
                                 .and_then(Value::as_str)
                                 .filter(|s| !s.trim().is_empty())
                         })
-                        .map(ToString::to_string);
+                        .map(ToString::to_string)
+                        .or_else(|| extract_html_title(&html));
                     widgets.push(WidgetRef {
                         id: widget_id,
                         sha256: sha.clone(),
@@ -1232,6 +1265,34 @@ fn scan_value_for_html_widgets(
             }
         }
         _ => {}
+    }
+}
+
+fn extract_html_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let after_open = html[start..].find('>')? + start + 1;
+    let end = lower[after_open..].find("</title>")? + after_open;
+    let raw = html[after_open..end].trim();
+    if raw.is_empty() {
+        return None;
+    }
+    // Strip any inline tags like <b>...</b>
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => cleaned.push(ch),
+            _ => {}
+        }
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
 }
 
@@ -1369,13 +1430,7 @@ fn scan_value_for_immersive_chips(
                     .cloned();
                 let explicit_mime = strings
                     .iter()
-                    .find(|s| {
-                        s.contains('/')
-                            && !s.starts_with("http://")
-                            && !s.starts_with("https://")
-                            && !s.contains(' ')
-                            && s.len() <= 100
-                    })
+                    .find(|s| is_valid_mime_type(s))
                     .cloned();
                 let title = strings
                     .iter()
@@ -1485,6 +1540,8 @@ fn clean_gemini_internal_markers(md: &str) -> String {
                 || r.starts_with("map_content/")
                 || r.starts_with("youtube_content/")
                 || r.starts_with("deep_research_confirmation_content/")
+                || r.starts_with("action_card_content/")
+                || r.starts_with("audio_gen_chip/")
                 || r.starts_with("generated_music_content/")
                 || r.starts_with("generated_video_content/")
                 || r.starts_with("image_agent_tag_")
@@ -1496,6 +1553,479 @@ fn clean_gemini_internal_markers(md: &str) -> String {
         }
     }
     kept.join("\n").trim().to_string()
+}
+
+/// Reads a field from `cand[12]` whether Gemini serialized it as a dense positional array
+/// (`cand[12][56]`) or as a sparse protobuf extension map (`cand[12][0]["56"]`).
+fn find_slot12_field<'a>(cand: &'a [Value], field_num: usize) -> Vec<(&'a Value, Option<&'a serde_json::Map<String, Value>>)> {
+    let mut hits = Vec::new();
+    let Some(slot12) = cand.get(12).and_then(Value::as_array) else {
+        return hits;
+    };
+    let key = field_num.to_string();
+    if let Some(val) = slot12.get(field_num)
+        && !val.is_null()
+    {
+        hits.push((val, None));
+    }
+    for entry in slot12 {
+        if let Some(obj) = entry.as_object()
+            && let Some(val) = obj.get(&key)
+            && !val.is_null()
+        {
+            hits.push((val, Some(obj)));
+        }
+    }
+    hits
+}
+
+/// Extracts Gemini Audio Overview cards (`cand[12][0]["35"]` or `cand[12][35]` containing `"audio_gen"` + `"124"`).
+/// Ensures the attachment uses the real MIME type and prefers the direct download URL.
+fn extract_audio_overviews(
+    cand: &[Value],
+    turn_idx: usize,
+    c_idx: usize,
+    out_attachments: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+) -> Vec<Value> {
+    let mut results = Vec::new();
+    for (cards_val, _) in find_slot12_field(cand, 35) {
+        let Some(cards) = cards_val.as_array() else {
+            continue;
+        };
+        for card_val in cards {
+            let Some(card) = card_val.as_array() else {
+                continue;
+            };
+            let header = card.first().and_then(Value::as_array);
+            let is_audio_gen = header.is_some_and(|h| {
+                let is_action = h
+                    .first()
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.contains("action_card_content/"));
+                let has_kind = h
+                    .get(6)
+                    .and_then(Value::as_array)
+                    .and_then(|k| k.get(3))
+                    .and_then(Value::as_str)
+                    .is_some_and(|k| k == "audio_gen");
+                is_action && has_kind
+            });
+            let Some(payload_124) = card
+                .get(1)
+                .and_then(Value::as_object)
+                .and_then(|m| m.get("124"))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            if !is_audio_gen {
+                continue;
+            }
+            let file_info = payload_124.get(1).and_then(Value::as_array);
+            let filename = file_info
+                .and_then(|f| f.get(2))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("audio_overview.mp3")
+                .to_string();
+            let urls: Vec<&str> = file_info
+                .and_then(|f| f.get(7))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|s| s.starts_with("https://"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for u in &urls {
+                seen_urls.insert(crate::sync::normalize_full_size_media_url(u));
+            }
+            let download_url = urls
+                .iter()
+                .copied()
+                .find(|u| u.contains("contribution.usercontent.google.com/download"))
+                .or_else(|| urls.first().copied());
+            let stream_url = urls
+                .iter()
+                .copied()
+                .find(|u| u.contains("lh3.googleusercontent.com/") || u.contains("=m140"))
+                .or_else(|| urls.first().copied());
+            let explicit_mime = file_info
+                .and_then(|f| f.get(11))
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_mime_type(s));
+            let chosen_url = download_url.or(stream_url).unwrap_or("");
+            let mime_type = explicit_mime
+                .map(ToString::to_string)
+                .unwrap_or_else(|| {
+                    let guessed = guess_mime_from_filename(&filename, chosen_url);
+                    if guessed.starts_with("audio/") {
+                        guessed
+                    } else {
+                        "audio/mpeg".to_string()
+                    }
+                });
+            let duration_secs = file_info
+                .and_then(|f| f.get(16))
+                .and_then(Value::as_array)
+                .and_then(|d| d.first())
+                .and_then(Value::as_array)
+                .and_then(|pair| {
+                    let secs = pair.first()?.as_f64()?;
+                    let nanos = pair.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+                    if secs >= 0.0 {
+                        Some(secs + nanos / 1_000_000_000.0)
+                    } else {
+                        None
+                    }
+                });
+            let subtitle = payload_124
+                .get(2)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let title = payload_124
+                .get(4)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+
+            let att_id = if !chosen_url.is_empty() {
+                let norm = crate::sync::normalize_full_size_media_url(chosen_url);
+                if let Some(existing) = out_attachments
+                    .iter_mut()
+                    .find(|a| crate::sync::normalize_full_size_media_url(&a.relative_path) == norm)
+                {
+                    existing.filename = filename.clone();
+                    existing.mime_type = mime_type.clone();
+                    existing.relative_path = chosen_url.to_string();
+                    Some(existing.id.clone())
+                } else {
+                    let idx = out_attachments.len();
+                    let id = format!("audio_ov_{turn_idx}_{c_idx}_{idx}");
+                    seen_urls.insert(norm);
+                    out_attachments.push(AttachmentRef {
+                        id: id.clone(),
+                        sha256: String::new(),
+                        filename: filename.clone(),
+                        mime_type: mime_type.clone(),
+                        size_bytes: 0,
+                        relative_path: chosen_url.to_string(),
+                    });
+                    Some(id)
+                }
+            } else {
+                None
+            };
+
+            let mut item = serde_json::Map::new();
+            item.insert(
+                "title".to_string(),
+                Value::String(title.unwrap_or_else(|| "Аудиопересказ".to_string())),
+            );
+            item.insert(
+                "subtitle".to_string(),
+                Value::String(
+                    subtitle.unwrap_or_else(|| "Аудиопересказ, сгенерированный Gemini".to_string()),
+                ),
+            );
+            item.insert("filename".to_string(), Value::String(filename));
+            item.insert("mime_type".to_string(), Value::String(mime_type));
+            if let Some(dur) = duration_secs {
+                item.insert("duration_secs".to_string(), json!(dur));
+            }
+            if let Some(id) = att_id {
+                item.insert("attachment_id".to_string(), Value::String(id));
+            }
+            if let Some(u) = download_url {
+                item.insert("download_url".to_string(), Value::String(u.to_string()));
+            }
+            if let Some(u) = stream_url {
+                item.insert("stream_url".to_string(), Value::String(u.to_string()));
+            }
+            results.push(Value::Object(item));
+        }
+    }
+    results
+}
+
+/// Extracts Gemini Deep Research confirmation plan widget (`cand[12][0]["56"]` or `cand[12][56]`).
+fn extract_deep_research_plan(cand: &[Value], raw_content_md: &str) -> Option<Value> {
+    let slot12 = cand.get(12).and_then(Value::as_array);
+    for (plan_val, obj_opt) in find_slot12_field(cand, 56) {
+        let Some(plan) = plan_val.as_array() else {
+            continue;
+        };
+        let has_marker = plan
+            .get(4)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("deep_research_confirmation_content/"))
+            || raw_content_md.contains("deep_research_confirmation_content/");
+        if !has_marker {
+            continue;
+        }
+        let Some(title) = plan.first().and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        let Some(raw_steps) = plan.get(1).and_then(Value::as_array) else {
+            continue;
+        };
+        let mut steps = Vec::new();
+        for st in raw_steps {
+            let Some(st_arr) = st.as_array() else {
+                continue;
+            };
+            let icon_code = st_arr.first().and_then(Value::as_i64).unwrap_or(0);
+            let icon = match icon_code {
+                1 => "research",
+                2 => "analyze",
+                3 => "report",
+                _ => "step",
+            };
+            let Some(step_title) = st_arr.get(1).and_then(Value::as_str).map(str::trim) else {
+                continue;
+            };
+            let description = st_arr
+                .get(2)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let mut step_obj = serde_json::Map::new();
+            step_obj.insert("icon".to_string(), Value::String(icon.to_string()));
+            step_obj.insert("title".to_string(), Value::String(step_title.to_string()));
+            if let Some(d) = description {
+                step_obj.insert("description".to_string(), Value::String(d.to_string()));
+            }
+            steps.push(Value::Object(step_obj));
+        }
+        if steps.is_empty() {
+            continue;
+        }
+        let time_estimate = plan
+            .get(2)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let confirm_label = plan
+            .get(3)
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let edit_arr = plan.get(5).and_then(Value::as_array);
+        let edit_label = edit_arr
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let edit_tooltip = edit_arr
+            .and_then(|a| a.get(1))
+            .and_then(Value::as_array)
+            .and_then(|a| a.get(3))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let status_code = obj_opt
+            .and_then(|o| o.get("70"))
+            .or_else(|| slot12.and_then(|s| s.get(70)))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let status = match status_code {
+            2 => "finished",
+            1 => "running",
+            _ => "pending",
+        };
+        let mut out = serde_json::Map::new();
+        out.insert("title".to_string(), Value::String(title.to_string()));
+        out.insert("steps".to_string(), Value::Array(steps));
+        if let Some(t) = time_estimate {
+            out.insert("time_estimate".to_string(), Value::String(t.to_string()));
+        }
+        if let Some(c) = confirm_label {
+            out.insert("confirm_label".to_string(), Value::String(c.to_string()));
+        }
+        if let Some(e) = edit_label {
+            out.insert("edit_label".to_string(), Value::String(e.to_string()));
+        }
+        if let Some(tip) = edit_tooltip {
+            out.insert("edit_tooltip".to_string(), Value::String(tip.to_string()));
+        }
+        out.insert("status".to_string(), Value::String(status.to_string()));
+        return Some(Value::Object(out));
+    }
+    None
+}
+
+/// Extracts Gemini Deep Research report card (`immersive_entry_chip` + `cand[30][0]` markdown & citations).
+fn extract_deep_research_report(
+    cand: &[Value],
+    raw_content_md: &str,
+    cand_widgets: &[WidgetRef],
+) -> Option<Value> {
+    if !raw_content_md.contains("immersive_entry_chip/") {
+        return None;
+    }
+    let mut chip_id: Option<String> = None;
+    let mut chip_title: Option<String> = None;
+    let mut chip_ts: Option<DateTime<Utc>> = None;
+
+    for (chips_val, _) in find_slot12_field(cand, 56) {
+        let Some(chips) = chips_val.as_array() else {
+            continue;
+        };
+        for c_val in chips {
+            let Some(c) = c_val.as_array() else {
+                continue;
+            };
+            let has_marker = c
+                .first()
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("immersive_entry_chip/"));
+            if !has_marker {
+                continue;
+            }
+            chip_id = c
+                .get(1)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(ToString::to_string);
+            chip_title = c
+                .get(3)
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(ToString::to_string);
+            chip_ts = c.get(5).and_then(parse_gemini_timestamp);
+            if chip_id.is_some() {
+                break;
+            }
+        }
+        if chip_id.is_some() {
+            break;
+        }
+    }
+
+    let im_entry = cand.get(30).and_then(Value::as_array).and_then(|arr| {
+        if let Some(cid) = &chip_id {
+            arr.iter()
+                .find(|e| e.as_array().and_then(|a| a.first()).and_then(Value::as_str) == Some(cid.as_str()))
+                .or_else(|| arr.first())
+        } else {
+            arr.first()
+        }
+    })?.as_array()?;
+
+    let report_md = im_entry
+        .get(4)
+        .and_then(Value::as_str)
+        .filter(|s| s.trim().len() >= 200)?;
+
+    // Ensure it really is a prose/markdown report (not raw HTML Canvas app)
+    let lower_start = report_md.trim_start().to_ascii_lowercase();
+    if lower_start.starts_with("<!doctype html") || lower_start.starts_with("<html") {
+        return None;
+    }
+
+    let id = chip_id
+        .or_else(|| im_entry.first().and_then(Value::as_str).map(ToString::to_string))
+        .unwrap_or_else(|| "deep_research_report".to_string());
+    let title = chip_title
+        .or_else(|| im_entry.get(2).and_then(Value::as_str).map(ToString::to_string))
+        .unwrap_or_else(|| "Отчёт Deep Research".to_string());
+
+    let mut sources = Vec::new();
+    let mut seen_src_urls = HashSet::new();
+    let mut seen_src_indices = HashSet::new();
+    if let Some(cite_root) = im_entry.get(5) {
+        collect_report_sources(
+            cite_root,
+            &mut sources,
+            &mut seen_src_urls,
+            &mut seen_src_indices,
+        );
+    }
+    sources.sort_by_key(|v| {
+        v.get("index")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::MAX)
+    });
+
+    let widget_ids: Vec<Value> = cand_widgets
+        .iter()
+        .map(|w| Value::String(w.id.clone()))
+        .collect();
+
+    let mut out = serde_json::Map::new();
+    out.insert("id".to_string(), Value::String(id));
+    out.insert("title".to_string(), Value::String(title));
+    if let Some(ts) = chip_ts {
+        out.insert("timestamp".to_string(), Value::String(ts.to_rfc3339()));
+    }
+    out.insert("content_md".to_string(), Value::String(report_md.to_string()));
+    if !sources.is_empty() {
+        out.insert("sources".to_string(), Value::Array(sources));
+    }
+    if !widget_ids.is_empty() {
+        out.insert("widget_ids".to_string(), Value::Array(widget_ids));
+    }
+    Some(Value::Object(out))
+}
+
+fn collect_report_sources(
+    val: &Value,
+    out: &mut Vec<Value>,
+    seen_urls: &mut HashSet<String>,
+    seen_indices: &mut HashSet<u64>,
+) {
+    match val {
+        Value::Array(arr) => {
+            // Web citation tuple shape: [[favicon_url, url, title, null, null, highlight_url], cite_index, ...]
+            if let (Some(inner), Some(idx)) = (
+                arr.first().and_then(Value::as_array),
+                arr.get(1).and_then(Value::as_u64),
+            ) && let (Some(url), Some(title)) = (
+                inner.get(1).and_then(Value::as_str).filter(|s| s.starts_with("http://") || s.starts_with("https://")),
+                inner.get(2).and_then(Value::as_str).filter(|s| !s.trim().is_empty()),
+            ) && !url.contains("googleusercontent.com/immersive_entry_chip")
+                && seen_urls.insert(url.to_string())
+                && seen_indices.insert(idx)
+            {
+                let favicon = inner
+                    .first()
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("https://"));
+                let mut src = serde_json::Map::new();
+                src.insert("index".to_string(), json!(idx));
+                src.insert("url".to_string(), Value::String(url.to_string()));
+                src.insert("title".to_string(), Value::String(title.trim().to_string()));
+                if let Some(fav) = favicon {
+                    src.insert("favicon_url".to_string(), Value::String(fav.to_string()));
+                }
+                out.push(Value::Object(src));
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    collect_report_sources(child, out, seen_urls, seen_indices);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_report_sources(v, out, seen_urls, seen_indices);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -1585,37 +2115,7 @@ fn parse_assistant_block(
             .get(index_map.cand_thinking_idx)
             .and_then(extract_thinking_text);
 
-        let mut cand_attachments = Vec::new();
-        let mut seen_urls = HashSet::new();
-        let id_prefix = format!("matt_{turn_idx}_{c_idx}");
-        if let Some(media_slot) = cand.get(12) {
-            collect_image_agent_entries(media_slot, &mut cand_attachments, &mut seen_urls);
-            collect_gemini_media_attachments(
-                media_slot,
-                &id_prefix,
-                &mut cand_attachments,
-                &mut seen_urls,
-            );
-        }
-        // Also scan other candidate slots (excluding id, prose content, thinking, and slot 12)
-        // for assistant-returned documents (PDF, DOCX, CSV, code-execution outputs, etc.).
-        for (slot_idx, slot_val) in cand.iter().enumerate() {
-            if slot_idx == 12
-                || slot_idx == index_map.cand_id_idx
-                || slot_idx == index_map.cand_content_idx
-                || slot_idx == index_map.cand_thinking_idx
-            {
-                continue;
-            }
-            collect_gemini_media_attachments(
-                slot_val,
-                &id_prefix,
-                &mut cand_attachments,
-                &mut seen_urls,
-            );
-        }
-
-        // Extract embedded Canvas / HTML immersive documents (e.g. cand[30])
+        // Extract embedded Canvas / HTML immersive documents (e.g. cand[30] or cand[12]["68"])
         let mut cand_widgets = Vec::new();
         let mut pending_widgets = Vec::new();
         collect_immersive_html_widgets(
@@ -1627,22 +2127,83 @@ fn parse_assistant_block(
             &mut pending_widgets,
         );
 
-        // Extract Gemini immersive_entry_chip document/PDF cards (e.g. generated PDFs or Canvas docs)
-        let chip_ids = extract_immersive_chip_markers(&raw_content_md);
-        collect_immersive_entry_chips(
+        let mut extra_meta = serde_json::Map::new();
+        let deep_research_report =
+            extract_deep_research_report(cand, &raw_content_md, &cand_widgets);
+        let deep_research_plan = extract_deep_research_plan(cand, &raw_content_md);
+
+        let mut cand_attachments = Vec::new();
+        let mut seen_urls = HashSet::new();
+        let id_prefix = format!("matt_{turn_idx}_{c_idx}");
+
+        // Extract Audio Overview structured metadata & ensure proper MIME/URL
+        let audio_overviews = extract_audio_overviews(
             cand,
-            index_map,
-            &chip_ids,
             turn_idx,
             c_idx,
             &mut cand_attachments,
             &mut seen_urls,
-            &cand_widgets,
         );
+        if !audio_overviews.is_empty() {
+            extra_meta.insert("audio_overviews".to_string(), Value::Array(audio_overviews));
+        }
+
+        if let Some(plan) = deep_research_plan {
+            extra_meta.insert("deep_research_plan".to_string(), plan);
+        }
+
+        let is_dr_report = deep_research_report.is_some();
+        if let Some(report) = deep_research_report {
+            extra_meta.insert("deep_research_report".to_string(), report);
+        }
+
+        if !is_dr_report && extra_meta.get("audio_overviews").is_none() {
+            if let Some(media_slot) = cand.get(12) {
+                collect_image_agent_entries(media_slot, &mut cand_attachments, &mut seen_urls);
+                collect_gemini_media_attachments(
+                    media_slot,
+                    &id_prefix,
+                    &mut cand_attachments,
+                    &mut seen_urls,
+                );
+            }
+            // Also scan other candidate slots (excluding id, prose content, thinking, and slot 12)
+            // for assistant-returned documents (PDF, DOCX, CSV, code-execution outputs, etc.).
+            for (slot_idx, slot_val) in cand.iter().enumerate() {
+                if slot_idx == 12
+                    || slot_idx == index_map.cand_id_idx
+                    || slot_idx == index_map.cand_content_idx
+                    || slot_idx == index_map.cand_thinking_idx
+                {
+                    continue;
+                }
+                collect_gemini_media_attachments(
+                    slot_val,
+                    &id_prefix,
+                    &mut cand_attachments,
+                    &mut seen_urls,
+                );
+            }
+        }
+
+        // Extract Gemini immersive_entry_chip document/PDF cards (skip for full Deep Research reports)
+        if !is_dr_report {
+            let chip_ids = extract_immersive_chip_markers(&raw_content_md);
+            collect_immersive_entry_chips(
+                cand,
+                index_map,
+                &chip_ids,
+                turn_idx,
+                c_idx,
+                &mut cand_attachments,
+                &mut seen_urls,
+                &cand_widgets,
+            );
+        }
 
         candidates.push(ParsedCandidate {
             id: cand_id,
-            content_md: if cleaned_md.is_empty() && !cand_attachments.is_empty() {
+            content_md: if cleaned_md.is_empty() && !cand_attachments.is_empty() && extra_meta.is_empty() {
                 raw_content_md
             } else {
                 cleaned_md
@@ -1652,6 +2213,7 @@ fn parse_assistant_block(
             attachments: cand_attachments,
             widgets: cand_widgets,
             pending_widgets,
+            extra_meta,
         });
     }
 

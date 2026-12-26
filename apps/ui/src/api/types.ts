@@ -20,6 +20,49 @@ export interface WidgetRef {
   vendor_hashes: string[];
 }
 
+export interface AudioOverviewMeta {
+  title: string;
+  subtitle?: string | null;
+  filename?: string | null;
+  mime_type?: string | null;
+  duration_secs?: number | null;
+  attachment_id?: string | null;
+  download_url?: string | null;
+  stream_url?: string | null;
+}
+
+export interface DeepResearchPlanStep {
+  icon?: string | null;
+  title: string;
+  description?: string | null;
+}
+
+export interface DeepResearchPlanMeta {
+  title: string;
+  steps: DeepResearchPlanStep[];
+  time_estimate?: string | null;
+  confirm_label?: string | null;
+  edit_label?: string | null;
+  edit_tooltip?: string | null;
+  status?: "pending" | "running" | "finished" | string | null;
+}
+
+export interface DeepResearchReportSource {
+  index: number;
+  url: string;
+  title: string;
+  favicon_url?: string | null;
+}
+
+export interface DeepResearchReportMeta {
+  id: string;
+  title: string;
+  timestamp?: string | null;
+  content_md: string;
+  sources?: DeepResearchReportSource[];
+  widget_ids?: string[];
+}
+
 export interface UnknownBlock {
   context: string;
   raw: unknown;

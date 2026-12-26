@@ -266,6 +266,8 @@ function cleanGeminiMarkers(md: string): string {
         rest.startsWith("map_content/") ||
         rest.startsWith("youtube_content/") ||
         rest.startsWith("deep_research_confirmation_content/") ||
+        rest.startsWith("action_card_content/") ||
+        rest.startsWith("audio_gen_chip/") ||
         rest.startsWith("generated_music_content/") ||
         rest.startsWith("generated_video_content/") ||
         rest.startsWith("image_agent_tag_") ||

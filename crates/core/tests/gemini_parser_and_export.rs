@@ -606,3 +606,337 @@ fn strips_https_and_agent_tag_googleusercontent_markers() {
     assert!(!md.contains("image_agent_tag_1"));
     assert!(!md.contains("lmdx_image/2"));
 }
+
+#[test]
+fn parses_gemini_audio_overview_without_token_mime_corruption() {
+    let payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_aud", "r_aud"],
+                ["c_aud", null, null],
+                [["Создать аудиопересказ"]],
+                [
+                    [
+                        [
+                            "rc_aud",
+                            ["Вот ваш аудиопересказ.\n\nhttp://googleusercontent.com/action_card_content/0"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                {
+                                    "8": [],
+                                    "35": [
+                                        [
+                                            [
+                                                "http://googleusercontent.com/action_card_content/0",
+                                                null, null, null, null, null,
+                                                [null, null, null, "audio_gen"]
+                                            ],
+                                            {
+                                                "124": [
+                                                    null,
+                                                    [
+                                                        null, 4, "пересказ.mp3", null, null,
+                                                        "$AdJ2Soy8Gn5Z/D6q7sq8Pw9ASUlKKODZrMXW/gqocY3eb7p9WJUSKIXEip7TanCSn95ZaQnFb3akyd17",
+                                                        null,
+                                                        [
+                                                            "https://lh3.googleusercontent.com/gg/AUDIO_TOKEN=m140",
+                                                            "https://contribution.usercontent.google.com/download?c=CgxiYXJkX3N0b3JhZ2U&filename=summary.mp3"
+                                                        ],
+                                                        2,
+                                                        [1798128095, 545575602],
+                                                        null,
+                                                        "audio/mpeg",
+                                                        null, null, null, null,
+                                                        [[385, 968000000]]
+                                                    ],
+                                                    "Аудиопересказ от Gemini",
+                                                    null,
+                                                    "Локальная память и ночные вычисления ИИ"
+                                                ]
+                                            }
+                                        ]
+                                    ]
+                                }
+                            ]
+                        ]
+                    ],
+                    null,
+                    [[1798128095, 0]],
+                    "rc_aud"
+                ],
+                [1798128095, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    let now = Utc.timestamp_opt(1798128095, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("aud", Some("Audio"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse audio overview");
+    let node = &doc.nodes["rc_aud"];
+    assert!(!node.content_md.contains("action_card_content"));
+    assert_eq!(node.attachments.len(), 1);
+    assert_eq!(node.attachments[0].mime_type, "audio/mpeg");
+    assert_eq!(node.attachments[0].filename, "пересказ.mp3");
+    assert!(node.attachments[0].relative_path.contains("contribution.usercontent.google.com/download"));
+
+    let overviews = node.metadata["audio_overviews"].as_array().expect("audio_overviews array");
+    assert_eq!(overviews.len(), 1);
+    assert_eq!(overviews[0]["title"], "Локальная память и ночные вычисления ИИ");
+    assert_eq!(overviews[0]["subtitle"], "Аудиопересказ от Gemini");
+    assert!((overviews[0]["duration_secs"].as_f64().unwrap() - 385.968).abs() < 0.01);
+}
+
+#[test]
+fn parses_deep_research_plan_and_report_cards() {
+    let report_md = format!(
+        "# Отчёт о тесте\n\n{}\n\nВыводы [cite: 1].",
+        "Детальный анализ технологий и архитектурных компромиссов. ".repeat(8)
+    );
+    let mut payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_dr", "r_dr2"],
+                ["c_dr", "r_dr1", "rc_dr1"],
+                [["Начать исследование"]],
+                [
+                    [
+                        [
+                            "rc_dr2",
+                            ["I've completed your research. Feel free to ask me follow-up questions or request changes.\n\nhttp://googleusercontent.com/immersive_entry_chip/0"],
+                            null, null, null, null, null, null,
+                            [2], null, null, null,
+                            [
+                                {
+                                    "56": [
+                                        [
+                                            ["http://googleusercontent.com/immersive_entry_chip/0"],
+                                            "im_test_dr",
+                                            "agency-placeholder-task-id",
+                                            "Тестовое исследование",
+                                            null,
+                                            [1798127579, 816027000],
+                                            null,
+                                            3
+                                        ]
+                                    ]
+                                },
+                                {
+                                    "68": [
+                                        [
+                                            "diag_1.html",
+                                            "<!DOCTYPE html><html><head><title>Матрица сравнения</title></head><body><p>chart</p></body></html>"
+                                        ]
+                                    ]
+                                }
+                            ],
+                            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                            [
+                                [
+                                    "im_test_dr",
+                                    null,
+                                    "Тестовое исследование",
+                                    "agency-placeholder-task-id",
+                                    "__REPORT_MD__",
+                                    [
+                                        {
+                                            "44": [
+                                                [
+                                                    [" [cite: 1]"],
+                                                    [
+                                                        [
+                                                            null, null, null,
+                                                            [
+                                                                [
+                                                                    "https://t0.gstatic.com/faviconV2?url=https%3A%2F%2Fexample.com",
+                                                                    "https://example.com/article",
+                                                                    "Example Article"
+                                                                ],
+                                                                1
+                                                            ]
+                                                        ]
+                                                    ]
+                                                ]
+                                            ]
+                                        }
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ],
+                    null,
+                    [[1798127580, 0]],
+                    "rc_dr2"
+                ],
+                [1798127580, 0]
+            ],
+            [
+                ["c_dr", "r_dr1"],
+                ["c_dr", null, null],
+                [["Проведи исследование"]],
+                [
+                    [
+                        [
+                            "rc_dr1",
+                            ["Вот план исследования для этой темы.\nhttp://googleusercontent.com/deep_research_confirmation_content/0\n"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                {
+                                    "56": [
+                                        "Тестовое исследование",
+                                        [
+                                            [1, "Исследовать сайты", "Подробное описание этапа 1."],
+                                            [2, "Анализировать результаты"],
+                                            [3, "Создать отчет"]
+                                        ],
+                                        "Результат будет готов через несколько минут",
+                                        ["Начать исследование"],
+                                        ["http://googleusercontent.com/deep_research_confirmation_content/0", 0],
+                                        ["Изменить план", [null, null, null, "Вы можете изменить план исследования"]]
+                                    ],
+                                    "70": 2
+                                }
+                            ]
+                        ]
+                    ],
+                    null,
+                    [[1798127500, 0]],
+                    "rc_dr1"
+                ],
+                [1798127500, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    payload[0][0][3][0][0][30][0][4] = json!(report_md);
+    let now = Utc.timestamp_opt(1798127580, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("dr", Some("DR"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse deep research");
+
+    let plan_node = &doc.nodes["rc_dr1"];
+    assert!(!plan_node.content_md.contains("deep_research_confirmation_content"));
+    let plan = &plan_node.metadata["deep_research_plan"];
+    assert_eq!(plan["title"], "Тестовое исследование");
+    assert_eq!(plan["status"], "finished");
+    assert_eq!(plan["steps"].as_array().unwrap().len(), 3);
+    assert_eq!(plan["steps"][0]["icon"], "research");
+    assert_eq!(plan["steps"][1]["icon"], "analyze");
+    assert_eq!(plan["steps"][2]["icon"], "report");
+    assert_eq!(plan["confirm_label"], "Начать исследование");
+    assert_eq!(plan["edit_label"], "Изменить план");
+
+    let rep_node = &doc.nodes["rc_dr2"];
+    let rep = &rep_node.metadata["deep_research_report"];
+    assert_eq!(rep["id"], "im_test_dr");
+    assert_eq!(rep["title"], "Тестовое исследование");
+    assert!(rep["content_md"].as_str().unwrap().contains("# Отчёт о тесте"));
+    assert_eq!(rep["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(rep["sources"][0]["url"], "https://example.com/article");
+    assert_eq!(rep["widget_ids"].as_array().unwrap().len(), 1);
+    assert_eq!(rep_node.widgets[0].title.as_deref(), Some("Матрица сравнения"));
+    assert!(rep_node.attachments.is_empty());
+}
+
+#[test]
+fn parses_deep_research_report_with_dense_slot12_array() {
+    let report_md = format!(
+        "# Отчёт (dense)\n\n{}\n\nСсылка [cite: 15].",
+        "Проверка плотного массива cand[12][56] из реального ответа Gemini. ".repeat(8)
+    );
+    let mut slot12 = vec![serde_json::Value::Null; 69];
+    slot12[56] = json!([
+        [
+            ["http://googleusercontent.com/immersive_entry_chip/0"],
+            "im_dense_1",
+            "agency-placeholder-task-id",
+            "Альтернативы Connectome",
+            null,
+            [1798127579, 816027000],
+            null,
+            3
+        ]
+    ]);
+    slot12[68] = json!([
+        [
+            "matrix.html",
+            "<!DOCTYPE html><html><head><title>Матрица</title></head><body><div>ok</div></body></html>"
+        ]
+    ]);
+    let mut payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_d", "r_d"],
+                ["c_d", null, null],
+                [["Начать исследование"]],
+                [
+                    [
+                        [
+                            "rc_d",
+                            ["I've completed your research. Feel free to ask me follow-up questions or request changes.\n\nhttp://googleusercontent.com/immersive_entry_chip/0"],
+                            null, null, null, null, null, null,
+                            [2], null, null, null,
+                            null,
+                            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                            [
+                                [
+                                    "im_dense_1",
+                                    null,
+                                    "Альтернативы Connectome",
+                                    "agency-placeholder-task-id",
+                                    "__REPORT_MD__",
+                                    [
+                                        {
+                                            "44": [
+                                                [
+                                                    [" [cite: 15]"],
+                                                    [
+                                                        [
+                                                            null, null, null,
+                                                            [
+                                                                [
+                                                                    "https://t0.gstatic.com/faviconV2?url=https%3A%2F%2Fascentcore.com",
+                                                                    "https://ascentcore.com/2026/04/07/the-memory-that-stays-part-1/",
+                                                                    "The Memory That Stays"
+                                                                ],
+                                                                15
+                                                            ]
+                                                        ]
+                                                    ]
+                                                ]
+                                            ]
+                                        }
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ],
+                    null,
+                    [[1798127580, 0]],
+                    "rc_d"
+                ],
+                [1798127580, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    payload[0][0][3][0][0][12] = serde_json::Value::Array(slot12);
+    payload[0][0][3][0][0][30][0][4] = json!(report_md);
+    let now = Utc.timestamp_opt(1798127580, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("d", Some("Dense"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse dense DR");
+    let rep = &doc.nodes["rc_d"].metadata["deep_research_report"];
+    assert_eq!(rep["id"], "im_dense_1");
+    assert_eq!(rep["title"], "Альтернативы Connectome");
+    assert_eq!(rep["timestamp"], "2026-12-24T15:52:59.816027+00:00");
+    assert_eq!(rep["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(rep["sources"][0]["index"], 15);
+    assert_eq!(rep["widget_ids"].as_array().unwrap().len(), 1);
+    assert!(doc.nodes["rc_d"].attachments.is_empty());
+}

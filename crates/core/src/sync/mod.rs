@@ -123,8 +123,13 @@ fn extension_for_mime(mime: &str, url_or_path: &str) -> String {
         "image/png" => Some("png"),
         "image/webp" => Some("webp"),
         "image/gif" => Some("gif"),
-        "audio/mpeg" => Some("mp3"),
-        "audio/wav" => Some("wav"),
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => Some("m4a"),
+        "audio/aac" => Some("aac"),
+        "audio/ogg" => Some("ogg"),
+        "audio/flac" => Some("flac"),
+        "audio/webm" => Some("webm"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
         "video/mp4" => Some("mp4"),
         "video/webm" => Some("webm"),
         _ => None,
@@ -783,6 +788,9 @@ pub fn normalize_full_size_media_url(url: &str) -> String {
     }
 
     let normalized_seg = if let Some((id_part, params)) = last_seg.split_once('=') {
+        if is_google_media_itag_params(params) {
+            return url.to_string();
+        }
         if looks_like_fife_params(params) {
             format!("{id_part}=s0")
         } else {
@@ -798,14 +806,39 @@ pub fn normalize_full_size_media_url(url: &str) -> String {
     }
 }
 
+fn is_google_media_itag_params(params: &str) -> bool {
+    params
+        .split('-')
+        .any(|tok| {
+            tok.strip_prefix('m')
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
 fn looks_like_fife_params(params: &str) -> bool {
     !params.is_empty()
         && params.split('-').all(|tok| {
             let mut chars = tok.chars();
-            match chars.next() {
-                Some('s' | 'w' | 'h' | 'c' | 'p' | 'k' | 'n' | 'r' | 'f' | 'd' | 'l' | 'b' | 'g' | 'o' | 'v' | 'm') => true,
-                _ => false,
-            }
+            matches!(
+                chars.next(),
+                Some(
+                    's' | 'w'
+                        | 'h'
+                        | 'c'
+                        | 'p'
+                        | 'k'
+                        | 'n'
+                        | 'r'
+                        | 'f'
+                        | 'd'
+                        | 'l'
+                        | 'b'
+                        | 'g'
+                        | 'o'
+                        | 'v'
+                        | 'm'
+                )
+            )
         })
 }
 
@@ -838,6 +871,10 @@ mod tests {
         assert_eq!(
             normalize_full_size_media_url("https://contribution.usercontent.google.com/download?c=1&filename=a.png"),
             "https://contribution.usercontent.google.com/download?c=1&filename=a.png"
+        );
+        assert_eq!(
+            normalize_full_size_media_url("https://lh3.googleusercontent.com/gg/AUDIO123=m140"),
+            "https://lh3.googleusercontent.com/gg/AUDIO123=m140"
         );
     }
 
