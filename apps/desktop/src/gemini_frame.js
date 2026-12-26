@@ -7,9 +7,15 @@
   "use strict";
   if (window.top !== window || location.hostname !== "gemini.google.com") return;
 
+  const hexByte = (code) =>
+    code >= 48 && code <= 57 ? code - 48 : (code | 32) - 87;
   for (const [family, weight, hex] of __CONNECTOME_FONTS__) {
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+    const len = hex.length >> 1;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      const j = i << 1;
+      bytes[i] = (hexByte(hex.charCodeAt(j)) << 4) | hexByte(hex.charCodeAt(j + 1));
+    }
     document.fonts.add(new FontFace(family, bytes, { weight: String(weight) }));
   }
 
@@ -67,7 +73,18 @@
   };
   // Timers, not animation frames: the page is hidden until its first report.
   const soon = () => {
-    timer ||= setTimeout(report, 16);
+    if (timer) return;
+    timer = setTimeout(report, last === null ? 16 : 60);
+  };
+  const onScroll = () => {
+    if (
+      last === "full" &&
+      document.body &&
+      !document.body.classList.contains("zero-state-theme")
+    ) {
+      return;
+    }
+    soon();
   };
 
   new MutationObserver(soon).observe(document, {
@@ -76,9 +93,10 @@
     attributes: true,
     attributeFilter: ["class", "style", "data-connectome-original", "data-connectome-nav"],
   });
-  for (const type of ["resize", "transitionend", "animationend", "scroll"]) {
+  for (const type of ["resize", "transitionend", "animationend"]) {
     window.addEventListener(type, soon, true);
   }
+  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   // A click outside the page does not reach it, so its menu would stay open.
   window.addEventListener("blur", () => {
     if (!document.querySelector(".cdk-overlay-pane") || isModalOpen()) return;

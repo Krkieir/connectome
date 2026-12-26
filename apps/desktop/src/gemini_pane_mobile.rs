@@ -387,10 +387,17 @@ fn extract_gemini_cookies(cookies: &BTreeMap<String, String>) -> Option<String> 
     format_cookie_header(&jar)
 }
 
-async fn get_native_state(app: &AppHandle) -> Option<NativeState> {
+async fn get_native_state(
+    app: &AppHandle,
+    include_cookies: bool,
+    flush_cookies: bool,
+) -> Option<NativeState> {
     let handle = plugin_handle(app)?;
     handle
-        .run_mobile_plugin_async::<NativeState>("getState", json!({}))
+        .run_mobile_plugin_async::<NativeState>(
+            "getState",
+            json!({ "includeCookies": include_cookies, "flushCookies": flush_cookies }),
+        )
         .await
         .ok()
 }
@@ -512,19 +519,29 @@ async fn spawn_event_and_watch_loops(app: AppHandle, label: String, account_id: 
             if state.loads_too_long() && !state.ready.swap(true, Ordering::AcqRel) {
                 push_visibility(&app).await;
             }
-            let Some(native) = get_native_state(&app).await else {
+            let needs_auto_save = last.chat_id.is_some()
+                && last_auto_save.elapsed() >= AUTO_SAVE_INTERVAL
+                && !app
+                    .state::<AppState>()
+                    .sync_in_progress
+                    .load(Ordering::Acquire);
+            let has_pending = state.pending().is_some();
+            // Avoid reading/flushing CookieManager on every 1s UI-thread poll unless needed.
+            let need_cookies = needs_auto_save || has_pending;
+            let Some(mut native) = get_native_state(&app, need_cookies, false).await else {
                 continue;
             };
             let current = parse_page_state(&native.url);
+            if current != last && !need_cookies {
+                if let Some(with_cookies) = get_native_state(&app, true, false).await {
+                    native = with_cookies;
+                }
+            }
             let cookies = extract_gemini_cookies(&native.cookies);
             let rejected = check_pending(&app, &current, cookies.is_some()).await;
             if current == last {
                 if let Some(ref open_id) = current.chat_id
-                    && last_auto_save.elapsed() >= AUTO_SAVE_INTERVAL
-                    && !app
-                        .state::<AppState>()
-                        .sync_in_progress
-                        .load(Ordering::Acquire)
+                    && needs_auto_save
                     && let Some(ref cookie_hdr) = cookies
                 {
                     last_auto_save = Instant::now();
@@ -779,7 +796,7 @@ pub async fn gemini_open(
     if let Some(open) = open
         && open.account_id == account_id
     {
-        let native = get_native_state(&app).await.unwrap_or_default();
+        let native = get_native_state(&app, false, false).await.unwrap_or_default();
         let current_url = Url::parse(&native.url).ok();
         let current_chat = current_url.as_ref().and_then(chat_id_from_url);
         let go = match &external_id {
@@ -894,7 +911,7 @@ pub async fn gemini_leave(app: AppHandle, pane: State<'_, GeminiPane>) -> Result
     pane.wanted.store(false, Ordering::Release);
     push_visibility(&app).await;
     if let Some(open) = pane.current()
-        && let Some(native) = get_native_state(&app).await
+        && let Some(native) = get_native_state(&app, true, true).await
         && let Some(external_id) = Url::parse(&native.url).ok().as_ref().and_then(chat_id_from_url)
         && let Some(cookies) = extract_gemini_cookies(&native.cookies)
     {
@@ -911,7 +928,7 @@ pub async fn gemini_save(app: AppHandle) -> Result<ImportedChat, String> {
         .state::<GeminiPane>()
         .current()
         .ok_or_else(|| "Окно Gemini закрыто".to_string())?;
-    let native = get_native_state(&app)
+    let native = get_native_state(&app, true, true)
         .await
         .ok_or_else(|| "Окно Gemini закрыто".to_string())?;
     let external_id = Url::parse(&native.url)

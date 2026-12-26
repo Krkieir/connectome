@@ -42,17 +42,23 @@ internal fun sanitizeWebViewUserAgent(raw: String): String {
 private class ClippedPaneLayout(context: Context) : FrameLayout(context) {
   private var clipPath: Path? = null
   private var hitRegion: Region? = null
+  private var lastKey: String? = null
 
   fun setClipShape(shapeFull: Boolean, boxes: List<ShapeRect>, holes: List<ShapeRect>) {
     if (shapeFull && holes.isEmpty()) {
+      if (clipPath == null && hitRegion == null && lastKey == "full") return
       clipPath = null
       hitRegion = null
+      lastKey = "full"
       invalidate()
       return
     }
 
     val w = width.coerceAtLeast(1)
     val h = height.coerceAtLeast(1)
+    val key = "${w}x${h}|$shapeFull|$boxes|$holes"
+    if (key == lastKey) return
+    lastKey = key
     val boundsRegion = Region(0, 0, w, h)
 
     val combinedPath = Path()
@@ -350,12 +356,14 @@ class GeminiPanePlugin(private val activity: Activity) : Plugin(activity) {
     activity.runOnUiThread {
       container?.let { c ->
         val lp = (c.layoutParams as? FrameLayout.LayoutParams) ?: FrameLayout.LayoutParams(w, h)
-        lp.width = w
-        lp.height = h
-        lp.leftMargin = x
-        lp.topMargin = y
-        c.layoutParams = lp
-        c.post { c.setClipShape(shapeFull, shapeBoxes, holes) }
+        if (lp.width != w || lp.height != h || lp.leftMargin != x || lp.topMargin != y) {
+          lp.width = w
+          lp.height = h
+          lp.leftMargin = x
+          lp.topMargin = y
+          c.layoutParams = lp
+          c.post { c.setClipShape(shapeFull, shapeBoxes, holes) }
+        }
       }
       invoke.resolve()
     }
@@ -423,11 +431,16 @@ class GeminiPanePlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun getState(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val includeCookies = args.getBoolean("includeCookies", true)
+    val flushCookies = args.getBoolean("flushCookies", false)
     activity.runOnUiThread {
       val cm = cookieManager
       val cookiesObj = JSObject()
-      if (cm != null) {
-        cm.flush()
+      if (includeCookies && cm != null) {
+        if (flushCookies) {
+          cm.flush()
+        }
         for (u in listOf("https://gemini.google.com", "https://google.com")) {
           val raw = cm.getCookie(u)
           if (!raw.isNullOrBlank()) {
