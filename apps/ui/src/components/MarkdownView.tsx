@@ -483,12 +483,14 @@ export function MarkdownView({
   citations,
   stripTrailingSourcesBlock,
   onOpenChat,
+  renderCitationGroup,
 }: {
   content: string;
   provider?: string;
   citations?: SourceCitation[];
   stripTrailingSourcesBlock?: boolean;
   onOpenChat?: (chatId: string) => void;
+  renderCitationGroup?: (indices: number[], groupKey: string) => React.ReactNode;
 }) {
   const normalized = useMemo(
     () =>
@@ -586,6 +588,17 @@ export function MarkdownView({
                   <span>{children}</span>
                 </a>
               );
+            }
+            if (title && title.startsWith("connectome-cite-group:") && renderCitationGroup) {
+              const raw = title.slice("connectome-cite-group:".length).trim();
+              const [keyPart, idxPart = ""] = raw.split("|");
+              const indices = idxPart
+                .split(",")
+                .map((s) => Number.parseInt(s.trim(), 10))
+                .filter((n) => Number.isFinite(n) && n > 0);
+              if (indices.length > 0) {
+                return <>{renderCitationGroup(indices, keyPart || idxPart)}</>;
+              }
             }
             if (isCitationLinkTitle(title)) {
               const tip = extractCitationLinkTooltip(title);

@@ -4686,7 +4686,12 @@ html, body, #root {
 }
 
 .gem-dr-chip.selected {
-  background: var(--gem-lumi-accent-container);
+  background: color-mix(in srgb, #c2e7ff 78%, var(--gem-lumi-surface-dim));
+}
+
+:root[data-theme="dark"] .gem-dr-chip.selected,
+[data-theme="dark"] .gem-dr-chip.selected {
+  background: color-mix(in srgb, #004a77 72%, var(--gem-lumi-surface-dim));
 }
 
 .gem-dr-chip-icon {
@@ -4756,17 +4761,27 @@ html, body, #root {
 /* --- Deep Research Immersive Side Panel (<immersive-panel>) --- */
 
 .gem-dr-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: min(50vw, 680px);
-  min-width: 380px;
+  width: min(56vw, 900px);
+  min-width: 420px;
   margin: 12px 16px 12px 8px;
   border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 24px;
+  border-radius: 28px;
   background: var(--gem-lumi-surface-bright);
   color: var(--gem-sys-color--on-surface);
   overflow: hidden;
+}
+
+.gem-dr-panel.fullscreen {
+  position: fixed;
+  inset: 12px;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  z-index: 95;
 }
 
 .gem-dr-panel-toolbar {
@@ -4775,15 +4790,15 @@ html, body, #root {
   justify-content: space-between;
   flex-shrink: 0;
   height: 60px;
-  padding: 0 20px 0 24px;
+  padding: 0 16px 0 24px;
   gap: 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 55%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 45%, transparent);
 }
 
 .gem-dr-panel-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
   color: var(--gem-sys-color--on-surface);
@@ -4792,7 +4807,7 @@ html, body, #root {
 .gem-dr-panel-title {
   margin: 0;
   font-size: 16px;
-  font-weight: 500;
+  font-weight: 450;
   line-height: 24px;
   color: var(--gem-sys-color--on-surface);
   overflow: hidden;
@@ -4810,7 +4825,7 @@ html, body, #root {
 .gem-dr-toolbar-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 32px;
   padding: 0 12px;
   border: none;
@@ -4818,10 +4833,11 @@ html, body, #root {
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
   font-family: var(--font-family);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 0.15s ease;
 }
 
 .gem-dr-toolbar-btn:hover {
@@ -4829,20 +4845,132 @@ html, body, #root {
 }
 
 .gem-dr-toolbar-btn-filled {
+  background: #e9eef6;
+  color: #1f1f1f;
+}
+
+.gem-dr-toolbar-btn-filled:hover {
+  background: #dce3ee;
+}
+
+:root[data-theme="dark"] .gem-dr-toolbar-btn-filled,
+[data-theme="dark"] .gem-dr-toolbar-btn-filled {
   background: var(--gem-sys-color--surface-container-high);
   color: var(--gem-sys-color--on-surface);
 }
 
-.gem-dr-toolbar-btn-filled:hover {
+:root[data-theme="dark"] .gem-dr-toolbar-btn-filled:hover,
+[data-theme="dark"] .gem-dr-toolbar-btn-filled:hover {
   background: var(--gem-sys-color--surface-container-highest);
+}
+
+.gem-dr-toolbar-btn-accent {
+  background: #c2e7ff;
+  color: #004a77;
+}
+
+.gem-dr-toolbar-btn-accent:hover {
+  background: #b0defc;
+}
+
+:root[data-theme="dark"] .gem-dr-toolbar-btn-accent,
+[data-theme="dark"] .gem-dr-toolbar-btn-accent {
+  background: #004a77;
+  color: #c2e7ff;
+}
+
+:root[data-theme="dark"] .gem-dr-toolbar-btn-accent:hover,
+[data-theme="dark"] .gem-dr-toolbar-btn-accent:hover {
+  background: #005b92;
+}
+
+.gem-dr-btn-label-short {
+  display: none;
+}
+
+@media screen and (max-width: 1320px) {
+  .gem-dr-panel {
+    width: min(52vw, 720px);
+    min-width: 360px;
+  }
+  .gem-dr-btn-label-full {
+    display: none;
+  }
+  .gem-dr-btn-label-short {
+    display: inline;
+  }
+}
+
+.gem-dr-create-menu {
+  min-width: 240px;
+}
+
+.gem-dr-create-divider {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--gem-sys-color--outline-variant);
+  opacity: 0.6;
+}
+
+.gem-dr-create-prompt-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 4px 10px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #0b57d0;
+}
+
+:root[data-theme="dark"] .gem-dr-create-prompt-label,
+[data-theme="dark"] .gem-dr-create-prompt-label {
+  color: #a8c7fa;
+}
+
+.gem-dr-create-prompt-input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1.5px solid #0b57d0;
+  border-radius: 10px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+  font-size: 13px;
+  outline: none;
+}
+
+:root[data-theme="dark"] .gem-dr-create-prompt-input,
+[data-theme="dark"] .gem-dr-create-prompt-input {
+  border-color: #a8c7fa;
+}
+
+.gem-dr-toast {
+  position: absolute;
+  top: 66px;
+  right: 20px;
+  z-index: 20;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  background: #1f1f1f;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .gem-dr-toast,
+[data-theme="dark"] .gem-dr-toast {
+  background: #e3e3e3;
+  color: #1f1f1f;
 }
 
 .gem-dr-close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border: none;
   border-radius: 9999px;
   background: transparent;
@@ -4857,36 +4985,198 @@ html, body, #root {
 .gem-dr-toc-list {
   max-height: 60vh;
   overflow-y: auto;
-  min-width: 260px;
+  min-width: 280px;
+  max-width: 380px;
 }
 
 .gem-dr-toc-item.level-1 {
-  font-weight: 500;
+  font-weight: 600;
   padding-left: 10px;
 }
 
 .gem-dr-toc-item.level-2 {
-  font-weight: 400;
-  padding-left: 20px;
+  font-weight: 450;
+  padding-left: 18px;
 }
 
 .gem-dr-toc-item.level-3 {
   font-weight: 400;
   font-size: 12.5px;
   color: var(--gem-sys-color--on-surface-variant);
-  padding-left: 32px;
+  padding-left: 30px;
 }
 
 .gem-dr-panel-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 48px 48px;
+  overflow-x: hidden;
+  padding: 24px 40px 48px;
 }
 
 .gem-dr-panel-content {
-  max-width: 720px;
+  max-width: 795px;
   margin: 0 auto;
+}
+
+.gem-dr-panel-content .markdown-body h1 {
+  font-size: 26px;
+  font-weight: 450;
+  line-height: 34px;
+  margin-top: 4px;
+  margin-bottom: 18px;
+}
+
+.gem-dr-panel-content .markdown-body h2 {
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 28px;
+  margin-top: 28px;
+  margin-bottom: 12px;
+}
+
+.gem-dr-panel-content .markdown-body h3 {
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 24px;
+  margin-top: 22px;
+  margin-bottom: 8px;
+}
+
+.gem-dr-panel-content .markdown-body p {
+  font-size: 15.5px;
+  line-height: 24px;
+}
+
+/* Inline citation chevron pill + horizontal carousel (Gemini exact) */
+.gem-dr-cite-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  width: 26px;
+  height: 19px;
+  margin: 0 2px 1px 4px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 100px;
+  background: #f0f4f9;
+  color: #444746;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.gem-dr-cite-pill:hover,
+.gem-dr-cite-pill.open {
+  background: #e1e8f2;
+  color: #1f1f1f;
+}
+
+:root[data-theme="dark"] .gem-dr-cite-pill,
+[data-theme="dark"] .gem-dr-cite-pill {
+  background: rgba(255, 255, 255, 0.1);
+  color: #c4c7c5;
+}
+
+:root[data-theme="dark"] .gem-dr-cite-pill:hover,
+:root[data-theme="dark"] .gem-dr-cite-pill.open,
+[data-theme="dark"] .gem-dr-cite-pill:hover,
+[data-theme="dark"] .gem-dr-cite-pill.open {
+  background: rgba(255, 255, 255, 0.18);
+  color: #e3e3e3;
+}
+
+.gem-dr-cite-carousel {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+  margin: 10px 0 8px;
+  padding: 2px 2px 6px;
+}
+
+.gem-dr-cite-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  flex: 0 0 250px;
+  height: 92px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f0f4f9;
+  color: #1f1f1f !important;
+  text-decoration: none !important;
+  transition: background-color 0.15s ease;
+}
+
+.gem-dr-cite-card:hover {
+  background: #e5ecf4;
+}
+
+:root[data-theme="dark"] .gem-dr-cite-card,
+[data-theme="dark"] .gem-dr-cite-card {
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface) !important;
+}
+
+:root[data-theme="dark"] .gem-dr-cite-card:hover,
+[data-theme="dark"] .gem-dr-cite-card:hover {
+  background: var(--gem-sys-color--surface-container-highest);
+}
+
+.gem-dr-cite-card-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 17px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.gem-dr-cite-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-dr-cite-card-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Inline visual_element interactive diagram cards */
+.gem-dr-visual-card {
+  margin: 22px 0;
+  padding: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.gem-dr-visual-card .widget-card {
+  border-radius: 18px;
+}
+
+.gem-dr-visual-caption {
+  padding: 10px 4px 2px;
+}
+
+.gem-dr-visual-caption-title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+  color: var(--gem-sys-color--on-surface);
+  margin-bottom: 4px;
+}
+
+.gem-dr-visual-caption-desc {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--gem-sys-color--on-surface-variant);
 }
 
 .gem-dr-panel-widgets {
@@ -4896,13 +5186,194 @@ html, body, #root {
   margin-top: 24px;
 }
 
+/* Sources list (Gemini single-row pills + unused sources section) */
 .gem-dr-panel-sources {
   margin-top: 28px;
   padding-top: 16px;
-  border-top: 1px solid var(--gem-sys-color--outline-variant);
+  border-top: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 60%, transparent);
 }
 
-@media screen and (max-width: 960px) {
+.gem-dr-sources-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  margin-bottom: 10px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.gem-dr-sources-toggle:hover {
+  background: var(--hover-bg);
+}
+
+.gem-dr-sources-toggle-pill {
+  background: var(--gem-lumi-surface-dim);
+  margin-top: 14px;
+}
+
+.gem-dr-sources-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-dr-sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.gem-dr-source-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-dim);
+  color: var(--gem-sys-color--on-surface);
+  text-decoration: none;
+  min-width: 0;
+  transition: background-color 0.12s ease;
+}
+
+.gem-dr-source-row:hover {
+  background: color-mix(in srgb, var(--gem-sys-color--on-surface) 8%, var(--gem-lumi-surface-dim));
+}
+
+.gem-dr-src-favicon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.gem-dr-src-globe {
+  flex-shrink: 0;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-dr-source-host {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gem-sys-color--on-surface);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.gem-dr-source-title {
+  font-size: 13px;
+  color: var(--gem-sys-color--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gem-dr-unused-sources {
+  margin-top: 8px;
+}
+
+/* Interactive Canvas / Web-Page Side Panel (exact Gemini Canvas toolbar) */
+.gem-canvas-saved {
+  display: inline-flex;
+  align-items: center;
+  color: var(--gem-sys-color--on-surface-variant);
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.gem-canvas-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-dim);
+  border: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 55%, transparent);
+}
+
+.gem-canvas-seg-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-variant);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.gem-canvas-seg-btn.active {
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-sys-color--on-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.gem-canvas-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--gem-lumi-surface-bright);
+}
+
+.gem-canvas-iframe {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+
+.gem-canvas-code-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gem-canvas-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-canvas-code {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: var(--code-bg, rgba(0, 0, 0, 0.04));
+  color: var(--gem-sys-color--on-surface);
+  white-space: pre;
+}
+
+@media screen and (max-width: 1200px) {
   .gem-dr-panel {
     position: fixed;
     inset: 0;
@@ -4915,7 +5386,7 @@ html, body, #root {
   }
 
   .gem-dr-panel-scroll {
-    padding: 16px 20px 32px;
+    padding: 16px 24px 36px;
   }
 
   .gem-audio-middle-btns {

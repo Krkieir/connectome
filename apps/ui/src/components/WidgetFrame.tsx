@@ -1,9 +1,42 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Code2, DownloadCloud, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { WidgetRef } from "../api/types";
 
-const HEIGHT_PRESETS = [360, 540, 760];
+const HEIGHT_PRESETS = [460, 760, 1020];
+
+export function isCorruptedHtmlTitle(title: string | null | undefined): boolean {
+  if (!title) return false;
+  const t = title.trim();
+  if (t.length > 180) return true;
+  const lower = t.toLowerCase();
+  return (
+    lower.startsWith("<!doctype") ||
+    lower.startsWith("<html") ||
+    lower.includes("<head>") ||
+    lower.includes("<style>") ||
+    lower.includes("<script") ||
+    /\r?\n/.test(t)
+  );
+}
+
+export function extractHtmlTitleFromString(html: string): string | null {
+  const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  if (!m?.[1]) return null;
+  const clean = m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  return clean.length > 0 && clean.length <= 180 ? clean : null;
+}
+
+export function sanitizeWidgetTitle(
+  rawTitle: string | null | undefined,
+  fallback: string,
+): string {
+  if (!rawTitle || !rawTitle.trim()) return fallback;
+  if (isCorruptedHtmlTitle(rawTitle)) {
+    return extractHtmlTitleFromString(rawTitle) ?? fallback;
+  }
+  return rawTitle.trim();
+}
 
 export function WidgetFrame({
   widget,
@@ -12,6 +45,9 @@ export function WidgetFrame({
   compact = false,
   chatId,
   onReharvested,
+  titleOverride,
+  defaultHeightIdx = 0,
+  hideToolbar = false,
 }: {
   widget: WidgetRef;
   widgetUrl: string | undefined;
@@ -19,13 +55,41 @@ export function WidgetFrame({
   compact?: boolean;
   chatId?: string;
   onReharvested?: () => void;
+  titleOverride?: string;
+  defaultHeightIdx?: number;
+  hideToolbar?: boolean;
 }) {
-  const [heightIdx, setHeightIdx] = useState(0);
+  const [heightIdx, setHeightIdx] = useState(defaultHeightIdx);
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const [sourceHtml, setSourceHtml] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [caching, setCaching] = useState(false);
+  const [fetchedTitle, setFetchedTitle] = useState<string | null>(null);
+
+  const rawCorrupted = isCorruptedHtmlTitle(widget.title);
+  useEffect(() => {
+    if (!rawCorrupted || titleOverride) return;
+    let cancelled = false;
+    void client
+      .getWidgetSource(widget.sha256)
+      .then((html) => {
+        if (cancelled) return;
+        const t = extractHtmlTitleFromString(html);
+        if (t) setFetchedTitle(t);
+      })
+      .catch(() => {
+        // Keep clean fallback
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawCorrupted, titleOverride, client, widget.sha256]);
+
+  const displayTitle =
+    titleOverride ??
+    fetchedTitle ??
+    sanitizeWidgetTitle(widget.title, widget.id.startsWith("visual_element_") ? "Интерактивная диаграмма" : widget.id);
 
   const handleCacheVendors = async () => {
     if (!chatId || caching) return;
@@ -59,10 +123,11 @@ export function WidgetFrame({
   return (
     <>
       <div className={`widget-card ${fullscreen ? "widget-fullscreen" : ""} ${compact ? "widget-compact" : ""}`}>
+        {!hideToolbar && (
         <div className="widget-toolbar">
           <div className="widget-title">
             <span className="badge">{widget.kind.toUpperCase()}</span>
-            {!compact && <span>{widget.title ?? widget.id}</span>}
+            {!compact && <span title={displayTitle}>{displayTitle}</span>}
           </div>
           <div className="widget-actions">
             {!fullscreen && !compact && (
@@ -114,13 +179,14 @@ export function WidgetFrame({
             </button>
           </div>
         </div>
+        )}
 
         {widgetUrl ? (
           <iframe
             key={reloadKey}
             src={widgetUrl}
             sandbox="allow-scripts allow-same-origin"
-            title={widget.title ?? widget.id}
+            title={displayTitle}
             className="widget-iframe"
             style={fullscreen ? undefined : { height: `${height}px` }}
           />
@@ -138,7 +204,7 @@ export function WidgetFrame({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h3>Исходный код виджета: {widget.title ?? widget.id}</h3>
+              <h3>Исходный код виджета: {displayTitle}</h3>
               <button
                 type="button"
                 className="icon-btn"

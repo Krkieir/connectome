@@ -54,12 +54,27 @@ export interface DeepResearchReportSource {
   favicon_url?: string | null;
 }
 
+export interface DeepResearchUnusedSource {
+  url: string;
+  title: string;
+  favicon_url?: string | null;
+}
+
+export interface DeepResearchVisualElement {
+  marker: string;
+  widget_id?: string | null;
+  title?: string | null;
+  description?: string | null;
+}
+
 export interface DeepResearchReportMeta {
   id: string;
   title: string;
   timestamp?: string | null;
   content_md: string;
   sources?: DeepResearchReportSource[];
+  unused_sources?: DeepResearchUnusedSource[];
+  visual_elements?: DeepResearchVisualElement[];
   widget_ids?: string[];
 }
 

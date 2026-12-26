@@ -1760,6 +1760,49 @@ export function App() {
                   widgets={activeReport.widgets}
                   widgetUrls={shownChat.widget_urls}
                   client={client}
+                  sourceUrl={shownChat.chat.source_url}
+                  chatId={shownChat.chat.id}
+                  onReharvested={() => {
+                    const targetId = shownChat.chat.id;
+                    void client.getChat(targetId).then((res) => {
+                      setActiveChatData(res);
+                      setActiveReport((prev) =>
+                        prev && prev.kind === "report"
+                          ? {
+                              ...prev,
+                              widgets: Object.values(res.chat.nodes).flatMap((n) => n.widgets),
+                            }
+                          : prev,
+                      );
+                    });
+                  }}
+                  hasAudioOverview={Object.values(shownChat.chat.nodes).some((n) => {
+                    const meta = n.metadata as Record<string, unknown> | null | undefined;
+                    const aos = meta?.audio_overviews;
+                    return Array.isArray(aos) && aos.length > 0;
+                  })}
+                  onScrollToAudio={() => {
+                    document
+                      .querySelector(".gem-audio-card")
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  }}
+                  onOpenFirstCanvas={(() => {
+                    const firstW = Object.values(shownChat.chat.nodes)
+                      .flatMap((n) => n.widgets)
+                      .find((w) => !w.id.startsWith("visual_element_"));
+                    if (!firstW) return undefined;
+                    return () =>
+                      setActiveReport({
+                        kind: "widget",
+                        card: {
+                          id: firstW.id,
+                          title: firstW.title ?? "Веб-страница",
+                          kind: "code",
+                          widget_id: firstW.id,
+                        },
+                        widget: firstW,
+                      });
+                  })()}
                   onClose={() => setActiveReport(null)}
                   onMenuOpenChange={trackMenu}
                 />
@@ -1772,6 +1815,8 @@ export function App() {
                   widgetUrl={shownChat.widget_urls[activeReport.widget.sha256]}
                   client={client}
                   chatId={shownChat.chat.id}
+                  sourceUrl={shownChat.chat.source_url}
+                  onMenuOpenChange={trackMenu}
                   onReharvested={() => {
                     const targetId = shownChat.chat.id;
                     const widgetId = activeReport.widget.id;

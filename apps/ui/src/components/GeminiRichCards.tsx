@@ -1,19 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BarChart3,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Code2,
   Copy,
   Download,
+  DownloadCloud,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   Globe,
+  Headphones,
+  HelpCircle,
+  Layers,
   LocateFixed,
   MapPin,
   Maximize2,
+  Minimize2,
   Minus,
   MoreVertical,
   Navigation,
@@ -23,6 +30,7 @@ import {
   Plus,
   Presentation,
   Printer,
+  RotateCw,
   Share2,
   Star,
   X,
@@ -35,6 +43,8 @@ import type {
   DeepResearchPlanMeta,
   DeepResearchReportMeta,
   DeepResearchReportSource,
+  DeepResearchUnusedSource,
+  DeepResearchVisualElement,
   DriveFileMeta,
   GeneratedVideoMeta,
   ImmersiveCardMeta,
@@ -44,10 +54,14 @@ import type {
   WidgetRef,
   YoutubeVideoMeta,
 } from "../api/types";
-import type { SourceCitation } from "../utils/markdown";
 import { MarkdownView } from "./MarkdownView";
 import { Menu } from "./Menu";
-import { WidgetFrame } from "./WidgetFrame";
+import {
+  extractHtmlTitleFromString,
+  isCorruptedHtmlTitle,
+  sanitizeWidgetTitle,
+  WidgetFrame,
+} from "./WidgetFrame";
 
 const SPEED_CYCLE = [1, 1.25, 1.5, 0.5, 0.75] as const;
 
@@ -319,7 +333,12 @@ export function extractNodeDeepResearchReport(
   const raw = meta?.deep_research_report;
   if (raw && typeof raw === "object") {
     const o = raw as Record<string, unknown>;
-    if (typeof o.title === "string" && typeof o.content_md === "string" && o.content_md.trim()) {
+    if (
+      typeof o.title === "string" &&
+      typeof o.content_md === "string" &&
+      o.content_md.trim() &&
+      !o.content_md.trimStart().toLowerCase().startsWith("```quiz")
+    ) {
       const wIds = Array.isArray(o.widget_ids)
         ? o.widget_ids.filter((id): id is string => typeof id === "string")
         : [];
@@ -335,13 +354,36 @@ export function extractNodeDeepResearchReport(
             }))
             .filter((s) => s.url.length > 0)
         : [];
+      const unused_sources: DeepResearchUnusedSource[] = Array.isArray(o.unused_sources)
+        ? (o.unused_sources as unknown[])
+            .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+            .map((s) => ({
+              url: typeof s.url === "string" ? s.url : "",
+              title: typeof s.title === "string" ? s.title : "",
+              favicon_url: typeof s.favicon_url === "string" ? s.favicon_url : null,
+            }))
+            .filter((s) => s.url.length > 0)
+        : [];
+      const visual_elements: DeepResearchVisualElement[] = Array.isArray(o.visual_elements)
+        ? (o.visual_elements as unknown[])
+            .filter((v): v is Record<string, unknown> => !!v && typeof v === "object")
+            .map((v) => ({
+              marker: typeof v.marker === "string" ? v.marker : "",
+              widget_id: typeof v.widget_id === "string" ? v.widget_id : null,
+              title: typeof v.title === "string" ? v.title : null,
+              description: typeof v.description === "string" ? v.description : null,
+            }))
+            .filter((v) => v.marker.length > 0)
+        : [];
       return {
         report: {
           id: typeof o.id === "string" ? o.id : "dr_report",
-          title: o.title,
+          title: o.title.trim(),
           timestamp: typeof o.timestamp === "string" ? o.timestamp : timestamp,
           content_md: o.content_md,
           sources,
+          unused_sources,
+          visual_elements,
           widget_ids: wIds,
         },
         reportWidgetIds,
@@ -766,18 +808,20 @@ export function GeminiDeepResearchChipCard({
       </span>
       <span className="gem-dr-chip-title">{report.title}</span>
       {tsLabel && <span className="gem-dr-chip-sub">{tsLabel}</span>}
-      <div className="gem-dr-chip-actions">
-        <button
-          type="button"
-          className="gem-dr-open-btn"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpen();
-          }}
-        >
-          Открыть
-        </button>
-      </div>
+      {!active && (
+        <div className="gem-dr-chip-actions">
+          <button
+            type="button"
+            className="gem-dr-open-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen();
+            }}
+          >
+            Открыть
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -806,29 +850,204 @@ function extractToc(md: string): TocItem[] {
   return out;
 }
 
-function convertCiteMarkersToMarkdown(
+function shortUrlPath(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    const p = (u.pathname + u.search).replace(/\/$/, "");
+    return p.length > 0 && p !== "/" ? `${host}${p}` : host;
+  } catch {
+    return hostFromUrl(url);
+  }
+}
+
+function convertCiteMarkersToGroups(
   md: string,
-  sources: DeepResearchReportSource[],
+  sourcesByIdx: Map<number, DeepResearchReportSource>,
+  blockPrefix: string,
 ): string {
-  if (!sources.length || !md.includes("[cite:")) return md;
-  const byIdx = new Map<number, DeepResearchReportSource>();
-  for (const s of sources) byIdx.set(s.index, s);
-  return md.replace(/\[cite:\s*([\d,\s]+)\]/gi, (_full, rawList: string) => {
+  if (!sourcesByIdx.size || !md.includes("[cite:")) return md;
+  let seq = 0;
+  return md.replace(/\s*\[cite:\s*([\d,\s]+)\]/gi, (_full, rawList: string) => {
     const nums = rawList
       .split(",")
       .map((s) => Number.parseInt(s.trim(), 10))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    const links: string[] = [];
-    for (const n of nums.slice(0, 4)) {
-      const src = byIdx.get(n);
-      if (src) {
-        const safeUrl = src.url.replace(/\(/g, "%28").replace(/\)/g, "%29");
-        const safeTitle = src.title.replace(/"/g, '\\"').replace(/\r?\n/g, " ");
-        links.push(`[${n}](${safeUrl} "connectome-cite: ${safeTitle}")`);
-      }
-    }
-    return links.length > 0 ? ` ${links.join(" ")}` : "";
+      .filter((n) => Number.isFinite(n) && n > 0 && sourcesByIdx.has(n));
+    if (nums.length === 0) return "";
+    const unique = Array.from(new Set(nums));
+    const key = `${blockPrefix}_${seq++}`;
+    return `[⌄](#gem-cite "connectome-cite-group: ${key}|${unique.join(",")}")`;
   });
+}
+
+type ReportSegment =
+  | { kind: "md"; text: string; key: string }
+  | { kind: "ve"; marker: string; key: string };
+
+function splitReportByVisualElements(md: string): ReportSegment[] {
+  const re = /(?:https?:\/\/googleusercontent\.com\/)?(visual_element_\d+)/gi;
+  const parts: ReportSegment[] = [];
+  let last = 0;
+  let idx = 0;
+  for (const m of md.matchAll(re)) {
+    const start = m.index ?? 0;
+    if (start > last) {
+      const chunk = md.slice(last, start).trim();
+      if (chunk) parts.push({ kind: "md", text: chunk, key: `md_${idx++}` });
+    }
+    const marker = (m[1] ?? "").toLowerCase();
+    parts.push({ kind: "ve", marker, key: `ve_${marker}_${idx++}` });
+    last = start + m[0].length;
+  }
+  if (last < md.length) {
+    const tail = md.slice(last).trim();
+    if (tail) parts.push({ kind: "md", text: tail, key: `md_${idx++}` });
+  }
+  return parts;
+}
+
+function GeminiSourceFavicon({ url, faviconUrl }: { url: string; faviconUrl?: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const src = faviconUrl || `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(hostFromUrl(url))}`;
+  if (failed) {
+    return <Globe size={14} className="gem-dr-src-globe" />;
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      width={16}
+      height={16}
+      className="gem-dr-src-favicon"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function GeminiCiteGroupControl({
+  indices,
+  groupKey,
+  expandedKey,
+  onToggle,
+  sourcesByIdx,
+}: {
+  indices: number[];
+  groupKey: string;
+  expandedKey: string | null;
+  onToggle: (key: string) => void;
+  sourcesByIdx: Map<number, DeepResearchReportSource>;
+}) {
+  const open = expandedKey === groupKey;
+  const items = indices
+    .map((n) => sourcesByIdx.get(n))
+    .filter((s): s is DeepResearchReportSource => Boolean(s));
+  if (items.length === 0) return null;
+  const tip = open
+    ? "Свернуть"
+    : items.map((s) => `${s.index}. ${s.title || hostFromUrl(s.url)}`).join("\n");
+
+  return (
+    <>
+      <button
+        type="button"
+        className={`gem-dr-cite-pill ${open ? "open" : ""}`}
+        aria-expanded={open}
+        aria-label={open ? "Свернуть источники" : "Показать источники"}
+        title={tip}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggle(groupKey);
+        }}
+      >
+        {open ? <ChevronUp size={14} strokeWidth={2.2} /> : <ChevronDown size={14} strokeWidth={2.2} />}
+      </button>
+      {open && (
+        <span className="gem-dr-cite-carousel" role="region" aria-label="Источники фрагмента">
+          {items.map((s) => (
+            <a
+              key={`${s.index}_${s.url}`}
+              href={s.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="gem-dr-cite-card"
+              title={s.title || s.url}
+            >
+              <span className="gem-dr-cite-card-title">{s.title || hostFromUrl(s.url)}</span>
+              <span className="gem-dr-cite-card-meta">
+                <GeminiSourceFavicon url={s.url} faviconUrl={s.favicon_url} />
+                <span className="gem-dr-cite-card-url">{shortUrlPath(s.url)}</span>
+              </span>
+            </a>
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
+
+function GeminiInlineVisualCard({
+  widget,
+  widgetUrl,
+  veMeta,
+  client,
+  chatId,
+  onReharvested,
+}: {
+  widget: WidgetRef;
+  widgetUrl: string | undefined;
+  veMeta?: DeepResearchVisualElement;
+  client: ApiClient;
+  chatId?: string;
+  onReharvested?: () => void;
+}) {
+  const [resolvedTitle, setResolvedTitle] = useState<string | null>(null);
+  const rawBad = isCorruptedHtmlTitle(widget.title);
+
+  useEffect(() => {
+    if (!rawBad || veMeta?.title) return;
+    let cancelled = false;
+    void client
+      .getWidgetSource(widget.sha256)
+      .then((html) => {
+        if (cancelled) return;
+        const t = extractHtmlTitleFromString(html);
+        if (t) setResolvedTitle(t);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [rawBad, veMeta?.title, client, widget.sha256]);
+
+  const cardTitle =
+    veMeta?.title ??
+    resolvedTitle ??
+    sanitizeWidgetTitle(widget.title, "Интерактивная диаграмма");
+
+  return (
+    <figure className="gem-dr-visual-card" id={`gem-ve-${veMeta?.marker ?? widget.id}`}>
+      <WidgetFrame
+        widget={widget}
+        widgetUrl={widgetUrl}
+        client={client}
+        chatId={chatId}
+        onReharvested={onReharvested}
+        titleOverride={cardTitle}
+        defaultHeightIdx={1}
+      />
+      {(veMeta?.title || veMeta?.description) && (
+        <figcaption className="gem-dr-visual-caption">
+          {veMeta.title && <div className="gem-dr-visual-caption-title">{veMeta.title}</div>}
+          {veMeta.description && (
+            <div className="gem-dr-visual-caption-desc">{veMeta.description}</div>
+          )}
+        </figcaption>
+      )}
+    </figure>
+  );
 }
 
 export function GeminiDeepResearchPanel({
@@ -836,41 +1055,101 @@ export function GeminiDeepResearchPanel({
   widgets,
   widgetUrls,
   client,
+  sourceUrl,
+  chatId,
+  onReharvested,
   onClose,
   onMenuOpenChange,
+  hasAudioOverview,
+  onScrollToAudio,
+  onOpenFirstCanvas,
 }: {
   report: DeepResearchReportMeta;
   widgets: WidgetRef[];
   widgetUrls: Record<string, string>;
   client: ApiClient;
+  sourceUrl?: string | null;
+  chatId?: string;
+  onReharvested?: () => void;
   onClose: () => void;
   onMenuOpenChange?: (open: boolean) => void;
+  hasAudioOverview?: boolean;
+  onScrollToAudio?: () => void;
+  onOpenFirstCanvas?: () => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [sourcesOpen, setSourcesOpen] = useState(true);
-  const [copiedMd, setCopiedMd] = useState(false);
+  const [unusedSourcesOpen, setUnusedSourcesOpen] = useState(false);
+  const [expandedCiteKey, setExpandedCiteKey] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [appPrompt, setAppPrompt] = useState("");
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2000);
+  };
 
   const sources = report.sources ?? [];
+  const unusedSources = report.unused_sources ?? [];
+  const sourcesByIdx = useMemo(() => {
+    const map = new Map<number, DeepResearchReportSource>();
+    for (const s of sources) map.set(s.index, s);
+    return map;
+  }, [sources]);
+
   const toc = useMemo(() => extractToc(report.content_md), [report.content_md]);
-  const displayMd = useMemo(
-    () => convertCiteMarkersToMarkdown(report.content_md, sources),
-    [report.content_md, sources],
-  );
-  const mdCitations: SourceCitation[] = useMemo(
-    () =>
-      sources.map((s) => ({
-        url: s.url,
-        title: s.title,
-        cite_index: s.index,
-        site_name: hostFromUrl(s.url),
-      })),
-    [sources],
-  );
 
   const reportWidgets = useMemo(() => {
     const idSet = new Set(report.widget_ids ?? []);
     return idSet.size > 0 ? widgets.filter((w) => idSet.has(w.id)) : [];
   }, [report.widget_ids, widgets]);
+
+  const segments = useMemo(
+    () => splitReportByVisualElements(report.content_md),
+    [report.content_md],
+  );
+
+  // Resolve each visual_element marker to its WidgetRef & metadata (including legacy chats before re-sync)
+  const { widgetByMarker, orphanWidgets } = useMemo(() => {
+    const veList = report.visual_elements ?? [];
+    const veMetaMap = new Map<string, DeepResearchVisualElement>();
+    for (const v of veList) veMetaMap.set(v.marker.toLowerCase(), v);
+
+    const veMarkers = segments
+      .filter((s): s is { kind: "ve"; marker: string; key: string } => s.kind === "ve")
+      .map((s) => s.marker);
+
+    const map = new Map<string, { widget: WidgetRef; veMeta?: DeepResearchVisualElement }>();
+    const usedIds = new Set<string>();
+
+    // Pass 1: exact match by widget_id or marker id
+    for (const marker of veMarkers) {
+      const meta = veMetaMap.get(marker);
+      const targetId = meta?.widget_id ?? marker;
+      const w = reportWidgets.find((rw) => rw.id === targetId || rw.id === marker);
+      if (w && !usedIds.has(w.id)) {
+        map.set(marker, { widget: w, veMeta: meta });
+        usedIds.add(w.id);
+      }
+    }
+
+    // Pass 2: positional fallback for already-archived chats (`canvas_1_0_0..N` in order)
+    const remaining = reportWidgets.filter((w) => !usedIds.has(w.id));
+    let remIdx = 0;
+    for (const marker of veMarkers) {
+      if (map.has(marker)) continue;
+      const w = remaining[remIdx++];
+      if (w) {
+        map.set(marker, { widget: w, veMeta: veMetaMap.get(marker) });
+        usedIds.add(w.id);
+      }
+    }
+
+    const orphans = reportWidgets.filter((w) => !usedIds.has(w.id));
+    return { widgetByMarker: map, orphanWidgets: orphans };
+  }, [report.visual_elements, reportWidgets, segments]);
 
   const jumpToHeading = (text: string) => {
     const root = scrollRef.current;
@@ -885,10 +1164,19 @@ export function GeminiDeepResearchPanel({
   const handleCopyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(report.content_md);
-      setCopiedMd(true);
-      setTimeout(() => setCopiedMd(false), 1500);
+      showToast("Контент скопирован");
     } catch {
-      // Ignore clipboard failures
+      showToast("Не удалось скопировать");
+    }
+  };
+
+  const handleShareLink = async () => {
+    const textToCopy = sourceUrl || report.content_md;
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      showToast(sourceUrl ? "Ссылка на отчёт скопирована" : "Текст отчёта скопирован");
+    } catch {
+      showToast("Не удалось скопировать");
     }
   };
 
@@ -901,6 +1189,40 @@ export function GeminiDeepResearchPanel({
     a.download = `${safeName}.md`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Файл .md сохранён");
+  };
+
+  const handleExportDocument = () => {
+    const bodyHtml = scrollRef.current?.querySelector(".gem-dr-panel-content")?.innerHTML ?? "";
+    const safeTitle = report.title.replace(/[<>&"]/g, "");
+    const docHtml = `<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:32px auto;padding:0 24px;line-height:1.55;color:#1f1f1f}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left}.gem-dr-cite-pill,.gem-table-footer,.gem-dr-panel-sources,.widget-toolbar{display:none!important}a{color:#0b57d0}</style></head><body>${bodyHtml}</body></html>`;
+    const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const safeName = report.title.replace(/[<>:"/\\|?*]+/g, "_").trim() || "deep-research-report";
+    a.download = `${safeName}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Документ .html сохранён (можно импортировать в Docs)");
+  };
+
+  const openOriginalGemini = (label: string) => {
+    if (sourceUrl) {
+      window.open(sourceUrl, "_blank", "noopener,noreferrer");
+      showToast(`Открыт оригинал в Gemini для «${label}»`);
+    } else {
+      showToast(`«${label}» создаётся в веб-версии Gemini`);
+    }
+  };
+
+  const handleJumpToFirstVisual = () => {
+    const first = scrollRef.current?.querySelector(".gem-dr-visual-card");
+    if (first) {
+      first.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      openOriginalGemini("Инфографика");
+    }
   };
 
   useEffect(() => {
@@ -915,7 +1237,6 @@ export function GeminiDeepResearchPanel({
     <aside className="gem-dr-panel" aria-label={report.title}>
       <div className="gem-dr-panel-toolbar">
         <div className="gem-dr-panel-left">
-          <IconTravelExplore size={20} />
           <h2 className="gem-dr-panel-title" title={report.title}>
             {report.title}
           </h2>
@@ -958,7 +1279,8 @@ export function GeminiDeepResearchPanel({
           <Menu
             trigger={
               <>
-                <span>Экспорт</span>
+                <span className="gem-dr-btn-label-full">Поделиться и экспортировать</span>
+                <span className="gem-dr-btn-label-short">Экспорт</span>
                 <ChevronDown size={15} />
               </>
             }
@@ -973,12 +1295,23 @@ export function GeminiDeepResearchPanel({
                   type="button"
                   className="ct-menu-item"
                   onClick={() => {
-                    void handleCopyMarkdown();
+                    void handleShareLink();
                     close();
                   }}
                 >
-                  {copiedMd ? <Check size={15} /> : <Copy size={15} />}
-                  <span>{copiedMd ? "Скопировано" : "Копировать Markdown"}</span>
+                  <Share2 size={15} />
+                  <span>Поделиться</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    handleExportDocument();
+                    close();
+                  }}
+                >
+                  <FileText size={15} />
+                  <span>Экспортировать в Документы</span>
                 </button>
                 <button
                   type="button"
@@ -989,9 +1322,129 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <Download size={15} />
-                  <span>Скачать .md</span>
+                  <span>Экспортировать в блокнот</span>
                 </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    void handleCopyMarkdown();
+                    close();
+                  }}
+                >
+                  <Copy size={15} />
+                  <span>Копировать контент</span>
+                </button>
+                {sourceUrl && (
+                  <button
+                    type="button"
+                    className="ct-menu-item"
+                    onClick={() => {
+                      window.open(sourceUrl, "_blank", "noopener,noreferrer");
+                      close();
+                    }}
+                  >
+                    <ExternalLink size={15} />
+                    <span>Открыть оригинал в Gemini</span>
+                  </button>
+                )}
               </>
+            )}
+          </Menu>
+
+          <Menu
+            trigger={
+              <>
+                <span>Создать</span>
+                <ChevronDown size={15} />
+              </>
+            }
+            title="Создать на основе отчёта"
+            align="right"
+            buttonClassName="gem-dr-toolbar-btn gem-dr-toolbar-btn-accent"
+            onOpenChange={onMenuOpenChange}
+          >
+            {(close) => (
+              <div className="gem-dr-create-menu">
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    if (onOpenFirstCanvas) onOpenFirstCanvas();
+                    else openOriginalGemini("Веб-страница");
+                    close();
+                  }}
+                >
+                  <Globe size={15} />
+                  <span>Веб-страница</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    handleJumpToFirstVisual();
+                    close();
+                  }}
+                >
+                  <BarChart3 size={15} />
+                  <span>Инфографика</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    openOriginalGemini("Тест");
+                    close();
+                  }}
+                >
+                  <HelpCircle size={15} />
+                  <span>Тест</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    openOriginalGemini("Карточки");
+                    close();
+                  }}
+                >
+                  <Layers size={15} />
+                  <span>Карточки</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    if (hasAudioOverview && onScrollToAudio) {
+                      onScrollToAudio();
+                    } else {
+                      openOriginalGemini("Аудиопересказ");
+                    }
+                    close();
+                  }}
+                >
+                  <Headphones size={15} />
+                  <span>Аудиопересказ</span>
+                </button>
+                <div className="gem-dr-create-divider" />
+                <label className="gem-dr-create-prompt-label">
+                  <span>Опишите свое приложение</span>
+                  <input
+                    type="text"
+                    className="gem-dr-create-prompt-input"
+                    value={appPrompt}
+                    placeholder="Откроется в Gemini…"
+                    onChange={(e) => setAppPrompt(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        openOriginalGemini("Своё приложение");
+                        close();
+                      }
+                    }}
+                  />
+                </label>
+              </div>
             )}
           </Menu>
 
@@ -1007,60 +1460,129 @@ export function GeminiDeepResearchPanel({
         </div>
       </div>
 
+      {toast && <div className="gem-dr-toast" role="status">{toast}</div>}
+
       <div ref={scrollRef} className="gem-dr-panel-scroll">
         <div className="gem-dr-panel-content">
-          <MarkdownView
-            content={displayMd}
-            provider="gemini"
-            citations={mdCitations}
-          />
+          {segments.map((seg) => {
+            if (seg.kind === "ve") {
+              const entry = widgetByMarker.get(seg.marker);
+              if (!entry) return null;
+              return (
+                <GeminiInlineVisualCard
+                  key={seg.key}
+                  widget={entry.widget}
+                  widgetUrl={widgetUrls[entry.widget.sha256]}
+                  veMeta={entry.veMeta}
+                  client={client}
+                  chatId={chatId}
+                  onReharvested={onReharvested}
+                />
+              );
+            }
+            const mdWithGroups = convertCiteMarkersToGroups(seg.text, sourcesByIdx, seg.key);
+            return (
+              <MarkdownView
+                key={seg.key}
+                content={mdWithGroups}
+                provider="gemini"
+                renderCitationGroup={(indices, groupKey) => (
+                  <GeminiCiteGroupControl
+                    indices={indices}
+                    groupKey={groupKey}
+                    expandedKey={expandedCiteKey}
+                    onToggle={(k) => setExpandedCiteKey((prev) => (prev === k ? null : k))}
+                    sourcesByIdx={sourcesByIdx}
+                  />
+                )}
+              />
+            );
+          })}
 
-          {reportWidgets.length > 0 && (
+          {orphanWidgets.length > 0 && (
             <div className="gem-dr-panel-widgets">
-              {reportWidgets.map((w) => (
-                <WidgetFrame
+              {orphanWidgets.map((w) => (
+                <GeminiInlineVisualCard
                   key={w.id}
                   widget={w}
                   widgetUrl={widgetUrls[w.sha256]}
                   client={client}
+                  chatId={chatId}
+                  onReharvested={onReharvested}
                 />
               ))}
             </div>
           )}
 
-          {sources.length > 0 && (
+          {(sources.length > 0 || unusedSources.length > 0) && (
             <div className="gem-dr-panel-sources">
-              <button
-                type="button"
-                className={`gem-thinking-pill ${sourcesOpen ? "open" : ""}`}
-                onClick={() => setSourcesOpen((v) => !v)}
-              >
-                <Globe size={14} />
-                <span>Источники, использованные в отчете ({sources.length})</span>
-                <ChevronDown
-                  size={15}
-                  className={`gem-thinking-chevron ${sourcesOpen ? "open" : ""}`}
-                />
-              </button>
-              {sourcesOpen && (
-                <div className="web-sources-grid">
-                  {sources.map((s) => (
-                    <a
-                      key={`${s.index}_${s.url}`}
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="web-source-card"
-                      title={s.title}
-                    >
-                      <span className="web-source-head">
-                        <span className="web-source-idx">{s.index}</span>
-                        <span className="web-source-host">{hostFromUrl(s.url)}</span>
-                        <ExternalLink size={11} />
-                      </span>
-                      <span className="web-source-title">{s.title}</span>
-                    </a>
-                  ))}
+              {sources.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className={`gem-dr-sources-toggle ${sourcesOpen ? "open" : ""}`}
+                    onClick={() => setSourcesOpen((v) => !v)}
+                  >
+                    <span>Источники, использованные в отчете</span>
+                    <span className="gem-dr-sources-count">{sources.length}</span>
+                    <ChevronDown
+                      size={16}
+                      className={`gem-thinking-chevron ${sourcesOpen ? "open" : ""}`}
+                    />
+                  </button>
+                  {sourcesOpen && (
+                    <div className="gem-dr-sources-list">
+                      {sources.map((s) => (
+                        <a
+                          key={`${s.index}_${s.url}`}
+                          href={s.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="gem-dr-source-row"
+                          title={s.title || s.url}
+                        >
+                          <GeminiSourceFavicon url={s.url} faviconUrl={s.favicon_url} />
+                          <span className="gem-dr-source-host">{hostFromUrl(s.url)}</span>
+                          <span className="gem-dr-source-title">{s.title || hostFromUrl(s.url)}</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {unusedSources.length > 0 && (
+                <div className="gem-dr-unused-sources">
+                  <button
+                    type="button"
+                    className={`gem-dr-sources-toggle gem-dr-sources-toggle-pill ${unusedSourcesOpen ? "open" : ""}`}
+                    onClick={() => setUnusedSourcesOpen((v) => !v)}
+                  >
+                    <span>Просмотренные источники, которые не попали в отчет</span>
+                    <span className="gem-dr-sources-count">{unusedSources.length}</span>
+                    <ChevronDown
+                      size={16}
+                      className={`gem-thinking-chevron ${unusedSourcesOpen ? "open" : ""}`}
+                    />
+                  </button>
+                  {unusedSourcesOpen && (
+                    <div className="gem-dr-sources-list">
+                      {unusedSources.map((s) => (
+                        <a
+                          key={s.url}
+                          href={s.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="gem-dr-source-row"
+                          title={s.title || s.url}
+                        >
+                          <GeminiSourceFavicon url={s.url} faviconUrl={s.favicon_url} />
+                          <span className="gem-dr-source-host">{hostFromUrl(s.url)}</span>
+                          <span className="gem-dr-source-title">{s.title || hostFromUrl(s.url)}</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1197,7 +1719,9 @@ export function GeminiWidgetSidePanel({
   widgetUrl,
   client,
   chatId,
+  sourceUrl,
   onReharvested,
+  onMenuOpenChange,
   onClose,
 }: {
   title: string;
@@ -1206,45 +1730,319 @@ export function GeminiWidgetSidePanel({
   widgetUrl: string | undefined;
   client: ApiClient;
   chatId?: string;
+  sourceUrl?: string | null;
   onReharvested?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
   onClose: () => void;
 }) {
+  const [mode, setMode] = useState<"preview" | "code">("preview");
+  const [fullscreen, setFullscreen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [caching, setCaching] = useState(false);
+  const [sourceHtml, setSourceHtml] = useState<string | null>(null);
+  const [sourceErr, setSourceErr] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const safeTitle = sanitizeWidgetTitle(title, kind === "document" ? "Документ" : "Интерактивная страница");
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 1800);
+  };
+
+  const ensureSource = async (): Promise<string | null> => {
+    if (sourceHtml !== null) return sourceHtml;
+    try {
+      setSourceErr(null);
+      const html = await client.getWidgetSource(widget.sha256);
+      setSourceHtml(html);
+      return html;
+    } catch (err) {
+      setSourceErr(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (mode === "code" && sourceHtml === null) {
+      void ensureSource();
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    setMode("preview");
+    setSourceHtml(null);
+    setSourceErr(null);
+  }, [widget.sha256]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (fullscreen) setFullscreen(false);
+        else onClose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, fullscreen]);
+
+  const handleCopyHtml = async () => {
+    const html = await ensureSource();
+    if (!html) return;
+    try {
+      await navigator.clipboard.writeText(html);
+      showToast("HTML скопирован");
+    } catch {
+      showToast("Не удалось скопировать");
+    }
+  };
+
+  const handleDownloadHtml = async () => {
+    const html = await ensureSource();
+    if (!html) return;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const fname = safeTitle.replace(/[<>:"/\\|?*]+/g, "_").trim() || "page";
+    a.download = fname.endsWith(".html") ? fname : `${fname}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Файл .html сохранён");
+  };
+
+  const handlePrint = () => {
+    try {
+      iframeRef.current?.contentWindow?.focus();
+      iframeRef.current?.contentWindow?.print();
+    } catch {
+      showToast("Откройте предпросмотр для печати");
+    }
+  };
+
+  const handleCacheVendors = async () => {
+    if (!chatId || caching) return;
+    setCaching(true);
+    try {
+      const res = await client.reharvestChatWidgets(chatId);
+      if (res.harvested > 0) {
+        onReharvested?.();
+        setReloadKey((k) => k + 1);
+        showToast(`Закэшировано CDN-файлов: ${res.harvested}`);
+      } else {
+        showToast("Внешних CDN-зависимостей не найдено");
+      }
+    } catch {
+      showToast("Не удалось закэшировать CDN");
+    } finally {
+      setCaching(false);
+    }
+  };
+
+  const handleShare = async () => {
+    if (sourceUrl) {
+      try {
+        await navigator.clipboard.writeText(sourceUrl);
+        showToast("Ссылка скопирована");
+      } catch {}
+    } else {
+      await handleCopyHtml();
+    }
+  };
 
   return (
-    <aside className="gem-dr-panel" aria-label={title}>
-      <div className="gem-dr-panel-toolbar">
+    <aside
+      className={`gem-dr-panel gem-canvas-panel ${fullscreen ? "fullscreen" : ""}`}
+      aria-label={safeTitle}
+    >
+      <div className="gem-dr-panel-toolbar gem-canvas-toolbar">
         <div className="gem-dr-panel-left">
-          {kind === "document" ? <FileText size={18} /> : <Code2 size={18} />}
-          <h2 className="gem-dr-panel-title" title={title}>
-            {title}
+          <h2 className="gem-dr-panel-title" title={safeTitle}>
+            {safeTitle}
           </h2>
+          <span className="gem-canvas-saved" title="Сохранено локально в архиве">
+            <CheckCircle2 size={16} strokeWidth={1.8} />
+          </span>
         </div>
-        <button
-          type="button"
-          className="gem-dr-close-btn"
-          onClick={onClose}
-          aria-label="Закрыть панель"
-          title="Закрыть панель"
-        >
-          <X size={20} />
-        </button>
+
+        <div className="gem-dr-panel-actions gem-canvas-actions">
+          <div className="gem-canvas-seg" role="radiogroup" aria-label="Режим просмотра">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "code"}
+              className={`gem-canvas-seg-btn ${mode === "code" ? "active" : ""}`}
+              onClick={() => setMode("code")}
+            >
+              Код
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "preview"}
+              className={`gem-canvas-seg-btn ${mode === "preview" ? "active" : ""}`}
+              onClick={() => setMode("preview")}
+            >
+              Предпросмотр
+            </button>
+          </div>
+
+          <Menu
+            trigger={
+              <>
+                <span>Экспортировать</span>
+                <ChevronDown size={15} />
+              </>
+            }
+            title="Экспорт страницы"
+            align="right"
+            buttonClassName="gem-dr-toolbar-btn gem-dr-toolbar-btn-filled"
+            onOpenChange={onMenuOpenChange}
+          >
+            {(close) => (
+              <>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    void handleDownloadHtml();
+                    close();
+                  }}
+                >
+                  <Download size={15} />
+                  <span>Скачать .html</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    void handleCopyHtml();
+                    close();
+                  }}
+                >
+                  <Copy size={15} />
+                  <span>Копировать код</span>
+                </button>
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    handlePrint();
+                    close();
+                  }}
+                >
+                  <Printer size={15} />
+                  <span>Печать / PDF</span>
+                </button>
+                {sourceUrl && (
+                  <button
+                    type="button"
+                    className="ct-menu-item"
+                    onClick={() => {
+                      window.open(sourceUrl, "_blank", "noopener,noreferrer");
+                      close();
+                    }}
+                  >
+                    <ExternalLink size={15} />
+                    <span>Открыть оригинал в Gemini</span>
+                  </button>
+                )}
+              </>
+            )}
+          </Menu>
+
+          {chatId && widget.vendor_hashes.length === 0 && (
+            <button
+              type="button"
+              className="gem-dr-close-btn"
+              disabled={caching}
+              onClick={() => void handleCacheVendors()}
+              aria-label="Кешировать CDN"
+              title="Скачать и кешировать внешние скрипты/стили локально"
+            >
+              <DownloadCloud size={17} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="gem-dr-close-btn"
+            onClick={() => void handleShare()}
+            aria-label="Поделиться"
+            title={sourceUrl ? "Скопировать ссылку на оригинал" : "Скопировать HTML"}
+          >
+            <Share2 size={17} />
+          </button>
+          <button
+            type="button"
+            className="gem-dr-close-btn"
+            onClick={() => setReloadKey((k) => k + 1)}
+            aria-label="Перезагрузить"
+            title="Перезагрузить предпросмотр"
+          >
+            <RotateCw size={17} />
+          </button>
+          <button
+            type="button"
+            className="gem-dr-close-btn"
+            onClick={() => setFullscreen((f) => !f)}
+            aria-label={fullscreen ? "Свернуть" : "Во весь экран"}
+            title={fullscreen ? "Свернуть" : "Во весь экран"}
+          >
+            {fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+          </button>
+          <button
+            type="button"
+            className="gem-dr-close-btn"
+            onClick={onClose}
+            aria-label="Закрыть панель"
+            title="Закрыть панель"
+          >
+            <X size={20} />
+          </button>
+        </div>
       </div>
-      <div className="gem-widget-panel-body">
-        <WidgetFrame
-          widget={widget}
-          widgetUrl={widgetUrl}
-          client={client}
-          compact
-          chatId={chatId}
-          onReharvested={onReharvested}
-        />
+
+      {toast && <div className="gem-dr-toast" role="status">{toast}</div>}
+
+      <div className="gem-canvas-body">
+        {mode === "preview" ? (
+          widgetUrl ? (
+            <iframe
+              key={reloadKey}
+              ref={iframeRef}
+              src={widgetUrl}
+              sandbox="allow-scripts allow-same-origin"
+              title={safeTitle}
+              className="gem-canvas-iframe"
+            />
+          ) : (
+            <div className="widget-unavailable">
+              Виджет-сервер не запущен или URL недоступен ({widget.relative_path}).
+            </div>
+          )
+        ) : (
+          <div className="gem-canvas-code-wrap">
+            <div className="gem-canvas-code-head">
+              <span>HTML</span>
+              <button
+                type="button"
+                className="gem-dr-toolbar-btn"
+                onClick={() => void handleCopyHtml()}
+              >
+                <Copy size={14} />
+                <span>Копировать код</span>
+              </button>
+            </div>
+            {sourceErr ? (
+              <div className="error-banner">{sourceErr}</div>
+            ) : (
+              <pre className="gem-canvas-code">
+                <code>{sourceHtml ?? "Загрузка…"}</code>
+              </pre>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );
