@@ -12,9 +12,12 @@ pub mod embeddings;
 pub mod error;
 pub mod graph;
 pub mod media;
+pub mod pricing;
 pub mod projects;
 pub mod search;
 pub mod stats;
+pub mod stats_extra;
+pub mod stats_text;
 pub mod sync;
 pub mod watcher;
 
@@ -63,10 +66,18 @@ pub use projects::{
     upsert_chat_passport,
 };
 pub use search::{SearchHit, SearchQuery, sanitize_fts5_query, search_archive};
+pub use pricing::{ModelPricing, TokenCostEstimate, WhatIfCostItem, compute_what_if_costs, resolve_model_pricing};
+pub use stats_extra::{
+    BurstWeekStat, ExactUsageStats, GraphInsights, KeywordStat, ModelBattleStat, MonthDeltaStats,
+    PaceStats, ProviderPairStat, ReentryChatItem, RhythmSummary, ScatterPoint, StyleMarkerStats,
+    WrappedSummary,
+};
 pub use stats::{
-    ArchiveStats, DailyActivityPoint, GraphHubItem, GraphOverviewStats, HourWeekdayCell,
-    LengthBucket, ModelStat, MonthlyModelPoint, MonthlyProviderPoint, OverviewStats, ProviderStat,
-    StatsQuery, TagStat, TopChatItem, get_archive_stats,
+    AccountStat, ArchiveHealthStats, ArchiveStats, CodeLanguageStat, DailyActivityPoint,
+    DailyCostPoint, DurationStats, GraphHubItem, GraphOverviewStats, HourWeekdayCell,
+    LabelCountStat, LengthBucket, ModelStat, MonthlyCostPoint, MonthlyModelPoint,
+    MonthlyProviderPoint, OverviewStats, PassportOverviewStats, ProjectStat, PromptStats,
+    ProviderStat, StatsQuery, TagStat, TopChatItem, get_archive_stats,
 };
 pub use sync::{SyncReport, sync_from_archive};
 pub use watcher::{ArchiveWatcher, DEFAULT_WATCHER_DEBOUNCE_MS, IndexUpdateEvent};
