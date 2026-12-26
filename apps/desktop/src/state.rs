@@ -42,6 +42,8 @@ pub struct AppRuntime {
 
 pub struct AppState {
     pub runtime: RwLock<AppRuntime>,
+    /// Lock-free-friendly mirror of `runtime.store` for synchronous URI protocol handlers.
+    pub media_store: Arc<std::sync::RwLock<Option<ArchiveStore>>>,
     pub sync_cancel: Arc<AtomicBool>,
     pub sync_in_progress: Arc<AtomicBool>,
     pub auto_sync_status: Arc<RwLock<AutoSyncStatus>>,
@@ -56,8 +58,7 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn init() -> Result<Self, String> {
-        let local_cache_dir = default_local_cache_dir();
+    pub fn init(local_cache_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&local_cache_dir).map_err(|e| e.to_string())?;
 
         let db = IndexDb::open(local_cache_dir.join("cache.sqlite")).map_err(|e| e.to_string())?;
@@ -74,12 +75,13 @@ impl AppState {
             runtime: RwLock::new(AppRuntime {
                 local_cache_dir,
                 archive_dir: state_file.archive_dir,
-                store: initial_store,
+                store: initial_store.clone(),
                 db,
                 widget_server: None,
                 watcher: None,
                 watcher_forwarder: None,
             }),
+            media_store: Arc::new(std::sync::RwLock::new(initial_store)),
             sync_cancel: Arc::new(AtomicBool::new(false)),
             sync_in_progress: Arc::new(AtomicBool::new(false)),
             auto_sync_status: Arc::new(RwLock::new(AutoSyncStatus::from_config(
@@ -156,6 +158,9 @@ impl AppState {
             rt.watcher = Some(watcher);
             rt.watcher_forwarder = Some(forwarder);
         }
+        if let Ok(mut guard) = self.media_store.write() {
+            *guard = Some(store.clone());
+        }
 
         // Run incremental archive sync & graph rebuild in the background so startup is instant
         let db_sync = db.clone();
@@ -203,6 +208,7 @@ impl AppState {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn default_local_cache_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         return PathBuf::from(local_app_data).join("Connectome");
