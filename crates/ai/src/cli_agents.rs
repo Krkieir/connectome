@@ -240,7 +240,7 @@ impl CliAgent {
         }
     }
 
-    fn install_command(self) -> String {
+    pub fn install_command(self) -> String {
         if cfg!(windows) {
             return format!("winget install --id {} -e", self.winget_id());
         }
@@ -250,6 +250,31 @@ impl CliAgent {
             Self::ClaudeCode => "npm install -g @anthropic-ai/claude-code".to_string(),
             Self::OpenCode => "npm install -g opencode-ai".to_string(),
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn android_install_command(self) -> Option<&'static str> {
+        match self {
+            Self::Codex => Some("npm install -g @openai/codex"),
+            Self::ClaudeCode => Some("npm install -g @anthropic-ai/claude-code"),
+            Self::OpenCode => Some("npm install -g opencode-ai"),
+            Self::Antigravity => None,
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn android_login_spec(
+        self,
+        cache_dir: &Path,
+        account_id: Option<&str>,
+    ) -> Result<(String, Vec<(String, String)>), AiError> {
+        let env = prepare_account_env(self, cache_dir, account_id, true)?;
+        let pairs: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
+            .collect();
+        let cmd = format!("{} {}", self.program(), self.login_args().join(" "));
+        Ok((cmd, pairs))
     }
 
     /// Folders the installers use. A running app does not see `PATH` changes made after it started.
@@ -283,13 +308,20 @@ impl CliAgent {
     }
 
     fn find(self) -> Option<PathBuf> {
-        let on_path = std::env::var_os("PATH");
-        let dirs: Vec<PathBuf> = on_path
-            .iter()
-            .flat_map(std::env::split_paths)
-            .chain(self.known_dirs())
-            .collect();
-        find_program(self.program(), &dirs)
+        #[cfg(target_os = "android")]
+        {
+            return crate::android_proot::find_in_rootfs(self.program()).map(PathBuf::from);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let on_path = std::env::var_os("PATH");
+            let dirs: Vec<PathBuf> = on_path
+                .iter()
+                .flat_map(std::env::split_paths)
+                .chain(self.known_dirs())
+                .collect();
+            find_program(self.program(), &dirs)
+        }
     }
 
     fn supports_mcp(self) -> bool {
@@ -483,11 +515,24 @@ async fn probe_with_env(
     args: &[&str],
     env: &[(&'static str, PathBuf)],
 ) -> Option<(bool, String)> {
-    let mut cmd = command(program);
-    cmd.args(args);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
+    #[cfg(target_os = "android")]
+    let mut cmd = {
+        let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let e: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
+            .collect();
+        crate::android_proot::build_command(&program.to_string_lossy(), &a, &e, None).ok()?
+    };
+    #[cfg(not(target_os = "android"))]
+    let mut cmd = {
+        let mut c = command(program);
+        c.args(args);
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        c
+    };
     let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     Some((output.status.success(), text))
@@ -778,8 +823,9 @@ fn valid_model(model: &str) -> bool {
 
 pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsView {
     #[cfg(target_os = "android")]
-    {
-        let _ = (cache_dir, can_manage);
+    let ready = crate::android_proot::is_rootfs_ready();
+    #[cfg(target_os = "android")]
+    if !ready {
         let agents = CliAgent::ALL
             .into_iter()
             .map(|agent| CliAgentStatus {
@@ -790,35 +836,32 @@ pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsVie
                 logged_in: false,
                 identity: None,
                 models: Vec::new(),
-                supports_mcp: agent.supports_mcp(),
+                supports_mcp: false,
                 supports_multi_account: agent.supports_multi_account(),
                 active_account_id: None,
                 accounts: Vec::new(),
                 install_command: agent.install_command(),
-                login_command: String::new(),
+                login_command: format!("{} {}", agent.program(), agent.login_args().join(" ")),
             })
             .collect();
         return CliAgentsView {
-            can_manage: false,
-            can_install: false,
+            can_manage,
+            can_install: can_manage,
             agents,
         };
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        let cfg = load_cli_config(cache_dir);
-        let [a, b, c, d] = CliAgent::ALL;
-        let (a, b, c, d) = tokio::join!(
-            agent_status(a, cache_dir, &cfg),
-            agent_status(b, cache_dir, &cfg),
-            agent_status(c, cache_dir, &cfg),
-            agent_status(d, cache_dir, &cfg)
-        );
-        CliAgentsView {
-            can_manage,
-            can_install: can_manage && cfg!(windows),
-            agents: vec![a, b, c, d],
-        }
+    let cfg = load_cli_config(cache_dir);
+    let [a, b, c, d] = CliAgent::ALL;
+    let (a, b, c, d) = tokio::join!(
+        agent_status(a, cache_dir, &cfg),
+        agent_status(b, cache_dir, &cfg),
+        agent_status(c, cache_dir, &cfg),
+        agent_status(d, cache_dir, &cfg)
+    );
+    CliAgentsView {
+        can_manage,
+        can_install: can_manage && (cfg!(windows) || cfg!(target_os = "android")),
+        agents: vec![a, b, c, d],
     }
 }
 
@@ -826,10 +869,36 @@ pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsVie
 pub async fn install_cli_agent(cache_dir: &Path, agent: CliAgent) -> Result<CliAgentStatus, AiError> {
     #[cfg(target_os = "android")]
     {
-        let _ = (cache_dir, agent);
-        return Err(AiError::Agent(
-            "Локальные CLI-агенты недоступны на Android".to_string(),
-        ));
+        if !crate::android_proot::is_node_ready() {
+            return Err(AiError::Agent(
+                "Сначала установите Ubuntu/Node через терминал установки CLI-агентов".to_string(),
+            ));
+        }
+        let Some(install_cmd) = agent.android_install_command() else {
+            return Err(AiError::Agent(format!(
+                "Установите {} вручную внутри Ubuntu: {}",
+                agent.label(),
+                agent.install_command()
+            )));
+        };
+        let args = vec!["-c".to_string(), install_cmd.to_string()];
+        let mut cmd = crate::android_proot::build_command("/bin/sh", &args, &[], None)
+            .map_err(AiError::Agent)?;
+        let output = tokio::time::timeout(INSTALL_TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
+            .map_err(|e| AiError::Agent(format!("Не удалось запустить npm в proot: {e}")))?;
+        if agent.find().is_none() {
+            let text = String::from_utf8_lossy(&output.stderr).into_owned();
+            return Err(AiError::Agent(format!(
+                "Не удалось установить {} (код {}): {}",
+                agent.label(),
+                output.status.code().unwrap_or(-1),
+                last_lines(&text)
+            )));
+        }
+        let cfg = load_cli_config(cache_dir);
+        return Ok(agent_status(agent, cache_dir, &cfg).await);
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -938,58 +1007,63 @@ pub async fn logout_cli_agent(
     agent: CliAgent,
     account_id: Option<&str>,
 ) -> Result<(), AiError> {
-    #[cfg(target_os = "android")]
-    {
-        let _ = (cache_dir, agent, account_id);
-        return Err(AiError::Agent(
-            "Локальные CLI-агенты недоступны на Android".to_string(),
-        ));
+    let program = agent
+        .find()
+        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+    let trimmed = account_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    if let Some(id) = trimmed {
+        let dir = agent.account_dir(cache_dir, id)?;
+        if !dir.exists() {
+            return Ok(());
+        }
     }
+    let env = prepare_account_env(agent, cache_dir, trimmed, false)?;
+    // OpenCode's logout can be interactive when multiple providers exist.
     #[cfg(not(target_os = "android"))]
-    {
-        let program = agent
-            .find()
-            .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
-        let trimmed = account_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
-        if let Some(id) = trimmed {
-            let dir = agent.account_dir(cache_dir, id)?;
-            if !dir.exists() {
-                return Ok(());
-            }
-        }
-        let env = prepare_account_env(agent, cache_dir, trimmed, false)?;
-        // OpenCode's logout can be interactive when multiple providers exist.
-        if agent == CliAgent::OpenCode {
-            return spawn_console_command(&program, agent.logout_args(), &env);
-        }
-        let mut cmd = command(&program);
-        cmd.args(agent.logout_args());
-        for (k, v) in &env {
-            cmd.env(k, v);
-        }
-        let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
-            .await
-            .map_err(|_| AiError::Agent(format!("{} не завершил выход вовремя", agent.label())))?
-            .map_err(|e| AiError::Agent(format!("Не удалось выполнить выход {}: {e}", agent.label())))?;
-        if !output.status.success() {
-            let err_text = String::from_utf8_lossy(&output.stderr);
-            let out_text = String::from_utf8_lossy(&output.stdout);
-            let detail = if !err_text.trim().is_empty() {
-                last_lines(&err_text)
-            } else {
-                last_lines(&out_text)
-            };
-            return Err(AiError::Agent(format!(
-                "{} не смог выйти (код {}): {}",
-                agent.label(),
-                output.status.code().unwrap_or(-1),
-                detail
-            )));
-        }
-        Ok(())
+    if agent == CliAgent::OpenCode {
+        return spawn_console_command(&program, agent.logout_args(), &env);
     }
+    #[cfg(target_os = "android")]
+    let mut cmd = {
+        let a: Vec<String> = agent.logout_args().iter().map(|s| s.to_string()).collect();
+        let e: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
+            .collect();
+        crate::android_proot::build_command(&program.to_string_lossy(), &a, &e, None)
+            .map_err(AiError::Agent)?
+    };
+    #[cfg(not(target_os = "android"))]
+    let mut cmd = {
+        let mut c = command(&program);
+        c.args(agent.logout_args());
+        for (k, v) in &env {
+            c.env(k, v);
+        }
+        c
+    };
+    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| AiError::Agent(format!("{} не завершил выход вовремя", agent.label())))?
+        .map_err(|e| AiError::Agent(format!("Не удалось выполнить выход {}: {e}", agent.label())))?;
+    if !output.status.success() {
+        let err_text = String::from_utf8_lossy(&output.stderr);
+        let out_text = String::from_utf8_lossy(&output.stdout);
+        let detail = if !err_text.trim().is_empty() {
+            last_lines(&err_text)
+        } else {
+            last_lines(&out_text)
+        };
+        return Err(AiError::Agent(format!(
+            "{} не смог выйти (код {}): {}",
+            agent.label(),
+            output.status.code().unwrap_or(-1),
+            detail
+        )));
+    }
+    Ok(())
 }
 
 /// Deletes an isolated CLI account directory inside `<LOCAL_CACHE_DIR>/cli_accounts/<agent>/<id>`.
@@ -1021,21 +1095,17 @@ where
     S: FnMut(&str) + Send,
 {
     #[cfg(target_os = "android")]
-    {
-        let _ = (store, db, cache_dir, req, on_delta, on_status);
+    if req.use_mcp {
         return Err(AiError::Agent(
-            "Локальные CLI-агенты недоступны на Android".to_string(),
+            "Внешний MCP-мост для Claude Code пока не поддерживается внутри proot; используйте инструменты архива или HTTP MCP".to_string(),
         ));
     }
-    #[cfg(not(target_os = "android"))]
-    {
-        let program = req
-            .agent
-            .find()
-            .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
-        let cfg = load_cli_config(cache_dir);
-        chat_with_program(&program, store, db, cache_dir, req, &cfg, on_delta, on_status).await
-    }
+    let program = req
+        .agent
+        .find()
+        .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
+    let cfg = load_cli_config(cache_dir);
+    chat_with_program(&program, store, db, cache_dir, req, &cfg, on_delta, on_status).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1106,19 +1176,41 @@ where
         ))
     };
     let spawn_cmd = || {
-        let mut cmd = command(program);
-        cmd.args(req.agent.chat_args(model, mcp_arg.as_deref(), cfg.effort.as_deref()))
-            .current_dir(&workspace);
-        for (k, v) in &account_env {
-            cmd.env(k, v);
+        #[cfg(target_os = "android")]
+        {
+            let args = req.agent.chat_args(model, mcp_arg.as_deref(), cfg.effort.as_deref());
+            let mut env: Vec<(String, String)> = account_env
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
+                .collect();
+            if req.agent == CliAgent::OpenCode {
+                env.push(("OPENCODE_CONFIG_CONTENT".to_string(), OPENCODE_DENY_CONFIG.to_string()));
+            }
+            if mcp_config.is_some() {
+                for (k, v) in CLAUDE_MCP_ENV {
+                    env.push((k.to_string(), v.to_string()));
+                }
+            }
+            let cwd = crate::android_proot::guest_cwd(&workspace);
+            crate::android_proot::build_command(&program.to_string_lossy(), &args, &env, Some(&cwd))
+                .unwrap_or_else(|_| command(program))
         }
-        if req.agent == CliAgent::OpenCode {
-            cmd.env("OPENCODE_CONFIG_CONTENT", OPENCODE_DENY_CONFIG);
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut cmd = command(program);
+            cmd.args(req.agent.chat_args(model, mcp_arg.as_deref(), cfg.effort.as_deref()))
+                .current_dir(&workspace);
+            for (k, v) in &account_env {
+                cmd.env(k, v);
+            }
+            if req.agent == CliAgent::OpenCode {
+                cmd.env("OPENCODE_CONFIG_CONTENT", OPENCODE_DENY_CONFIG);
+            }
+            if mcp_config.is_some() {
+                cmd.envs(CLAUDE_MCP_ENV);
+            }
+            cmd
         }
-        if mcp_config.is_some() {
-            cmd.envs(CLAUDE_MCP_ENV);
-        }
-        cmd
     };
 
     let (reply, tool_calls_log, thinking_opt, meta_stats) = if req.use_archive {

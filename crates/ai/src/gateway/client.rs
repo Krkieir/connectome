@@ -1,41 +1,31 @@
 //! Minimal MCP client: stdio and Streamable HTTP transports.
 
-use std::collections::BTreeMap;
-#[cfg(not(target_os = "android"))]
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 #[cfg(not(target_os = "android"))]
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-#[cfg(not(target_os = "android"))]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde_json::{Value, json};
-#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
 #[cfg(not(target_os = "android"))]
-use tokio::process::{Child, ChildStdin, Command};
-#[cfg(not(target_os = "android"))]
+use tokio::process::Command;
 use tokio::sync::oneshot;
-#[cfg(not(target_os = "android"))]
 use tokio::task::JoinHandle;
 
-#[cfg(not(target_os = "android"))]
-use super::GATEWAY_CHILD_ENV;
-use super::{GATEWAY_HEADER, GatewayError, McpTransport};
+use super::{GATEWAY_CHILD_ENV, GATEWAY_HEADER, GatewayError, McpTransport};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Generous because `npx`/`uvx` may download the server on first start.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_TOOL_PAGES: usize = 50;
-#[cfg(not(target_os = "android"))]
 const STDERR_TAIL_LINES: usize = 8;
 
-#[cfg(not(target_os = "android"))]
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -48,7 +38,6 @@ pub(super) struct McpClient {
 }
 
 enum Kind {
-    #[cfg(not(target_os = "android"))]
     Stdio(StdioConn),
     Http(HttpConn),
 }
@@ -56,15 +45,8 @@ enum Kind {
 impl McpClient {
     pub(super) async fn connect(transport: &McpTransport) -> Result<Self, GatewayError> {
         let kind = match transport {
-            #[cfg(not(target_os = "android"))]
             McpTransport::Stdio { command, args, env, cwd } => {
                 Kind::Stdio(StdioConn::spawn(command, args, env, cwd.as_deref())?)
-            }
-            #[cfg(target_os = "android")]
-            McpTransport::Stdio { .. } => {
-                return Err(GatewayError::Spawn(
-                    "stdio MCP transports are not available on Android".to_string(),
-                ));
             }
             McpTransport::Http { url, headers } => Kind::Http(HttpConn::new(url, headers)?),
         };
@@ -80,7 +62,6 @@ impl McpClient {
                 CONNECT_TIMEOUT,
             )
             .await?;
-        #[cfg_attr(target_os = "android", allow(irrefutable_let_patterns))]
         if let Kind::Http(h) = &client.kind {
             let version = init["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION);
             lock(&h.session).protocol = Some(version.to_string());
@@ -91,7 +72,6 @@ impl McpClient {
 
     pub(super) fn is_closed(&self) -> bool {
         match &self.kind {
-            #[cfg(not(target_os = "android"))]
             Kind::Stdio(s) => s.closed.load(Ordering::Acquire),
             Kind::Http(h) => h.expired.load(Ordering::Acquire),
         }
@@ -127,7 +107,6 @@ impl McpClient {
     async fn notify(&self, method: &str, params: Value) -> Result<(), GatewayError> {
         let msg = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         match &self.kind {
-            #[cfg(not(target_os = "android"))]
             Kind::Stdio(s) => write_line(&s.stdin, &msg).await,
             Kind::Http(h) => match tokio::time::timeout(CONNECT_TIMEOUT, h.post(&msg)).await {
                 Ok(res) => res.map(|_| ()),
@@ -146,7 +125,6 @@ impl McpClient {
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let fut = async {
             match &self.kind {
-                #[cfg(not(target_os = "android"))]
                 Kind::Stdio(s) => s.exchange(id, &msg).await,
                 Kind::Http(h) => h.exchange(id, &msg).await,
             }
@@ -155,13 +133,11 @@ impl McpClient {
             Ok(res) => res?,
             Err(_) => {
                 // The spec forbids cancelling `initialize`.
-                #[cfg(not(target_os = "android"))]
                 if method != "initialize" && matches!(self.kind, Kind::Stdio(_)) {
                     let params = json!({ "requestId": id, "reason": "timeout" });
                     let cancel = self.notify("notifications/cancelled", params);
                     let _ = tokio::time::timeout(Duration::from_secs(1), cancel).await;
                 }
-                let _ = method;
                 return Err(GatewayError::Timeout(timeout.as_secs()));
             }
         };
@@ -181,10 +157,8 @@ fn is_response_to(msg: &Value, id: u64) -> bool {
 
 // ---------------------------------------------------------------- stdio
 
-#[cfg(not(target_os = "android"))]
 type SharedStdin = Arc<tokio::sync::Mutex<ChildStdin>>;
 
-#[cfg(not(target_os = "android"))]
 struct StdioConn {
     stdin: SharedStdin,
     pending: Pending,
@@ -195,7 +169,6 @@ struct StdioConn {
     _child: Child,
 }
 
-#[cfg(not(target_os = "android"))]
 impl Drop for StdioConn {
     fn drop(&mut self) {
         // The reader holds a clone of stdin; aborting it lets the pipe close, so a server started
@@ -207,17 +180,14 @@ impl Drop for StdioConn {
 }
 
 /// Removes the waiter if the request future is dropped (timeout, disconnected HTTP client).
-#[cfg(not(target_os = "android"))]
 struct PendingGuard<'a>(&'a Pending, u64);
 
-#[cfg(not(target_os = "android"))]
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         lock(self.0).remove(&self.1);
     }
 }
 
-#[cfg(not(target_os = "android"))]
 impl StdioConn {
     fn spawn(
         command: &str,
@@ -225,30 +195,47 @@ impl StdioConn {
         env: &BTreeMap<String, String>,
         cwd: Option<&str>,
     ) -> Result<Self, GatewayError> {
-        let path_var = env
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
-            .map(|(_, v)| v.into())
-            .or_else(|| std::env::var_os("PATH"));
-        let mut cmd = Command::new(resolve_command(command.trim(), path_var.as_deref()));
-        // Our own settings include the Bearer token: do not hand them to third-party servers.
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("CONNECTOME_") {
-                cmd.env_remove(key);
+        #[cfg(target_os = "android")]
+        let mut cmd = {
+            let mut pairs: Vec<(String, String)> = env
+                .iter()
+                .filter(|(k, _)| !k.to_ascii_uppercase().starts_with("CONNECTOME_"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            pairs.push((GATEWAY_CHILD_ENV.to_string(), "1".to_string()));
+            let mut c = crate::android_proot::build_command(command.trim(), args, &pairs, cwd)
+                .map_err(GatewayError::Spawn)?;
+            c.stdin(std::process::Stdio::piped());
+            c
+        };
+        #[cfg(not(target_os = "android"))]
+        let mut cmd = {
+            let path_var = env
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+                .map(|(_, v)| v.into())
+                .or_else(|| std::env::var_os("PATH"));
+            let mut cmd = Command::new(resolve_command(command.trim(), path_var.as_deref()));
+            // Our own settings include the Bearer token: do not hand them to third-party servers.
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("CONNECTOME_") {
+                    cmd.env_remove(key);
+                }
             }
-        }
-        cmd.args(args)
-            .envs(env)
-            .env(GATEWAY_CHILD_ENV, "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if let Some(dir) = cwd.map(str::trim).filter(|d| !d.is_empty()) {
-            cmd.current_dir(dir);
-        }
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            cmd.args(args)
+                .envs(env)
+                .env(GATEWAY_CHILD_ENV, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            if let Some(dir) = cwd.map(str::trim).filter(|d| !d.is_empty()) {
+                cmd.current_dir(dir);
+            }
+            #[cfg(windows)]
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            cmd
+        };
 
         let mut child = cmd
             .spawn()
@@ -321,7 +308,6 @@ impl StdioConn {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 async fn write_line(stdin: &SharedStdin, msg: &Value) -> Result<(), GatewayError> {
     let mut line = msg.to_string();
     line.push('\n');
@@ -333,7 +319,6 @@ async fn write_line(stdin: &SharedStdin, msg: &Value) -> Result<(), GatewayError
     res.await.map_err(|e| GatewayError::Closed(e.to_string()))
 }
 
-#[cfg(not(target_os = "android"))]
 async fn read_stdout(
     mut reader: BufReader<tokio::process::ChildStdout>,
     stdin: SharedStdin,
