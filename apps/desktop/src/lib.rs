@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android_login;
 mod cloud_sync_commands;
 mod commands;
 mod commands_ext;
@@ -27,8 +29,11 @@ pub fn run() {
         )
         .try_init();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android_login::plugin());
+
+    builder
         .register_uri_scheme_protocol("archive-media", |ctx, request| {
             let app_handle = ctx.app_handle();
             let raw_path = request.uri().path().trim_start_matches('/');

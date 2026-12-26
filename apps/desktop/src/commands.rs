@@ -24,6 +24,8 @@ use connectome_core::{
 };
 #[cfg(not(mobile))]
 use connectome_core::{account_profile_dir, set_account_myactivity_cookies};
+#[cfg(target_os = "android")]
+use connectome_core::set_account_myactivity_cookies;
 use connectome_index::{
     ArchiveStats, ChatSummaryItem, GraphConfig, GraphData, IndexDb, IndexUpdateEvent, SearchHit,
     SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph as query_graph,
@@ -496,7 +498,7 @@ pub struct GeminiSyncProgress {
     pub last_error: Option<String>,
 }
 
-#[cfg(not(mobile))]
+#[cfg(any(not(mobile), target_os = "android"))]
 pub(crate) fn spawn_resolve_account_email(
     local_cache_dir: PathBuf,
     account_id: String,
@@ -598,13 +600,101 @@ pub async fn open_gemini_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    #[cfg(mobile)]
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let store = load_google_accounts(&local_cache_dir);
+
+    let (target_id, target_label) = match account_id.as_deref() {
+        Some("new") => next_new_account_id_and_label(&store),
+        Some(existing) if !existing.trim().is_empty() => {
+            let lbl = store
+                .accounts
+                .iter()
+                .find(|a| a.id == existing)
+                .map(|a| a.label.clone())
+                .unwrap_or_else(|| "Аккаунт Google".to_string());
+            (existing.to_string(), lbl)
+        }
+        _ => {
+            if let Some(active) = store.active_account_id.as_ref() {
+                let lbl = store
+                    .accounts
+                    .iter()
+                    .find(|a| &a.id == active)
+                    .map(|a| a.label.clone())
+                    .unwrap_or_else(|| "Аккаунт 1".to_string());
+                (active.clone(), lbl)
+            } else {
+                ("acc_1".to_string(), "Аккаунт 1".to_string())
+            }
+        }
+    };
+
+    #[cfg(target_os = "android")]
     {
-        let _ = (account_id, app, state);
-        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+        *state.login_window_target.write().await = Some((target_id.clone(), target_label.clone()));
+        let res = crate::android_login::open_login(
+            &app,
+            crate::android_login::LoginRequest {
+                profile_name: format!("google_{target_id}"),
+                title: format!("Вход в Google Gemini — {target_label}"),
+                start_url: "https://gemini.google.com/app".to_string(),
+                cookie_urls: vec![
+                    "https://gemini.google.com".to_string(),
+                    "https://google.com".to_string(),
+                    "https://myactivity.google.com".to_string(),
+                ],
+                js_eval_host: None,
+                js_eval_script: None,
+                auto_finish_url: None,
+                auto_finish_cookie: None,
+            },
+        )
+        .await?;
+        let jar = crate::android_login::merge_cookie_jar(
+            &res.cookies,
+            &["https://gemini.google.com", "https://google.com"],
+        );
+        if jar.contains_key("__Secure-1PSID")
+            && let Some(header) = crate::android_login::format_cookie_header(&jar)
+        {
+            let _ = upsert_google_account_cookies(
+                &local_cache_dir,
+                &target_id,
+                Some(&target_label),
+                &header,
+                "webview",
+                true,
+            );
+            let myact_jar = crate::android_login::merge_cookie_jar(
+                &res.cookies,
+                &["https://myactivity.google.com"],
+            );
+            if myact_jar.contains_key("OSID") {
+                let full_myact = crate::android_login::merge_cookie_jar(
+                    &res.cookies,
+                    &["https://google.com", "https://myactivity.google.com"],
+                );
+                if let Some(myact_header) = crate::android_login::format_cookie_header(&full_myact) {
+                    let _ = set_account_myactivity_cookies(
+                        &local_cache_dir,
+                        &target_id,
+                        &myact_header,
+                    );
+                }
+            }
+            let _ = app.emit("gemini-auth-updated", true);
+            spawn_resolve_account_email(local_cache_dir, target_id, header, app);
+        }
+        return Ok(());
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
+    {
+        let _ = (target_id, target_label, app, state);
+        return Err("Вход через всплывающее окно недоступен на этой платформе — используйте ручной ввод cookie/токена или синхронизацию".to_string());
     }
     #[cfg(not(mobile))]
     {
+    let _ = (target_id, target_label);
     let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
 
     if let Some(existing_win) = app.get_webview_window("gemini-login") {
@@ -739,10 +829,45 @@ async fn ensure_myactivity_cookies_for_account(
         return Ok(saved_myact.clone());
     }
 
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let res = crate::android_login::open_login(
+            app,
+            crate::android_login::LoginRequest {
+                profile_name: format!("google_{account_id}"),
+                title: format!("Вход в Google MyActivity — {account_label}"),
+                start_url: "https://myactivity.google.com/product/gemini?hl=ru".to_string(),
+                cookie_urls: vec![
+                    "https://google.com".to_string(),
+                    "https://myactivity.google.com".to_string(),
+                ],
+                js_eval_host: None,
+                js_eval_script: None,
+                auto_finish_url: Some("https://myactivity.google.com".to_string()),
+                auto_finish_cookie: Some("OSID".to_string()),
+            },
+        )
+        .await?;
+        let myact_jar = crate::android_login::merge_cookie_jar(
+            &res.cookies,
+            &["https://myactivity.google.com"],
+        );
+        if !myact_jar.contains_key("OSID") {
+            return Err("Окно входа в MyActivity закрыто без cookie OSID".to_string());
+        }
+        let full_jar = crate::android_login::merge_cookie_jar(
+            &res.cookies,
+            &["https://google.com", "https://myactivity.google.com"],
+        );
+        let header = crate::android_login::format_cookie_header(&full_jar)
+            .ok_or_else(|| "Cookie MyActivity пусты".to_string())?;
+        let _ = set_account_myactivity_cookies(local_cache_dir, account_id, &header);
+        return Ok(header);
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
     {
         let _ = (app, account_label);
-        return Err("Окно входа в MyActivity недоступно на Android — используйте ручной ввод MyActivity cookie".to_string());
+        return Err("Окно входа в MyActivity недоступно на этой платформе — используйте ручной ввод MyActivity cookie".to_string());
     }
     #[cfg(not(mobile))]
     {
@@ -961,6 +1086,8 @@ pub async fn remove_google_account(
     }
     save_google_accounts(&local_cache_dir, &store)?;
     crate::gemini_pane::close_pane_of_account(&app, &account_id);
+    #[cfg(target_os = "android")]
+    crate::android_login::clear_profile(&app, &format!("google_{account_id}")).await;
     let prof = local_cache_dir.join(format!("profiles/google_{account_id}"));
     if prof.exists() {
         let _ = fs::remove_dir_all(prof);
@@ -1009,6 +1136,8 @@ pub async fn logout_gemini(app: AppHandle, state: State<'_, AppState>) -> Result
     let mut store = load_google_accounts(&local_cache_dir);
     if let Some(active_id) = store.active_account_id.take() {
         crate::gemini_pane::close_pane_of_account(&app, &active_id);
+        #[cfg(target_os = "android")]
+        crate::android_login::clear_profile(&app, &format!("google_{active_id}")).await;
         store.accounts.retain(|a| a.id != active_id);
         store.active_account_id = store.accounts.first().map(|a| a.id.clone());
         let _ = save_google_accounts(&local_cache_dir, &store);
@@ -2631,10 +2760,34 @@ pub async fn open_chatgpt_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+        let res = crate::android_login::open_login(
+            &app,
+            crate::android_login::LoginRequest {
+                profile_name: "chatgpt".to_string(),
+                title: "Вход в ChatGPT".to_string(),
+                start_url: "https://chatgpt.com/".to_string(),
+                cookie_urls: vec!["https://chatgpt.com/".to_string()],
+                js_eval_host: None,
+                js_eval_script: None,
+                auto_finish_url: None,
+                auto_finish_cookie: None,
+            },
+        )
+        .await?;
+        let jar = crate::android_login::merge_cookie_jar(&res.cookies, &["https://chatgpt.com/"]);
+        if let Some(header) = crate::android_login::format_cookie_header(&jar) {
+            let _ = save_chatgpt_session_file(&local_cache_dir, &header, None, None, "webview");
+            let _ = app.emit("chatgpt-auth-updated", ());
+        }
+        return Ok(());
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
     {
         let _ = (app, state);
-        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+        return Err("Вход через всплывающее окно недоступен на этой платформе — используйте ручной ввод cookie/токена или синхронизацию".to_string());
     }
     #[cfg(not(mobile))]
     {
@@ -2758,7 +2911,9 @@ pub async fn logout_chatgpt(app: AppHandle, state: State<'_, AppState>) -> Resul
     if let Some(win) = app.get_webview_window("chatgpt-login") {
         let _ = win.close();
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    crate::android_login::clear_profile(&app, "chatgpt").await;
+    #[cfg(all(mobile, not(target_os = "android")))]
     let _ = &app;
     remove_chatgpt_session_file(&local_cache_dir)
 }

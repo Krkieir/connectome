@@ -85,10 +85,10 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 - Media playback/images via `http://archive-media.localhost/...` (with byte-range 206 support).
 - Sandboxed interactive widgets served from `127.0.0.1:0`.
 - Filen E2EE cloud sync.
-- LLM API providers, HTTP MCP gateway, manual JSON import, and manual cookie/token sync for Gemini/ChatGPT/DeepSeek/Perplexity.
+- Native WebView login windows for Gemini, MyActivity, ChatGPT, DeepSeek, and Perplexity (`WebViewLoginPlugin` + `LoginWebViewActivity` with isolated `androidx.webkit` `ProfileStore` profiles when supported by System WebView).
+- LLM API providers, HTTP MCP gateway, manual JSON import, and manual cookie/token sync.
 
 **Intentionally disabled / stubbed on Android:**
 - Embedded desktop Gemini child webview (`gemini_pane_mobile.rs`); tapping Gemini opens externally.
-- Popup WebView login windows (`open_*_login`, MyActivity popup); UI falls back to manual cookie/token input.
 - Local CLI agents (`agy`, `codex`, `claude`, `opencode`) and stdio MCP transports.
 - `hostname` subprocess in `antigravity_client` (falls back to `HOSTNAME` env or `"android"`).

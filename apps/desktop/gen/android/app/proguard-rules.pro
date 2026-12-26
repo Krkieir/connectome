@@ -19,3 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-keep class app.connectome.desktop.WebViewLoginPlugin {
+    public <init>(android.app.Activity);
+    public *;
+}
+-keep class app.connectome.desktop.LoginWebViewActivity {
+    public *;
+}

@@ -18,7 +18,7 @@ use connectome_core::{
     save_perplexity_session_file, set_sync_history_complete, update_deepseek_session_identity,
     update_perplexity_session_identity,
 };
-#[cfg(not(mobile))]
+#[cfg(any(not(mobile), target_os = "android"))]
 use connectome_core::parse_deepseek_user_token;
 use connectome_index::{GraphConfig, IndexDb, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::Serialize;
@@ -77,7 +77,7 @@ fn collect_cookies_for(win: &tauri::WebviewWindow, url_str: &str) -> Option<Stri
 
 // ---------- DeepSeek Desktop ----------
 
-#[cfg(not(mobile))]
+#[cfg(any(not(mobile), target_os = "android"))]
 const DEEPSEEK_URL: &str = "https://chat.deepseek.com/";
 
 /// Reads `localStorage.userToken`, the Bearer token DeepSeek's API requires. Returns `None`
@@ -129,10 +129,52 @@ pub async fn open_deepseek_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+        const SCRIPT: &str = "(() => { try { return location.hostname === 'chat.deepseek.com' \
+            ? localStorage.getItem('userToken') : null; } catch { return null; } })()";
+        let res = crate::android_login::open_login(
+            &app,
+            crate::android_login::LoginRequest {
+                profile_name: "deepseek".to_string(),
+                title: "Вход в DeepSeek".to_string(),
+                start_url: DEEPSEEK_URL.to_string(),
+                cookie_urls: vec![DEEPSEEK_URL.to_string()],
+                js_eval_host: Some("chat.deepseek.com".to_string()),
+                js_eval_script: Some(SCRIPT.to_string()),
+                auto_finish_url: None,
+                auto_finish_cookie: None,
+            },
+        )
+        .await?;
+        let token = res
+            .eval_result
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Option<String>>(raw).ok().flatten())
+            .and_then(|raw| parse_deepseek_user_token(&raw));
+        let existing = load_deepseek_session_file(&local_cache_dir);
+        if token.is_none() && existing.is_some_and(|s| s.is_authenticated()) {
+            return Ok(());
+        }
+        let jar = crate::android_login::merge_cookie_jar(&res.cookies, &[DEEPSEEK_URL]);
+        let cookies = crate::android_login::format_cookie_header(&jar);
+        if token.is_some() || cookies.is_some() {
+            let _ = save_deepseek_session_file(
+                &local_cache_dir,
+                cookies.as_deref().unwrap_or_default(),
+                token.as_deref(),
+                None,
+                "webview",
+            );
+            let _ = app.emit("deepseek-auth-updated", ());
+        }
+        return Ok(());
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
     {
         let _ = (app, state);
-        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+        return Err("Вход через всплывающее окно недоступен на этой платформе — используйте ручной ввод cookie/токена или синхронизацию".to_string());
     }
     #[cfg(not(mobile))]
     {
@@ -254,7 +296,9 @@ pub async fn logout_deepseek(app: AppHandle, state: State<'_, AppState>) -> Resu
         // Not `close()`: that would save the session again.
         let _ = win.destroy();
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    crate::android_login::clear_profile(&app, "deepseek").await;
+    #[cfg(all(mobile, not(target_os = "android")))]
     let _ = &app;
     remove_deepseek_session_file(&local_cache_dir)
 }
@@ -524,10 +568,37 @@ pub async fn open_perplexity_login(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+        let res = crate::android_login::open_login(
+            &app,
+            crate::android_login::LoginRequest {
+                profile_name: "perplexity".to_string(),
+                title: "Вход в Perplexity".to_string(),
+                start_url: "https://www.perplexity.ai/".to_string(),
+                cookie_urls: vec!["https://www.perplexity.ai/".to_string()],
+                js_eval_host: None,
+                js_eval_script: None,
+                auto_finish_url: None,
+                auto_finish_cookie: None,
+            },
+        )
+        .await?;
+        let jar = crate::android_login::merge_cookie_jar(
+            &res.cookies,
+            &["https://www.perplexity.ai/"],
+        );
+        if let Some(header) = crate::android_login::format_cookie_header(&jar) {
+            let _ = save_perplexity_session_file(&local_cache_dir, &header, None, "webview");
+            let _ = app.emit("perplexity-auth-updated", ());
+        }
+        return Ok(());
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
     {
         let _ = (app, state);
-        return Err("Вход через всплывающее окно недоступен на Android — используйте ручной ввод cookie/токена или синхронизацию".to_string());
+        return Err("Вход через всплывающее окно недоступен на этой платформе — используйте ручной ввод cookie/токена или синхронизацию".to_string());
     }
     #[cfg(not(mobile))]
     {
@@ -633,7 +704,9 @@ pub async fn logout_perplexity(app: AppHandle, state: State<'_, AppState>) -> Re
     if let Some(win) = app.get_webview_window("perplexity-login") {
         let _ = win.close();
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    crate::android_login::clear_profile(&app, "perplexity").await;
+    #[cfg(all(mobile, not(target_os = "android")))]
     let _ = &app;
     Ok(())
 }
