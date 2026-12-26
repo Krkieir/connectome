@@ -235,7 +235,7 @@ async function collectDomFallback(page: Page): Promise<{
   svgBlocks: Array<{ title?: string; svg: string }>;
   mediaUrls: string[];
 }> {
-  return page.evaluate(() => {
+  const domData = await page.evaluate(() => {
     const canvasBlocks: Array<{ title?: string; content: string; kind: "canvas" | "html" }> = [];
     const svgBlocks: Array<{ title?: string; svg: string }> = [];
     const mediaUrls = new Set<string>();
@@ -282,6 +282,40 @@ async function collectDomFallback(page: Page): Promise<{
       mediaUrls: Array.from(mediaUrls),
     };
   });
+
+  // Capture inline <mini-app> / Canvas sandboxed iframes served from scf.usercontent.goog
+  const seenTitles = new Set(domData.canvasBlocks.map((b) => b.title).filter(Boolean));
+  let miniIdx = 0;
+  for (const frame of page.frames()) {
+    const frameUrl = frame.url();
+    if (!frameUrl.includes("scf.usercontent.goog")) continue;
+    try {
+      const captured = await frame.evaluate(() => {
+        const clone = document.documentElement.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('[data-bard-client-injected="true"]').forEach((el) => el.remove());
+        const bodyText = (document.body?.innerText || "").trim();
+        return {
+          title: (document.title || "").trim(),
+          html: "<!DOCTYPE html>\n" + clone.outerHTML,
+          hasContent: bodyText.length > 0 || document.querySelectorAll("canvas, svg, input").length > 0,
+        };
+      });
+      if (!captured.hasContent || captured.html.length < 120) continue;
+      miniIdx += 1;
+      const title = captured.title || `Mini App ${miniIdx}`;
+      if (seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      domData.canvasBlocks.push({
+        title,
+        content: captured.html,
+        kind: "html",
+      });
+    } catch {
+      // Cross-origin or detached iframe — skip safely
+    }
+  }
+
+  return domData;
 }
 
 function normalizeFullSizeMediaUrl(rawUrl: string): string {

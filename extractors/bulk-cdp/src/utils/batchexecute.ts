@@ -254,6 +254,7 @@ function cleanGeminiMarkers(md: string): string {
     .split("\n")
     .filter((line) => {
       const t = line.trim();
+      if (t.startsWith("[file-tag:") && t.endsWith("]")) return false;
       const rest = t.startsWith("http://googleusercontent.com/")
         ? t.slice("http://googleusercontent.com/".length)
         : t.startsWith("https://googleusercontent.com/")
