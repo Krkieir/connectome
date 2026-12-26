@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
 //! Chat through command line agents installed on this computer: Antigravity, Codex, Claude Code.
 //!
 //! Each turn is one headless process that gets the conversation on stdin, so the archive stays the
@@ -21,7 +23,9 @@ use tokio::process::Command;
 
 use crate::config::{AiConfig, CliAgentsConfig, is_valid_cli_account_id};
 use crate::error::AiError;
-use crate::gateway::{AGENT_GATEWAY_ARG, CONFIG_FILE, McpGatewayConfig, resolve_command};
+use crate::gateway::{AGENT_GATEWAY_ARG, CONFIG_FILE, McpGatewayConfig};
+#[cfg(not(target_os = "android"))]
+use crate::gateway::resolve_command;
 use crate::pipelines::{ContinueChatResponse, append_exchange};
 use crate::tools::{ToolContext, execute_shared_tool, shared_tool_definitions};
 
@@ -773,54 +777,94 @@ fn valid_model(model: &str) -> bool {
 }
 
 pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsView {
-    let cfg = load_cli_config(cache_dir);
-    let [a, b, c, d] = CliAgent::ALL;
-    let (a, b, c, d) = tokio::join!(
-        agent_status(a, cache_dir, &cfg),
-        agent_status(b, cache_dir, &cfg),
-        agent_status(c, cache_dir, &cfg),
-        agent_status(d, cache_dir, &cfg)
-    );
-    CliAgentsView {
-        can_manage,
-        can_install: can_manage && cfg!(windows),
-        agents: vec![a, b, c, d],
+    #[cfg(target_os = "android")]
+    {
+        let _ = (cache_dir, can_manage);
+        let agents = CliAgent::ALL
+            .into_iter()
+            .map(|agent| CliAgentStatus {
+                id: agent,
+                label: agent.label(),
+                installed: false,
+                version: None,
+                logged_in: false,
+                identity: None,
+                models: Vec::new(),
+                supports_mcp: agent.supports_mcp(),
+                supports_multi_account: agent.supports_multi_account(),
+                active_account_id: None,
+                accounts: Vec::new(),
+                install_command: agent.install_command(),
+                login_command: String::new(),
+            })
+            .collect();
+        return CliAgentsView {
+            can_manage: false,
+            can_install: false,
+            agents,
+        };
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let cfg = load_cli_config(cache_dir);
+        let [a, b, c, d] = CliAgent::ALL;
+        let (a, b, c, d) = tokio::join!(
+            agent_status(a, cache_dir, &cfg),
+            agent_status(b, cache_dir, &cfg),
+            agent_status(c, cache_dir, &cfg),
+            agent_status(d, cache_dir, &cfg)
+        );
+        CliAgentsView {
+            can_manage,
+            can_install: can_manage && cfg!(windows),
+            agents: vec![a, b, c, d],
+        }
     }
 }
 
 /// Installs the vendor's own winget package. Only ids from this file are ever installed.
 pub async fn install_cli_agent(cache_dir: &Path, agent: CliAgent) -> Result<CliAgentStatus, AiError> {
-    if agent.find().is_none() {
-        if !cfg!(windows) {
-            return Err(AiError::Agent(format!(
-                "Установите {} вручную: {}",
-                agent.label(),
-                agent.install_command()
-            )));
-        }
-        let winget = resolve_command("winget", std::env::var_os("PATH").as_deref());
-        let run = command(&winget)
-            .args(["install", "--id", agent.winget_id(), "-e", "--source", "winget"])
-            .args(["--accept-source-agreements", "--accept-package-agreements"])
-            .arg("--disable-interactivity")
-            .output();
-        let output = tokio::time::timeout(INSTALL_TIMEOUT, run)
-            .await
-            .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
-            .map_err(|e| AiError::Agent(format!("Не удалось запустить winget: {e}")))?;
-        // winget also fails when the package is already there, so the program itself decides.
-        if agent.find().is_none() {
-            let text = String::from_utf8_lossy(&output.stdout).into_owned();
-            return Err(AiError::Agent(format!(
-                "winget не установил {} (код {}): {}",
-                agent.label(),
-                output.status.code().unwrap_or(-1),
-                last_lines(&text)
-            )));
-        }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (cache_dir, agent);
+        return Err(AiError::Agent(
+            "Локальные CLI-агенты недоступны на Android".to_string(),
+        ));
     }
-    let cfg = load_cli_config(cache_dir);
-    Ok(agent_status(agent, cache_dir, &cfg).await)
+    #[cfg(not(target_os = "android"))]
+    {
+        if agent.find().is_none() {
+            if !cfg!(windows) {
+                return Err(AiError::Agent(format!(
+                    "Установите {} вручную: {}",
+                    agent.label(),
+                    agent.install_command()
+                )));
+            }
+            let winget = resolve_command("winget", std::env::var_os("PATH").as_deref());
+            let run = command(&winget)
+                .args(["install", "--id", agent.winget_id(), "-e", "--source", "winget"])
+                .args(["--accept-source-agreements", "--accept-package-agreements"])
+                .arg("--disable-interactivity")
+                .output();
+            let output = tokio::time::timeout(INSTALL_TIMEOUT, run)
+                .await
+                .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
+                .map_err(|e| AiError::Agent(format!("Не удалось запустить winget: {e}")))?;
+            // winget also fails when the package is already there, so the program itself decides.
+            if agent.find().is_none() {
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                return Err(AiError::Agent(format!(
+                    "winget не установил {} (код {}): {}",
+                    agent.label(),
+                    output.status.code().unwrap_or(-1),
+                    last_lines(&text)
+                )));
+            }
+        }
+        let cfg = load_cli_config(cache_dir);
+        Ok(agent_status(agent, cache_dir, &cfg).await)
+    }
 }
 
 /// winget draws its progress bar into stdout; keep only lines with words.
@@ -871,11 +915,21 @@ pub fn open_cli_agent_login(
     agent: CliAgent,
     account_id: Option<&str>,
 ) -> Result<(), AiError> {
-    let program = agent
-        .find()
-        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
-    let env = prepare_account_env(agent, cache_dir, account_id, true)?;
-    spawn_console_command(&program, agent.login_args(), &env)
+    #[cfg(target_os = "android")]
+    {
+        let _ = (cache_dir, agent, account_id);
+        return Err(AiError::Agent(
+            "Локальные CLI-агенты недоступны на Android".to_string(),
+        ));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let program = agent
+            .find()
+            .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+        let env = prepare_account_env(agent, cache_dir, account_id, true)?;
+        spawn_console_command(&program, agent.login_args(), &env)
+    }
 }
 
 /// Signs out of the selected account via the CLI's own logout command.
@@ -884,48 +938,58 @@ pub async fn logout_cli_agent(
     agent: CliAgent,
     account_id: Option<&str>,
 ) -> Result<(), AiError> {
-    let program = agent
-        .find()
-        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
-    let trimmed = account_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
-    if let Some(id) = trimmed {
-        let dir = agent.account_dir(cache_dir, id)?;
-        if !dir.exists() {
-            return Ok(());
+    #[cfg(target_os = "android")]
+    {
+        let _ = (cache_dir, agent, account_id);
+        return Err(AiError::Agent(
+            "Локальные CLI-агенты недоступны на Android".to_string(),
+        ));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let program = agent
+            .find()
+            .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+        let trimmed = account_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+        if let Some(id) = trimmed {
+            let dir = agent.account_dir(cache_dir, id)?;
+            if !dir.exists() {
+                return Ok(());
+            }
         }
+        let env = prepare_account_env(agent, cache_dir, trimmed, false)?;
+        // OpenCode's logout can be interactive when multiple providers exist.
+        if agent == CliAgent::OpenCode {
+            return spawn_console_command(&program, agent.logout_args(), &env);
+        }
+        let mut cmd = command(&program);
+        cmd.args(agent.logout_args());
+        for (k, v) in &env {
+            cmd.env(k, v);
+        }
+        let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| AiError::Agent(format!("{} не завершил выход вовремя", agent.label())))?
+            .map_err(|e| AiError::Agent(format!("Не удалось выполнить выход {}: {e}", agent.label())))?;
+        if !output.status.success() {
+            let err_text = String::from_utf8_lossy(&output.stderr);
+            let out_text = String::from_utf8_lossy(&output.stdout);
+            let detail = if !err_text.trim().is_empty() {
+                last_lines(&err_text)
+            } else {
+                last_lines(&out_text)
+            };
+            return Err(AiError::Agent(format!(
+                "{} не смог выйти (код {}): {}",
+                agent.label(),
+                output.status.code().unwrap_or(-1),
+                detail
+            )));
+        }
+        Ok(())
     }
-    let env = prepare_account_env(agent, cache_dir, trimmed, false)?;
-    // OpenCode's logout can be interactive when multiple providers exist.
-    if agent == CliAgent::OpenCode {
-        return spawn_console_command(&program, agent.logout_args(), &env);
-    }
-    let mut cmd = command(&program);
-    cmd.args(agent.logout_args());
-    for (k, v) in &env {
-        cmd.env(k, v);
-    }
-    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
-        .await
-        .map_err(|_| AiError::Agent(format!("{} не завершил выход вовремя", agent.label())))?
-        .map_err(|e| AiError::Agent(format!("Не удалось выполнить выход {}: {e}", agent.label())))?;
-    if !output.status.success() {
-        let err_text = String::from_utf8_lossy(&output.stderr);
-        let out_text = String::from_utf8_lossy(&output.stdout);
-        let detail = if !err_text.trim().is_empty() {
-            last_lines(&err_text)
-        } else {
-            last_lines(&out_text)
-        };
-        return Err(AiError::Agent(format!(
-            "{} не смог выйти (код {}): {}",
-            agent.label(),
-            output.status.code().unwrap_or(-1),
-            detail
-        )));
-    }
-    Ok(())
 }
 
 /// Deletes an isolated CLI account directory inside `<LOCAL_CACHE_DIR>/cli_accounts/<agent>/<id>`.
@@ -956,12 +1020,22 @@ where
     F: FnMut(&str) + Send,
     S: FnMut(&str) + Send,
 {
-    let program = req
-        .agent
-        .find()
-        .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
-    let cfg = load_cli_config(cache_dir);
-    chat_with_program(&program, store, db, cache_dir, req, &cfg, on_delta, on_status).await
+    #[cfg(target_os = "android")]
+    {
+        let _ = (store, db, cache_dir, req, on_delta, on_status);
+        return Err(AiError::Agent(
+            "Локальные CLI-агенты недоступны на Android".to_string(),
+        ));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let program = req
+            .agent
+            .find()
+            .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
+        let cfg = load_cli_config(cache_dir);
+        chat_with_program(&program, store, db, cache_dir, req, &cfg, on_delta, on_status).await
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

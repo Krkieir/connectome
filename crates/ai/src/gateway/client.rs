@@ -1,27 +1,41 @@
 //! Minimal MCP client: stdio and Streamable HTTP transports.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::BTreeMap;
+#[cfg(not(target_os = "android"))]
+use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_os = "android"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+#[cfg(not(target_os = "android"))]
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde_json::{Value, json};
+#[cfg(not(target_os = "android"))]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(not(target_os = "android"))]
 use tokio::process::{Child, ChildStdin, Command};
+#[cfg(not(target_os = "android"))]
 use tokio::sync::oneshot;
+#[cfg(not(target_os = "android"))]
 use tokio::task::JoinHandle;
 
-use super::{GATEWAY_CHILD_ENV, GATEWAY_HEADER, GatewayError, McpTransport};
+#[cfg(not(target_os = "android"))]
+use super::GATEWAY_CHILD_ENV;
+use super::{GATEWAY_HEADER, GatewayError, McpTransport};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Generous because `npx`/`uvx` may download the server on first start.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_TOOL_PAGES: usize = 50;
+#[cfg(not(target_os = "android"))]
 const STDERR_TAIL_LINES: usize = 8;
 
+#[cfg(not(target_os = "android"))]
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -34,6 +48,7 @@ pub(super) struct McpClient {
 }
 
 enum Kind {
+    #[cfg(not(target_os = "android"))]
     Stdio(StdioConn),
     Http(HttpConn),
 }
@@ -41,8 +56,15 @@ enum Kind {
 impl McpClient {
     pub(super) async fn connect(transport: &McpTransport) -> Result<Self, GatewayError> {
         let kind = match transport {
+            #[cfg(not(target_os = "android"))]
             McpTransport::Stdio { command, args, env, cwd } => {
                 Kind::Stdio(StdioConn::spawn(command, args, env, cwd.as_deref())?)
+            }
+            #[cfg(target_os = "android")]
+            McpTransport::Stdio { .. } => {
+                return Err(GatewayError::Spawn(
+                    "stdio MCP transports are not available on Android".to_string(),
+                ));
             }
             McpTransport::Http { url, headers } => Kind::Http(HttpConn::new(url, headers)?),
         };
@@ -58,6 +80,7 @@ impl McpClient {
                 CONNECT_TIMEOUT,
             )
             .await?;
+        #[cfg_attr(target_os = "android", allow(irrefutable_let_patterns))]
         if let Kind::Http(h) = &client.kind {
             let version = init["protocolVersion"].as_str().unwrap_or(PROTOCOL_VERSION);
             lock(&h.session).protocol = Some(version.to_string());
@@ -68,6 +91,7 @@ impl McpClient {
 
     pub(super) fn is_closed(&self) -> bool {
         match &self.kind {
+            #[cfg(not(target_os = "android"))]
             Kind::Stdio(s) => s.closed.load(Ordering::Acquire),
             Kind::Http(h) => h.expired.load(Ordering::Acquire),
         }
@@ -103,6 +127,7 @@ impl McpClient {
     async fn notify(&self, method: &str, params: Value) -> Result<(), GatewayError> {
         let msg = json!({ "jsonrpc": "2.0", "method": method, "params": params });
         match &self.kind {
+            #[cfg(not(target_os = "android"))]
             Kind::Stdio(s) => write_line(&s.stdin, &msg).await,
             Kind::Http(h) => match tokio::time::timeout(CONNECT_TIMEOUT, h.post(&msg)).await {
                 Ok(res) => res.map(|_| ()),
@@ -121,6 +146,7 @@ impl McpClient {
         let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let fut = async {
             match &self.kind {
+                #[cfg(not(target_os = "android"))]
                 Kind::Stdio(s) => s.exchange(id, &msg).await,
                 Kind::Http(h) => h.exchange(id, &msg).await,
             }
@@ -129,11 +155,13 @@ impl McpClient {
             Ok(res) => res?,
             Err(_) => {
                 // The spec forbids cancelling `initialize`.
+                #[cfg(not(target_os = "android"))]
                 if method != "initialize" && matches!(self.kind, Kind::Stdio(_)) {
                     let params = json!({ "requestId": id, "reason": "timeout" });
                     let cancel = self.notify("notifications/cancelled", params);
                     let _ = tokio::time::timeout(Duration::from_secs(1), cancel).await;
                 }
+                let _ = method;
                 return Err(GatewayError::Timeout(timeout.as_secs()));
             }
         };
@@ -153,8 +181,10 @@ fn is_response_to(msg: &Value, id: u64) -> bool {
 
 // ---------------------------------------------------------------- stdio
 
+#[cfg(not(target_os = "android"))]
 type SharedStdin = Arc<tokio::sync::Mutex<ChildStdin>>;
 
+#[cfg(not(target_os = "android"))]
 struct StdioConn {
     stdin: SharedStdin,
     pending: Pending,
@@ -165,6 +195,7 @@ struct StdioConn {
     _child: Child,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for StdioConn {
     fn drop(&mut self) {
         // The reader holds a clone of stdin; aborting it lets the pipe close, so a server started
@@ -176,14 +207,17 @@ impl Drop for StdioConn {
 }
 
 /// Removes the waiter if the request future is dropped (timeout, disconnected HTTP client).
+#[cfg(not(target_os = "android"))]
 struct PendingGuard<'a>(&'a Pending, u64);
 
+#[cfg(not(target_os = "android"))]
 impl Drop for PendingGuard<'_> {
     fn drop(&mut self) {
         lock(self.0).remove(&self.1);
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl StdioConn {
     fn spawn(
         command: &str,
@@ -287,6 +321,7 @@ impl StdioConn {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 async fn write_line(stdin: &SharedStdin, msg: &Value) -> Result<(), GatewayError> {
     let mut line = msg.to_string();
     line.push('\n');
@@ -298,6 +333,7 @@ async fn write_line(stdin: &SharedStdin, msg: &Value) -> Result<(), GatewayError
     res.await.map_err(|e| GatewayError::Closed(e.to_string()))
 }
 
+#[cfg(not(target_os = "android"))]
 async fn read_stdout(
     mut reader: BufReader<tokio::process::ChildStdout>,
     stdin: SharedStdin,
@@ -336,6 +372,7 @@ async fn read_stdout(
 
 /// `CreateProcess` only finds `.exe` files, while `npx`, `uvx` wrappers etc. are `.cmd` shims.
 /// Rust escapes arguments for `.cmd`/`.bat` safely once the full path is known.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn resolve_command(command: &str, path_var: Option<&std::ffi::OsStr>) -> PathBuf {
     let direct = PathBuf::from(command);
     if !cfg!(windows) || direct.extension().is_some() {

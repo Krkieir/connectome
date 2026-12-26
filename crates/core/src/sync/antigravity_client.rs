@@ -38,6 +38,7 @@ pub fn current_device_name() -> &'static str {
             if let Some(name) = from_env {
                 return name;
             }
+            #[cfg(not(target_os = "android"))]
             if let Ok(out) = std::process::Command::new("hostname").output()
                 && out.status.success()
                 && let Ok(name) = String::from_utf8(out.stdout)
@@ -47,6 +48,9 @@ pub fn current_device_name() -> &'static str {
                     return trimmed;
                 }
             }
+            #[cfg(target_os = "android")]
+            return "android".to_string();
+            #[cfg(not(target_os = "android"))]
             "local".to_string()
         })
         .as_str()

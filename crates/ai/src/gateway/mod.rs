@@ -20,6 +20,7 @@ pub use agent_stdio::{
     AGENT_GATEWAY_ARG, agent_gateway_request, run_agent_gateway, serve_agent_gateway,
 };
 use client::McpClient;
+#[cfg(not(target_os = "android"))]
 pub(crate) use client::resolve_command;
 pub use config::{McpGatewayConfig, McpServerConfig, McpTransport, SECRET_MASK};
 

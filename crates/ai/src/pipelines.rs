@@ -1017,6 +1017,7 @@ where
 
 /// Appends a finished exchange to a chat: forks chats of other providers, creates one without `chat_id`.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub(crate) fn append_exchange(
     store: &ArchiveStore,
     db: &IndexDb,
