@@ -206,6 +206,7 @@ export interface ApiClient {
   cliAgentChat(
     req: CliChatRequest,
     onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
   ): Promise<ContinueChatResponse>;
   aiAgent(
     req: AgentRequest,
@@ -820,10 +821,11 @@ export class TauriApiClient implements ApiClient {
   cliAgentChat(
     req: CliChatRequest,
     onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
   ): Promise<ContinueChatResponse> {
     return invoke<ContinueChatResponse>("cli_agent_chat", {
       req,
-      onEvent: aiStreamChannel(onDelta),
+      onEvent: aiStreamChannel(onDelta, onStatus),
     });
   }
 
@@ -1722,8 +1724,9 @@ export class HttpApiClient implements ApiClient {
   cliAgentChat(
     req: CliChatRequest,
     onDelta?: (delta: string) => void,
+    onStatus?: (status: string) => void,
   ): Promise<ContinueChatResponse> {
-    return this.postSse<ContinueChatResponse>("/api/v1/ai/cli/chat", req, onDelta);
+    return this.postSse<ContinueChatResponse>("/api/v1/ai/cli/chat", req, onDelta, onStatus);
   }
 
   aiAgent(

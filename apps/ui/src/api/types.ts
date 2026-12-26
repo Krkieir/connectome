@@ -686,10 +686,25 @@ export interface AiRoleAssignments {
   embeddings: EmbeddingConfig;
 }
 
+export interface CliAgentsConfig {
+  max_tool_rounds: number;
+  max_calls_per_round: number;
+  max_tool_result_chars: number;
+  max_tool_trace_chars: number;
+  max_history_chars: number;
+  timeout_secs: number;
+  stop_on_repeat: boolean;
+  effort?: string | null;
+  custom_instructions: string;
+  default_use_archive: boolean;
+  default_allow_write: boolean;
+}
+
 export interface AiConfig {
   profiles: AiProviderProfile[];
   roles: AiRoleAssignments;
   auto_process_after_sync?: boolean;
+  cli_agents?: CliAgentsConfig;
 }
 
 export type McpTransport =
@@ -850,9 +865,11 @@ export interface ContinueChatResponse {
   assistant_node_id: string;
   assistant_content: string;
   model: string;
+  thinking?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
-export type CliAgentId = "antigravity" | "codex" | "claude_code";
+export type CliAgentId = "antigravity" | "codex" | "claude_code" | "opencode";
 
 export interface CliAgentStatus {
   id: CliAgentId;
@@ -883,6 +900,10 @@ export interface CliChatRequest {
   target_node_id?: string | null;
   /** Offer the external MCP tools exposed to agents for this message. */
   use_mcp?: boolean;
+  /** Offer Connectome archive read tools via the universal stdin/stdout tool protocol. */
+  use_archive?: boolean;
+  /** Also allow archive write tools (tags, notes, links, projects). Effective only with `use_archive`. */
+  allow_write?: boolean;
 }
 
 export interface EmbeddingStatus {

@@ -181,10 +181,21 @@ pub async fn cli_agent_chat_sse(
 
     tokio::spawn(async move {
         let tx_delta = tx.clone();
-        let chat = cli_agent_chat(&store, &db, &cache_dir, &req, |delta| {
-            let payload = serde_json::json!({ "delta": delta }).to_string();
-            let _ = tx_delta.try_send(Ok(Event::default().event("delta").data(payload)));
-        });
+        let tx_status = tx.clone();
+        let chat = cli_agent_chat(
+            &store,
+            &db,
+            &cache_dir,
+            &req,
+            |delta| {
+                let payload = serde_json::json!({ "delta": delta }).to_string();
+                let _ = tx_delta.try_send(Ok(Event::default().event("delta").data(payload)));
+            },
+            |status| {
+                let payload = serde_json::json!({ "status": status }).to_string();
+                let _ = tx_status.try_send(Ok(Event::default().event("status").data(payload)));
+            },
+        );
         let event = match chat.await {
             Ok(resp) => serde_json::to_string(&resp)
                 .map(|json| Event::default().event("done").data(json))

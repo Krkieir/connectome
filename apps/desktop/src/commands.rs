@@ -2187,9 +2187,18 @@ pub async fn cli_agent_chat(
             .ok_or_else(|| "Archive directory is not configured".to_string())?;
         (rt.local_cache_dir.clone(), store, rt.db.clone())
     };
-    connectome_ai::cli_agent_chat(&store, &db, &cache_dir, &req, |delta| {
-        let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
-    })
+    connectome_ai::cli_agent_chat(
+        &store,
+        &db,
+        &cache_dir,
+        &req,
+        |delta| {
+            let _ = on_event.send(AiStreamEvent::Delta(delta.to_string()));
+        },
+        |status| {
+            let _ = on_event.send(AiStreamEvent::Status(status.to_string()));
+        },
+    )
     .await
     .map_err(|e| e.to_string())
 }
