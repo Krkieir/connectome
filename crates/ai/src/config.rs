@@ -64,6 +64,84 @@ pub struct AiRoleAssignments {
     pub embeddings: EmbeddingConfig,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CliAgentsConfig {
+    /// Max tool-call rounds per turn; `0` means no fixed limit (bounded by `timeout_secs` and `stop_on_repeat`).
+    #[serde(default = "default_max_tool_rounds")]
+    pub max_tool_rounds: usize,
+    #[serde(default = "default_max_calls_per_round")]
+    pub max_calls_per_round: usize,
+    #[serde(default = "default_max_tool_result_chars")]
+    pub max_tool_result_chars: usize,
+    #[serde(default = "default_max_tool_trace_chars")]
+    pub max_tool_trace_chars: usize,
+    #[serde(default = "default_max_history_chars")]
+    pub max_history_chars: usize,
+    #[serde(default = "default_timeout_secs")]
+    pub timeout_secs: u64,
+    /// Stop the tool loop if the agent repeats the exact same tool call batch twice in a row.
+    #[serde(default = "default_true")]
+    pub stop_on_repeat: bool,
+    /// Optional reasoning effort for CLIs that support `--effort` (`low|medium|high|xhigh|max`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Extra instructions appended to the CLI agent prompt.
+    #[serde(default)]
+    pub custom_instructions: String,
+    #[serde(default = "default_true")]
+    pub default_use_archive: bool,
+    #[serde(default)]
+    pub default_allow_write: bool,
+}
+
+fn default_max_tool_rounds() -> usize { 30 }
+fn default_max_calls_per_round() -> usize { 16 }
+fn default_max_tool_result_chars() -> usize { 20_000 }
+fn default_max_tool_trace_chars() -> usize { 96_000 }
+fn default_max_history_chars() -> usize { 120_000 }
+fn default_timeout_secs() -> u64 { 900 }
+fn default_true() -> bool { true }
+
+impl Default for CliAgentsConfig {
+    fn default() -> Self {
+        Self {
+            max_tool_rounds: default_max_tool_rounds(),
+            max_calls_per_round: default_max_calls_per_round(),
+            max_tool_result_chars: default_max_tool_result_chars(),
+            max_tool_trace_chars: default_max_tool_trace_chars(),
+            max_history_chars: default_max_history_chars(),
+            timeout_secs: default_timeout_secs(),
+            stop_on_repeat: true,
+            effort: None,
+            custom_instructions: String::new(),
+            default_use_archive: true,
+            default_allow_write: false,
+        }
+    }
+}
+
+impl CliAgentsConfig {
+    pub fn normalize(&mut self) {
+        self.max_tool_rounds = self.max_tool_rounds.min(500);
+        self.max_calls_per_round = self.max_calls_per_round.clamp(1, 64);
+        self.max_tool_result_chars = self.max_tool_result_chars.clamp(1_000, 200_000);
+        self.max_tool_trace_chars = self.max_tool_trace_chars.clamp(10_000, 400_000);
+        self.max_history_chars = self.max_history_chars.clamp(10_000, 400_000);
+        self.timeout_secs = self.timeout_secs.clamp(30, 3_600);
+        self.effort = self.effort.as_deref().and_then(|e| {
+            let trimmed = e.trim().to_ascii_lowercase();
+            matches!(trimmed.as_str(), "none" | "low" | "medium" | "high" | "xhigh" | "max")
+                .then_some(trimmed)
+        });
+        if self.custom_instructions.chars().count() > 4_000 {
+            self.custom_instructions = self.custom_instructions.chars().take(4_000).collect();
+        }
+        if !self.default_use_archive {
+            self.default_allow_write = false;
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct AiConfig {
     #[serde(default)]
@@ -73,6 +151,9 @@ pub struct AiConfig {
     /// Optional background post-sync processing (embeddings + passport + routing). Disabled by default.
     #[serde(default)]
     pub auto_process_after_sync: bool,
+    /// Advanced defaults and guardrails for local CLI agents (`agy`, `codex`, `claude`).
+    #[serde(default)]
+    pub cli_agents: CliAgentsConfig,
 }
 
 /// Returns true for OpenCode/free-gateway model IDs explicitly considered zero-retention / safe
@@ -145,6 +226,7 @@ impl AiConfig {
         {
             roles.embeddings = EmbeddingConfig::Off;
         }
+        self.cli_agents.normalize();
     }
 
     /// The config for one request, answered by `choice` when the user picked a model for it.

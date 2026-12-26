@@ -199,6 +199,10 @@ pub struct ContinueChatResponse {
     pub assistant_node_id: String,
     pub assistant_content: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 /// Embeds one chat and replaces its stored vectors. Returns `false` when it has no text.
@@ -1006,6 +1010,8 @@ where
         assistant_node_id,
         assistant_content: resp.content,
         model: resp.model,
+        thinking: None,
+        metadata: None,
     })
 }
 
@@ -1018,6 +1024,7 @@ pub(crate) fn append_exchange(
     target_node_id: Option<&str>,
     user_message: &str,
     assistant_message: String,
+    thinking: Option<String>,
     model: String,
     metadata: Value,
 ) -> Result<ContinueChatResponse, AiError> {
@@ -1048,12 +1055,13 @@ pub(crate) fn append_exchange(
         None,
         Value::Null,
     )?;
+    let thinking_clean = thinking.filter(|s| !s.trim().is_empty());
     let assistant_node_id = doc.append_message(
         Some(&user_node_id),
         Role::Assistant,
         assistant_message.clone(),
-        None,
-        metadata,
+        thinking_clean.clone(),
+        metadata.clone(),
     )?;
     doc.model = Some(model.clone());
     let out_path = store.resolve_safe(&format!("chats/{}.json", doc.id))?;
@@ -1066,6 +1074,8 @@ pub(crate) fn append_exchange(
         assistant_node_id,
         assistant_content: assistant_message,
         model,
+        thinking: thinking_clean,
+        metadata: Some(metadata),
     })
 }
 
