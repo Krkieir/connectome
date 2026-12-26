@@ -1995,6 +1995,8 @@ export function App() {
       {settingsTab && (
         <SettingsModal
           initialTab={settingsTab}
+          cliView={cliView}
+          onRefreshCli={refreshCliAgents}
           onAiConfigSaved={setAiConfig}
           config={config}
           client={client}

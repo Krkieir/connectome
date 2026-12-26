@@ -211,6 +211,8 @@ fn main() {
             commands::fork_chat_cmd,
             commands::ai_continue_chat,
             commands::ai_embedding_status,
+            commands::logout_cli_agent,
+            commands::remove_cli_account_data,
             commands::ai_rebuild_embeddings,
             commands::reharvest_chat_widgets,
             commands::get_map_route,

@@ -36,11 +36,20 @@ export function agentChoices(ai: AiConfig | null, cliView: CliAgentsView | null)
         hint: p.name,
       })),
     ),
-    ...(cliView?.agents ?? []).map((a) => ({
-      id: a.id,
-      label: a.label,
-      hint: !a.installed ? "Не установлен" : !a.logged_in ? "Нужен вход" : undefined,
-    })),
+    ...(cliView?.agents ?? []).map((a) => {
+      const activeAcc = a.accounts?.find((acc) => acc.active && !acc.is_default);
+      return {
+        id: a.id,
+        label: a.label,
+        hint: !a.installed
+          ? "Не установлен"
+          : !a.logged_in
+            ? "Нужен вход"
+            : activeAcc
+              ? activeAcc.label
+              : undefined,
+      };
+    }),
   ];
 }
 

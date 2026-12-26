@@ -2150,20 +2150,56 @@ pub async fn probe_mcp_server(
 }
 
 #[tauri::command]
-pub async fn get_cli_agents() -> Result<connectome_ai::CliAgentsView, String> {
-    Ok(connectome_ai::list_cli_agents(true).await)
+pub async fn get_cli_agents(
+    state: State<'_, AppState>,
+) -> Result<connectome_ai::CliAgentsView, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    Ok(connectome_ai::list_cli_agents(&cache_dir, true).await)
 }
 
 #[tauri::command]
 pub async fn install_cli_agent(
+    state: State<'_, AppState>,
     agent: connectome_ai::CliAgent,
 ) -> Result<connectome_ai::CliAgentStatus, String> {
-    connectome_ai::install_cli_agent(agent).await.map_err(|e| e.to_string())
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    connectome_ai::install_cli_agent(&cache_dir, agent)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn login_cli_agent(agent: connectome_ai::CliAgent) -> Result<(), String> {
-    connectome_ai::open_cli_agent_login(agent).map_err(|e| e.to_string())
+pub async fn login_cli_agent(
+    state: State<'_, AppState>,
+    agent: connectome_ai::CliAgent,
+    account_id: Option<String>,
+) -> Result<(), String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    connectome_ai::open_cli_agent_login(&cache_dir, agent, account_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn logout_cli_agent(
+    state: State<'_, AppState>,
+    agent: connectome_ai::CliAgent,
+    account_id: Option<String>,
+) -> Result<(), String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    connectome_ai::logout_cli_agent(&cache_dir, agent, account_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn remove_cli_account_data(
+    state: State<'_, AppState>,
+    agent: connectome_ai::CliAgent,
+    account_id: String,
+) -> Result<(), String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    connectome_ai::remove_cli_account_data(&cache_dir, agent, &account_id)
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, Serialize)]

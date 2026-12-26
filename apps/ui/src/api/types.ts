@@ -686,6 +686,11 @@ export interface AiRoleAssignments {
   embeddings: EmbeddingConfig;
 }
 
+export interface CliAccountProfile {
+  id: string;
+  label: string;
+}
+
 export interface CliAgentsConfig {
   max_tool_rounds: number;
   max_calls_per_round: number;
@@ -698,6 +703,8 @@ export interface CliAgentsConfig {
   custom_instructions: string;
   default_use_archive: boolean;
   default_allow_write: boolean;
+  accounts?: Partial<Record<CliAgentId, CliAccountProfile[]>>;
+  active_accounts?: Partial<Record<CliAgentId, string>>;
 }
 
 export interface AiConfig {
@@ -871,16 +878,34 @@ export interface ContinueChatResponse {
 
 export type CliAgentId = "antigravity" | "codex" | "claude_code" | "opencode";
 
+export interface CliAccountStatus {
+  /** `null` for the system default account. */
+  id: string | null;
+  label: string;
+  is_default: boolean;
+  active: boolean;
+  logged_in: boolean;
+  /** Best-effort identity parsed from the CLI's own status stdout. */
+  identity: string | null;
+  login_command: string;
+}
+
 export interface CliAgentStatus {
   id: CliAgentId;
   label: string;
   installed: boolean;
   version: string | null;
   logged_in: boolean;
+  identity: string | null;
   /** Empty when the agent has no way to list its models. */
   models: string[];
   /** Whether `use_mcp` works with this agent. */
   supports_mcp: boolean;
+  /** Whether isolated account profiles (env-var config dirs) are supported. */
+  supports_multi_account: boolean;
+  /** Active profile id, or `null` for the system default account. */
+  active_account_id: string | null;
+  accounts: CliAccountStatus[];
   install_command: string;
   login_command: string;
 }
@@ -896,6 +921,7 @@ export interface CliChatRequest {
   agent: CliAgentId;
   message: string;
   model?: string | null;
+  account_id?: string | null;
   chat_id?: string | null;
   target_node_id?: string | null;
   /** Offer the external MCP tools exposed to agents for this message. */

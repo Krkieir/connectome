@@ -202,7 +202,11 @@ export interface ApiClient {
   getCliAgents(): Promise<CliAgentsView>;
   installCliAgent(agent: CliAgentId): Promise<CliAgentStatus>;
   /** Opens the agent's own sign-in in a console window. */
-  loginCliAgent(agent: CliAgentId): Promise<void>;
+  loginCliAgent(agent: CliAgentId, accountId?: string | null): Promise<void>;
+  /** Signs out of the selected account via the agent's own logout command. */
+  logoutCliAgent(agent: CliAgentId, accountId?: string | null): Promise<void>;
+  /** Deletes an isolated account profile directory (desktop app only). */
+  removeCliAccountData(agent: CliAgentId, accountId: string): Promise<void>;
   cliAgentChat(
     req: CliChatRequest,
     onDelta?: (delta: string) => void,
@@ -814,8 +818,16 @@ export class TauriApiClient implements ApiClient {
     return invoke<CliAgentStatus>("install_cli_agent", { agent });
   }
 
-  loginCliAgent(agent: CliAgentId): Promise<void> {
-    return invoke<void>("login_cli_agent", { agent });
+  loginCliAgent(agent: CliAgentId, accountId?: string | null): Promise<void> {
+    return invoke<void>("login_cli_agent", { agent, accountId: accountId ?? null });
+  }
+
+  logoutCliAgent(agent: CliAgentId, accountId?: string | null): Promise<void> {
+    return invoke<void>("logout_cli_agent", { agent, accountId: accountId ?? null });
+  }
+
+  removeCliAccountData(agent: CliAgentId, accountId: string): Promise<void> {
+    return invoke<void>("remove_cli_account_data", { agent, accountId });
   }
 
   cliAgentChat(
@@ -1860,6 +1872,14 @@ export class HttpApiClient implements ApiClient {
       method: "POST",
       body: JSON.stringify({ source_id: sourceId, target_id: targetId }),
     });
+  }
+
+  logoutCliAgent(): Promise<void> {
+    return Promise.reject(new Error("Выход доступен только в десктопном приложении"));
+  }
+
+  removeCliAccountData(): Promise<void> {
+    return Promise.reject(new Error("Удаление аккаунта доступно только в десктопном приложении"));
   }
 
   pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink> {

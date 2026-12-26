@@ -35,11 +35,14 @@ export function CliAgentBar({
   const needsInstall = !agent.installed;
   const canRun = needsInstall ? view.can_install : view.can_manage;
   const manual = needsInstall ? agent.install_command : agent.login_command;
+  const activeAccount = agent.accounts?.find((a) => a.active);
+  const activeAccountName =
+    activeAccount && !activeAccount.is_default ? ` (${activeAccount.label})` : "";
   const checkNote =
     checkedFor === "missing" && needsInstall
       ? `Проверено: ${agent.label} CLI по-прежнему не найден.`
       : checkedFor === "logged_out" && !needsInstall
-        ? `Проверено: вход в ${agent.label} пока не выполнен.`
+        ? `Проверено: вход в ${agent.label}${activeAccountName} пока не выполнен.`
         : null;
 
   return (
@@ -52,7 +55,7 @@ export function CliAgentBar({
               ? agent.id === "antigravity"
                 ? "Antigravity CLI (agy) не установлен. Нужен отдельный CLI, а не десктопный Antigravity или IDE."
                 : `${agent.label} CLI не установлен.`
-              : `Войдите в ${agent.label}, затем нажмите «Проверить».`}
+              : `Войдите в ${agent.label}${activeAccountName}, затем нажмите «Проверить».`}
         </span>
         {!canRun && (
           <span>
@@ -89,7 +92,9 @@ export function CliAgentBar({
           type="button"
           className="btn-secondary"
           disabled={busy !== null}
-          onClick={() => void run("login", () => client.loginCliAgent(agent.id))}
+          onClick={() =>
+            void run("login", () => client.loginCliAgent(agent.id, agent.active_account_id))
+          }
         >
           <LogIn size={14} />
           <span>Войти</span>

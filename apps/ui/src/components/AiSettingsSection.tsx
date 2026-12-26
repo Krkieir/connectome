@@ -6,9 +6,11 @@ import type {
   AiProviderKind,
   AiProviderProfile,
   CliAgentsConfig,
+  CliAgentsView,
   EmbeddingStatus,
 } from "../api/types";
 import { modelId, modelOf } from "./agents";
+import { CliAgentsSettingsSection } from "./CliAgentsSettingsSection";
 import { Menu, MenuItem } from "./Menu";
 import { Select } from "./Select";
 
@@ -78,9 +80,13 @@ const EFFORT_OPTIONS = [
 
 export function AiSettingsSection({
   client,
+  cliView,
+  onRefreshCli,
   onSaved,
 }: {
   client: ApiClient;
+  cliView: CliAgentsView | null;
+  onRefreshCli: () => Promise<void>;
   onSaved: (config: AiConfig) => void;
 }) {
   const [config, setConfig] = useState<AiConfig | null>(null);
@@ -154,6 +160,13 @@ export function AiSettingsSection({
     }));
   const updateRoles = (patch: Partial<AiConfig["roles"]>) =>
     update((prev) => ({ ...prev, roles: { ...prev.roles, ...patch } }));
+  const saveNow = (change: (prev: AiConfig) => AiConfig): Promise<void> => {
+    const base = unsaved.current ?? config;
+    const next = change(base);
+    setConfig(next);
+    unsaved.current = next;
+    return flush();
+  };
 
   const add = (kind: AiProviderKind, name: string, base_url: string) => {
     const id = `prof_${Date.now().toString(36)}`;
@@ -423,6 +436,11 @@ export function AiSettingsSection({
             ...prev,
             cli_agents: { ...DEFAULT_CLI_CONFIG, ...(prev.cli_agents ?? {}), ...patch },
           }));
+        const saveCliNow = (patch: Partial<CliAgentsConfig>) =>
+          saveNow((prev) => ({
+            ...prev,
+            cli_agents: { ...DEFAULT_CLI_CONFIG, ...(prev.cli_agents ?? {}), ...patch },
+          }));
         const numChange = (
           key: keyof CliAgentsConfig,
           raw: string,
@@ -434,17 +452,34 @@ export function AiSettingsSection({
           updateCli({ [key]: Math.min(max, Math.max(min, Math.round(n))) } as Partial<CliAgentsConfig>);
         };
         return (
-          <section className="ct-setting">
-            <div className="ct-setting-head">
-              <h3>Расширенные настройки CLI-агентов</h3>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => update((prev) => ({ ...prev, cli_agents: { ...DEFAULT_CLI_CONFIG } }))}
-              >
-                <span>Сбросить</span>
-              </button>
-            </div>
+          <>
+            <CliAgentsSettingsSection
+              client={client}
+              cliConfig={cli}
+              cliView={cliView}
+              onRefreshCli={onRefreshCli}
+              onSaveCliPatch={saveCliNow}
+            />
+            <section className="ct-setting">
+              <div className="ct-setting-head">
+                <h3>Расширенные настройки CLI-агентов</h3>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    update((prev) => ({
+                      ...prev,
+                      cli_agents: {
+                        ...DEFAULT_CLI_CONFIG,
+                        accounts: prev.cli_agents?.accounts,
+                        active_accounts: prev.cli_agents?.active_accounts,
+                      },
+                    }))
+                  }
+                >
+                  <span>Сбросить</span>
+                </button>
+              </div>
             <p>
               Действуют для локальных CLI (Antigravity, Codex, Claude Code, OpenCode) и сохраняются в{" "}
               <code>ai_config.json</code>.
@@ -627,6 +662,7 @@ export function AiSettingsSection({
               </label>
             </div>
           </section>
+          </>
         );
       })()}
     </>

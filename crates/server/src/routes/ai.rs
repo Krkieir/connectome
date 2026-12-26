@@ -164,7 +164,8 @@ fn require_auth_for_cli(
 /// Installing and signing in need the computer itself, so only the desktop app offers them.
 pub async fn get_cli_agents(State(state): State<AppState>) -> ApiResult<CliAgentsView> {
     require_auth_for_cli(&state)?;
-    Ok(Json(list_cli_agents(false).await))
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    Ok(Json(list_cli_agents(&cache_dir, false).await))
 }
 
 pub async fn cli_agent_chat_sse(

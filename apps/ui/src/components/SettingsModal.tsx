@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { AiConfig, AppConfig, ChatDocument } from "../api/types";
+import type { AiConfig, AppConfig, ChatDocument, CliAgentsView } from "../api/types";
 import type { ThemeMode } from "../utils/palette";
 import { AiSettingsSection } from "./AiSettingsSection";
 import { McpGatewaySection } from "./McpGatewaySection";
@@ -29,6 +29,7 @@ const TABS: { id: SettingsTab; label: string; icon: typeof Plug }[] = [
 export function SettingsModal({
   config,
   client,
+  cliView,
   theme,
   canClose,
   initialTab,
@@ -37,9 +38,11 @@ export function SettingsModal({
   onConfigUpdated,
   onFixtureImported,
   onAiConfigSaved,
+  onRefreshCli,
 }: {
   config: AppConfig | null;
   client: ApiClient;
+  cliView: CliAgentsView | null;
   theme: ThemeMode;
   canClose: boolean;
   initialTab: SettingsTab;
@@ -48,6 +51,7 @@ export function SettingsModal({
   onConfigUpdated: (cfg: AppConfig) => void;
   onFixtureImported: (doc: ChatDocument) => void;
   onAiConfigSaved: (config: AiConfig) => void;
+  onRefreshCli: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [busy, setBusy] = useState(false);
@@ -202,7 +206,14 @@ export function SettingsModal({
               </>
             )}
 
-            {tab === "ai" && <AiSettingsSection client={client} onSaved={onAiConfigSaved} />}
+            {tab === "ai" && (
+              <AiSettingsSection
+                client={client}
+                cliView={cliView}
+                onRefreshCli={onRefreshCli}
+                onSaved={onAiConfigSaved}
+              />
+            )}
             {tab === "mcp" && <McpGatewaySection client={client} config={config} />}
 
             {tab === "service" && (
