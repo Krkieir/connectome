@@ -436,7 +436,10 @@ export class TauriApiClient implements ApiClient {
       .split("/")
       .map((seg) => encodeURIComponent(seg))
       .join("/");
-    if (typeof navigator !== "undefined" && navigator.userAgent.includes("Windows")) {
+    if (
+      typeof navigator !== "undefined" &&
+      (navigator.userAgent.includes("Windows") || navigator.userAgent.includes("Android"))
+    ) {
       return `http://archive-media.localhost/${encoded}`;
     }
     return `archive-media://localhost/${encoded}`;
@@ -459,7 +462,9 @@ export class TauriApiClient implements ApiClient {
     return invoke<void>("open_gemini_login", { accountId: accountId ?? null });
   }
 
-  readonly hasGeminiPane = true;
+  readonly hasGeminiPane =
+    typeof navigator === "undefined" ||
+    !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   geminiOpen(
     request: GeminiPaneRequest,

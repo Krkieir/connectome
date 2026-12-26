@@ -287,9 +287,9 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 56px;
+  height: calc(56px + env(safe-area-inset-top));
   flex-shrink: 0;
-  padding: 0 12px 0 20px;
+  padding: env(safe-area-inset-top) 12px 0 20px;
 }
 
 /* На главной шапка лежит поверх нейронной сети */
@@ -307,7 +307,7 @@ textarea:focus-visible {
 .gem-topbar-overlay + .gem-error-toast,
 .gem-topbar-overlay + .gem-inline-notice,
 .gem-topbar-overlay + .gem-sync-toast {
-  margin-top: 56px;
+  margin-top: calc(56px + env(safe-area-inset-top));
 }
 
 .gem-topbar-left,
@@ -393,7 +393,7 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 28px 20px 12px;
+  padding: 28px 20px calc(12px + env(safe-area-inset-bottom));
   background: linear-gradient(to bottom, transparent, var(--gem-sys-color--surface) 42%);
   pointer-events: none;
 }
@@ -921,6 +921,8 @@ button.gem-hm-cell:hover {
     position: fixed;
     inset: 0 auto 0 0;
     width: min(300px, 86vw);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
     overscroll-behavior: contain;
     z-index: 60;
     transform: translateX(-100%);
@@ -937,7 +939,7 @@ button.gem-hm-cell:hover {
   }
 
   .gem-topbar {
-    padding-inline: 8px;
+    padding-inline: calc(8px + env(safe-area-inset-left)) calc(8px + env(safe-area-inset-right));
   }
 
   .gem-icon-btn.mobile-only {
@@ -957,7 +959,7 @@ button.gem-hm-cell:hover {
   }
 
   .gem-bottom-fade {
-    padding: 20px 10px 8px;
+    padding: 20px 10px calc(8px + env(safe-area-inset-bottom));
   }
 
   .ct-gemini-pane {
