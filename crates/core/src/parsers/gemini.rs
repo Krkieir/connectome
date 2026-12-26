@@ -1063,6 +1063,9 @@ fn guess_mime_from_filename(filename: &str, url: &str) -> String {
     if url.contains("=m140") || url.contains("=m139") || url.contains("=m141") {
         return "audio/mp4".to_string();
     }
+    if url.contains("=m18") || url.contains("=m22") || url.contains("=m37") {
+        return "video/mp4".to_string();
+    }
 
     if url.starts_with("https://lh3.googleusercontent.com/")
         || url.starts_with("https://lh4.googleusercontent.com/")
@@ -1121,6 +1124,19 @@ fn collect_gemini_media_attachments_with_parent(
                         });
                     let mime_type =
                         explicit_mime.unwrap_or_else(|| guess_mime_from_filename(&filename, url));
+                    if mime_type == "application/protobuf"
+                        || mime_type == "application/x-protobuf"
+                        || filename.ends_with(".pb")
+                    {
+                        return;
+                    }
+                    // Skip duplicate signed URLs for the same generated `watermarked_img_*`
+                    // (Gemini often repeats the same generated image in both `cand[12][2]` and `cand[12][7]`).
+                    if filename.starts_with("watermarked_img_")
+                        && out.iter().any(|existing| existing.filename == filename)
+                    {
+                        return;
+                    }
                     out.push(AttachmentRef {
                         id: format!("{id_prefix}_{idx}"),
                         sha256: String::new(),
@@ -1213,6 +1229,26 @@ fn scan_value_for_html_widgets(
         Value::Array(arr) => {
             // Live Gemini cand[30][0] shape:
             // [widget_id ("...html"), null, title, ..., filename ("ege_inf_cards.html"), ..., [null, 1, "<!DOCTYPE html>..."]]
+            // Prefer descending into child arrays that carry the HTML so we capture the record's own id/title.
+            let child_has_html = arr
+                .iter()
+                .any(|c| c.as_array().is_some_and(|sub| find_html_document_string(sub).is_some()));
+            let has_record_id = arr.first().is_some_and(|v| v.is_string());
+            if !has_record_id && child_has_html {
+                for child in arr {
+                    if child.is_array() || child.is_object() {
+                        scan_value_for_html_widgets(
+                            child,
+                            turn_idx,
+                            c_idx,
+                            widgets,
+                            pending_widgets,
+                            seen_sha,
+                        );
+                    }
+                }
+                return;
+            }
             if let Some(html) = find_html_document_string(arr) {
                 let sha = hex::encode(Sha256::digest(html.as_bytes()));
                 if seen_sha.insert(sha.clone()) {
@@ -1296,16 +1332,47 @@ fn extract_html_title(html: &str) -> Option<String> {
     }
 }
 
+fn unwrap_html_code_fence(s: &str) -> Option<String> {
+    let trimmed = s.trim();
+    if looks_like_html_document(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let after_open = trimmed
+        .strip_prefix("```html")
+        .or_else(|| trimmed.strip_prefix("```HTML"))
+        .or_else(|| trimmed.strip_prefix("```htm"))
+        .or_else(|| trimmed.strip_prefix("```"))?;
+    let body = after_open.trim_start_matches([' ', '\t']);
+    let body = body
+        .strip_prefix("\r\n")
+        .or_else(|| body.strip_prefix('\n'))
+        .unwrap_or(body);
+    let inner = body
+        .trim_end()
+        .strip_suffix("```")
+        .unwrap_or(body)
+        .trim();
+    if looks_like_html_document(inner) {
+        Some(inner.to_string())
+    } else {
+        None
+    }
+}
+
 fn find_html_document_string(arr: &[Value]) -> Option<String> {
     for item in arr {
         match item {
-            Value::String(s) if looks_like_html_document(s) => return Some(s.clone()),
+            Value::String(s) => {
+                if let Some(html) = unwrap_html_code_fence(s) {
+                    return Some(html);
+                }
+            }
             Value::Array(sub) => {
                 for sub_item in sub {
                     if let Some(s) = sub_item.as_str()
-                        && looks_like_html_document(s)
+                        && let Some(html) = unwrap_html_code_fence(s)
                     {
-                        return Some(s.to_string());
+                        return Some(html);
                     }
                 }
             }
@@ -1531,6 +1598,9 @@ fn clean_gemini_internal_markers(md: &str) -> String {
     let mut kept = Vec::new();
     for line in md.lines() {
         let trimmed = line.trim();
+        if trimmed.starts_with("[file-tag:") && trimmed.ends_with(']') {
+            continue;
+        }
         let rest = trimmed
             .strip_prefix("http://googleusercontent.com/")
             .or_else(|| trimmed.strip_prefix("https://googleusercontent.com/"));
@@ -1929,7 +1999,10 @@ fn extract_deep_research_report(
         .and_then(Value::as_str)
         .filter(|s| s.trim().len() >= 200)?;
 
-    // Ensure it really is a prose/markdown report (not raw HTML Canvas app)
+    // Ensure it really is a prose/markdown report (not raw or fenced HTML Canvas app)
+    if unwrap_html_code_fence(report_md).is_some() {
+        return None;
+    }
     let lower_start = report_md.trim_start().to_ascii_lowercase();
     if lower_start.starts_with("<!doctype html") || lower_start.starts_with("<html") {
         return None;
@@ -2026,6 +2099,560 @@ fn collect_report_sources(
         }
         _ => {}
     }
+}
+
+/// Links `image_generation_content/<id>` tags in `cand[12][7]` to their generated image URLs
+/// so `<Image src="image_generation_content/..." />` renders inline instead of leaking raw tags.
+fn collect_generated_image_entries(
+    cand: &[Value],
+    out: &mut Vec<AttachmentRef>,
+    seen_urls: &mut HashSet<String>,
+) {
+    let Some(slot12) = cand.get(12).and_then(Value::as_array) else {
+        return;
+    };
+    let Some(gen_slot) = slot12.get(7) else {
+        return;
+    };
+    let mut entries = Vec::new();
+    scan_generated_images(gen_slot, &mut entries);
+    for (tag_id, url, filename, mime) in entries {
+        let norm = crate::sync::normalize_full_size_media_url(&url);
+        if seen_urls.insert(norm) {
+            out.push(AttachmentRef {
+                id: tag_id,
+                sha256: String::new(),
+                filename,
+                mime_type: mime,
+                size_bytes: 0,
+                relative_path: url,
+            });
+        }
+    }
+}
+
+fn scan_generated_images(val: &Value, out: &mut Vec<(String, String, String, String)>) {
+    match val {
+        Value::Array(arr) => {
+            let tag = arr.get(1).and_then(Value::as_array).and_then(|a| {
+                a.first()
+                    .and_then(Value::as_str)
+                    .and_then(|s| s.strip_prefix("http://googleusercontent.com/"))
+                    .filter(|s| s.starts_with("image_generation_content/"))
+            });
+            if let Some(tag_id) = tag
+                && let Some(first) = arr.first()
+            {
+                let mut strings = Vec::new();
+                collect_deep_strings(first, &mut strings);
+                if let Some(url) = strings
+                    .iter()
+                    .find(|s| s.starts_with("https://lh") && is_gemini_media_url(s))
+                {
+                    let filename = strings
+                        .iter()
+                        .find(|s| {
+                            !s.starts_with("http")
+                                && !s.starts_with('$')
+                                && (s.ends_with(".jpg")
+                                    || s.ends_with(".jpeg")
+                                    || s.ends_with(".png")
+                                    || s.ends_with(".webp"))
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| "generated.jpg".to_string());
+                    let mime = strings
+                        .iter()
+                        .find(|s| is_valid_mime_type(s) && s.starts_with("image/"))
+                        .cloned()
+                        .unwrap_or_else(|| "image/jpeg".to_string());
+                    out.push((tag_id.to_string(), url.clone(), filename, mime));
+                    return;
+                }
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    scan_generated_images(child, out);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                scan_generated_images(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_deep_strings(val: &Value, out: &mut Vec<String>) {
+    match val {
+        Value::String(s) if !s.trim().is_empty() => out.push(s.trim().to_string()),
+        Value::Array(arr) => {
+            for item in arr {
+                collect_deep_strings(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_deep_strings(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts Canvas / Document immersive entry chips (`cand[12]` field `57`) and links them
+/// to their saved HTML `WidgetRef`.
+fn extract_immersive_cards(cand: &[Value], cand_widgets: &[WidgetRef]) -> Vec<Value> {
+    let mut results = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for (val, _) in find_slot12_field(cand, 57) {
+        let Some(arr) = val.as_array() else {
+            continue;
+        };
+        for item_val in arr {
+            let Some(item) = item_val.as_array() else {
+                continue;
+            };
+            let is_chip = item
+                .first()
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains("immersive_entry_chip/"));
+            if !is_chip {
+                continue;
+            }
+            let Some(id) = item
+                .get(1)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if !seen_ids.insert(id.to_string()) {
+                continue;
+            }
+            let title = item
+                .get(3)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Canvas");
+            let ts = item.get(5).and_then(parse_gemini_timestamp);
+            let kind_code = item.get(7).and_then(Value::as_i64).unwrap_or(2);
+            let kind = match kind_code {
+                26 => "document",
+                _ => "code",
+            };
+            let widget_id = cand_widgets
+                .iter()
+                .find(|w| w.id == id || w.title.as_deref() == Some(title))
+                .map(|w| w.id.clone());
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".to_string(), Value::String(id.to_string()));
+            obj.insert("title".to_string(), Value::String(title.to_string()));
+            obj.insert("kind".to_string(), Value::String(kind.to_string()));
+            if let Some(t) = ts {
+                obj.insert("timestamp".to_string(), Value::String(t.to_rfc3339()));
+            }
+            if let Some(wid) = widget_id {
+                obj.insert("widget_id".to_string(), Value::String(wid));
+            }
+            results.push(Value::Object(obj));
+        }
+    }
+    results
+}
+
+/// Extracts YouTube video cards from `cand[12][4]`.
+fn extract_youtube_videos(cand: &[Value]) -> Vec<Value> {
+    let mut results = Vec::new();
+    let Some(slot12) = cand.get(12).and_then(Value::as_array) else {
+        return results;
+    };
+    let Some(yt_slot) = slot12.get(4) else {
+        return results;
+    };
+    let mut seen_ids = HashSet::new();
+    scan_youtube_videos(yt_slot, &mut results, &mut seen_ids);
+    results
+}
+
+fn scan_youtube_videos(val: &Value, out: &mut Vec<Value>, seen_ids: &mut HashSet<String>) {
+    match val {
+        Value::Array(arr) => {
+            if let (Some(title), Some(vid), Some(url)) = (
+                arr.first().and_then(Value::as_str).filter(|s| !s.trim().is_empty()),
+                arr.get(1).and_then(Value::as_str).filter(|s| s.len() >= 6 && s.len() <= 20),
+                arr.get(2)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.contains("youtube.com/watch") || s.contains("youtu.be/")),
+            ) && seen_ids.insert(vid.to_string())
+            {
+                let channel = arr
+                    .get(3)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let avatar = arr
+                    .get(4)
+                    .and_then(Value::as_str)
+                    .map(|s| if s.starts_with("//") { format!("https:{s}") } else { s.to_string() })
+                    .filter(|s| s.starts_with("https://"));
+                let snippet = arr
+                    .get(5)
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .map(|s| s.replace("<b>", "").replace("</b>", "").trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let views = arr.get(7).and_then(Value::as_u64);
+                let likes = arr.get(8).and_then(Value::as_u64);
+                let duration_iso = arr
+                    .get(9)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("PT"));
+                let published = arr
+                    .get(10)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.len() >= 8);
+                let thumb = arr
+                    .get(12)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("https://"));
+                let mut obj = serde_json::Map::new();
+                obj.insert("video_id".to_string(), Value::String(vid.to_string()));
+                obj.insert("title".to_string(), Value::String(title.trim().to_string()));
+                obj.insert("url".to_string(), Value::String(url.to_string()));
+                if let Some(c) = channel {
+                    obj.insert("channel".to_string(), Value::String(c.to_string()));
+                }
+                if let Some(a) = avatar {
+                    obj.insert("avatar_url".to_string(), Value::String(a));
+                }
+                if let Some(sn) = snippet {
+                    obj.insert("snippet".to_string(), Value::String(sn));
+                }
+                if let Some(v) = views {
+                    obj.insert("views".to_string(), json!(v));
+                }
+                if let Some(l) = likes {
+                    obj.insert("likes".to_string(), json!(l));
+                }
+                if let Some(d) = duration_iso {
+                    obj.insert("duration_iso".to_string(), Value::String(d.to_string()));
+                }
+                if let Some(p) = published {
+                    obj.insert("published_date".to_string(), Value::String(p.to_string()));
+                }
+                if let Some(t) = thumb {
+                    obj.insert("thumbnail_url".to_string(), Value::String(t.to_string()));
+                }
+                out.push(Value::Object(obj));
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    scan_youtube_videos(child, out, seen_ids);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                scan_youtube_videos(v, out, seen_ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts Google Maps places and routes from `cand[12][3]`.
+fn extract_maps_data(cand: &[Value]) -> (Vec<Value>, Option<Value>) {
+    let mut places = Vec::new();
+    let mut route: Option<Value> = None;
+    let Some(slot12) = cand.get(12).and_then(Value::as_array) else {
+        return (places, route);
+    };
+    let Some(maps_slot) = slot12.get(3).and_then(Value::as_array) else {
+        return (places, route);
+    };
+    let mut seen_places = HashSet::new();
+    for item in maps_slot {
+        // Route card: item[1][1] is https://www.google.com/maps/dir/...
+        if route.is_none()
+            && let Some(item_arr) = item.as_array()
+            && let Some(dir_url) = item_arr
+                .get(1)
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(1))
+                .and_then(Value::as_str)
+                .filter(|s| s.contains("google.com/maps/dir/"))
+        {
+            let title = item_arr
+                .get(2)
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(2))
+                .and_then(Value::as_str)
+                .unwrap_or("Маршрут в Google Картах");
+            let summary = item_arr
+                .get(1)
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(1))
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(Value::as_str);
+            let mut r_obj = serde_json::Map::new();
+            r_obj.insert("title".to_string(), Value::String(title.to_string()));
+            r_obj.insert("url".to_string(), Value::String(dir_url.to_string()));
+            if let Some(s) = summary {
+                r_obj.insert("summary".to_string(), Value::String(s.to_string()));
+            }
+            route = Some(Value::Object(r_obj));
+        }
+        scan_maps_places(item, &mut places, &mut seen_places);
+    }
+    (places, route)
+}
+
+fn scan_maps_places(val: &Value, out: &mut Vec<Value>, seen: &mut HashSet<String>) {
+    match val {
+        Value::Array(arr) => {
+            if let Some(pid) = arr
+                .first()
+                .and_then(Value::as_str)
+                .filter(|s| s.starts_with("places/"))
+                && seen.insert(pid.to_string())
+            {
+                let phone = arr.get(6).and_then(Value::as_str);
+                let address = arr.get(8).and_then(Value::as_str);
+                let lat_lng = arr.get(11).and_then(Value::as_array);
+                let lat = lat_lng.and_then(|a| a.first()).and_then(Value::as_f64);
+                let lng = lat_lng.and_then(|a| a.get(1)).and_then(Value::as_f64);
+                let rating = arr.get(13).and_then(Value::as_f64);
+                let maps_url = arr
+                    .get(14)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("https://"));
+                let website = arr
+                    .get(15)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("http"));
+                let hours = arr
+                    .get(20)
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.get(2))
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str);
+                let review_count = arr.get(27).and_then(Value::as_u64);
+                let name = arr
+                    .get(30)
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or("Место");
+                let category = arr
+                    .get(31)
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str);
+                let mut p_obj = serde_json::Map::new();
+                p_obj.insert("place_id".to_string(), Value::String(pid.to_string()));
+                p_obj.insert("name".to_string(), Value::String(name.to_string()));
+                if let Some(c) = category {
+                    p_obj.insert("category".to_string(), Value::String(c.to_string()));
+                }
+                if let Some(a) = address {
+                    p_obj.insert("address".to_string(), Value::String(a.to_string()));
+                }
+                if let Some(ph) = phone {
+                    p_obj.insert("phone".to_string(), Value::String(ph.to_string()));
+                }
+                if let Some(r) = rating {
+                    p_obj.insert("rating".to_string(), json!(r));
+                }
+                if let Some(rc) = review_count {
+                    p_obj.insert("review_count".to_string(), json!(rc));
+                }
+                if let Some(h) = hours {
+                    p_obj.insert("hours".to_string(), Value::String(h.to_string()));
+                }
+                if let Some(w) = website {
+                    p_obj.insert("website".to_string(), Value::String(w.to_string()));
+                }
+                if let Some(u) = maps_url {
+                    p_obj.insert("maps_url".to_string(), Value::String(u.to_string()));
+                }
+                if let (Some(la), Some(ln)) = (lat, lng) {
+                    p_obj.insert("lat".to_string(), json!(la));
+                    p_obj.insert("lng".to_string(), json!(ln));
+                }
+                out.push(Value::Object(p_obj));
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    scan_maps_places(child, out, seen);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                scan_maps_places(v, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts Google Drive Docs / Sheets / Slides cards from `cand[12]` field `59`.
+fn extract_drive_files(cand: &[Value]) -> Vec<Value> {
+    let mut results = Vec::new();
+    let mut seen_keys = HashSet::new();
+    for (val, _) in find_slot12_field(cand, 59) {
+        let Some(arr) = val.as_array() else {
+            continue;
+        };
+        // Real `hNvQHb` wraps item lists inside an outer array of groups (`[[[tag, null, meta], ...]]`).
+        let mut flat_items: Vec<&Value> = Vec::new();
+        for entry in arr {
+            if let Some(entry_arr) = entry.as_array()
+                && entry_arr.first().is_some_and(Value::is_array)
+            {
+                flat_items.extend(entry_arr.iter());
+            } else {
+                flat_items.push(entry);
+            }
+        }
+        for item_val in flat_items {
+            let Some(item) = item_val.as_array() else {
+                continue;
+            };
+            let tag = item.first().and_then(Value::as_str).unwrap_or("");
+            let Some(meta) = item.get(2).and_then(Value::as_array) else {
+                continue;
+            };
+            let Some(title) = meta
+                .get(2)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let Some(url) = meta
+                .get(3)
+                .and_then(Value::as_str)
+                .filter(|s| s.starts_with("https://"))
+            else {
+                continue;
+            };
+            let dedup_key = if !tag.is_empty() {
+                tag.to_string()
+            } else {
+                url.to_string()
+            };
+            if !seen_keys.insert(dedup_key) {
+                continue;
+            }
+            let mime = meta
+                .get(11)
+                .and_then(Value::as_str)
+                .filter(|s| is_valid_mime_type(s))
+                .unwrap_or("application/vnd.google-apps.file");
+            let kind = if mime.contains("spreadsheet") {
+                "spreadsheet"
+            } else if mime.contains("document") {
+                "document"
+            } else if mime.contains("presentation") {
+                "presentation"
+            } else {
+                "file"
+            };
+            let mut obj = serde_json::Map::new();
+            obj.insert("title".to_string(), Value::String(title.to_string()));
+            obj.insert("url".to_string(), Value::String(url.to_string()));
+            obj.insert("mime_type".to_string(), Value::String(mime.to_string()));
+            obj.insert("kind".to_string(), Value::String(kind.to_string()));
+            if !tag.is_empty() {
+                obj.insert("tag".to_string(), Value::String(tag.to_string()));
+            }
+            results.push(Value::Object(obj));
+        }
+    }
+    results
+}
+
+/// Extracts generated music (`generated_music_content/`) and generated video
+/// (`generated_video_content/`) structured player descriptors from candidate attachments.
+fn extract_generated_media_cards(
+    raw_content_md: &str,
+    attachments: &[AttachmentRef],
+    audio_overview_att_ids: &HashSet<String>,
+) -> (Vec<Value>, Vec<Value>) {
+    let has_music_marker = raw_content_md.contains("generated_music_content/");
+    let has_video_marker = raw_content_md.contains("generated_video_content/");
+
+    let mut music = Vec::new();
+    let mut videos = Vec::new();
+
+    for att in attachments {
+        if audio_overview_att_ids.contains(&att.id) {
+            continue;
+        }
+        let mime = att.mime_type.to_ascii_lowercase();
+        let lower_name = att.filename.to_ascii_lowercase();
+        let is_audio = mime.starts_with("audio/")
+            || lower_name.ends_with(".mp3")
+            || lower_name.ends_with(".m4a")
+            || lower_name.ends_with(".wav")
+            || lower_name.ends_with(".ogg")
+            || lower_name.ends_with(".opus")
+            || lower_name.ends_with(".flac");
+        let is_video = mime.starts_with("video/")
+            || lower_name.ends_with(".mp4")
+            || lower_name.ends_with(".webm");
+
+        if is_audio && (has_music_marker || lower_name.contains("music") || lower_name.contains("track")) {
+            let title = att
+                .filename
+                .rsplit_once('.')
+                .map(|(stem, _)| stem.replace('_', " "))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Сгенерированный трек".to_string());
+            music.push(serde_json::json!({
+                "title": title,
+                "subtitle": "Аудио, сгенерированное Gemini",
+                "filename": att.filename,
+                "mime_type": att.mime_type,
+                "attachment_id": att.id,
+                "download_url": if att.relative_path.starts_with("http") { Value::String(att.relative_path.clone()) } else { Value::Null },
+            }));
+        } else if is_video && (has_video_marker || mime.starts_with("video/")) {
+            let title = att
+                .filename
+                .rsplit_once('.')
+                .map(|(stem, _)| stem.replace('_', " "))
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Сгенерированное видео".to_string());
+            videos.push(serde_json::json!({
+                "title": title,
+                "filename": att.filename,
+                "mime_type": att.mime_type,
+                "attachment_id": att.id,
+                "download_url": if att.relative_path.starts_with("http") { Value::String(att.relative_path.clone()) } else { Value::Null },
+            }));
+        }
+    }
+
+    (music, videos)
 }
 
 #[allow(clippy::type_complexity)]
@@ -2155,22 +2782,64 @@ fn parse_assistant_block(
         let is_dr_report = deep_research_report.is_some();
         if let Some(report) = deep_research_report {
             extra_meta.insert("deep_research_report".to_string(), report);
+        } else {
+            let immersive_cards = extract_immersive_cards(cand, &cand_widgets);
+            if !immersive_cards.is_empty() {
+                extra_meta.insert("immersive_cards".to_string(), Value::Array(immersive_cards));
+            }
+        }
+
+        let youtube_videos = extract_youtube_videos(cand);
+        if !youtube_videos.is_empty() {
+            extra_meta.insert("youtube_videos".to_string(), Value::Array(youtube_videos));
+        }
+
+        let (maps_places, maps_route) = extract_maps_data(cand);
+        if !maps_places.is_empty() {
+            extra_meta.insert("maps_places".to_string(), Value::Array(maps_places));
+        }
+        if let Some(route) = maps_route {
+            extra_meta.insert("maps_route".to_string(), route);
+        }
+
+        let drive_files = extract_drive_files(cand);
+        let has_drive_files = !drive_files.is_empty();
+        if has_drive_files {
+            extra_meta.insert("drive_files".to_string(), Value::Array(drive_files));
         }
 
         if !is_dr_report && extra_meta.get("audio_overviews").is_none() {
+            // Link generated images (`cand[12][7]`) BEFORE generic attachment scan
+            collect_generated_image_entries(cand, &mut cand_attachments, &mut seen_urls);
+
             if let Some(media_slot) = cand.get(12) {
                 collect_image_agent_entries(media_slot, &mut cand_attachments, &mut seen_urls);
-                collect_gemini_media_attachments(
-                    media_slot,
-                    &id_prefix,
-                    &mut cand_attachments,
-                    &mut seen_urls,
-                );
+                if let Some(entries) = media_slot.as_array() {
+                    for (sub_idx, sub_val) in entries.iter().enumerate() {
+                        // Skip Maps (3), YouTube (4), Drive files (59) — rendered as rich cards
+                        if matches!(sub_idx, 3 | 4 | 59) {
+                            continue;
+                        }
+                        if has_drive_files
+                            && sub_val.as_object().is_some_and(|o| o.contains_key("59"))
+                        {
+                            continue;
+                        }
+                        collect_gemini_media_attachments(
+                            sub_val,
+                            &id_prefix,
+                            &mut cand_attachments,
+                            &mut seen_urls,
+                        );
+                    }
+                }
             }
-            // Also scan other candidate slots (excluding id, prose content, thinking, and slot 12)
+            // Also scan other candidate slots (excluding id, prose content, thinking, slot 12,
+            // and slot 30 which embeds immersive/Canvas history context and cached thumbnails)
             // for assistant-returned documents (PDF, DOCX, CSV, code-execution outputs, etc.).
             for (slot_idx, slot_val) in cand.iter().enumerate() {
                 if slot_idx == 12
+                    || slot_idx == 30
                     || slot_idx == index_map.cand_id_idx
                     || slot_idx == index_map.cand_content_idx
                     || slot_idx == index_map.cand_thinking_idx
@@ -2199,6 +2868,24 @@ fn parse_assistant_block(
                 &mut seen_urls,
                 &cand_widgets,
             );
+        }
+
+        // Extract structured generated music / video players
+        let overview_att_ids: HashSet<String> = extra_meta
+            .get("audio_overviews")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.get("attachment_id").and_then(Value::as_str))
+            .map(ToString::to_string)
+            .collect();
+        let (gen_music, gen_videos) =
+            extract_generated_media_cards(&raw_content_md, &cand_attachments, &overview_att_ids);
+        if !gen_music.is_empty() {
+            extra_meta.insert("generated_music".to_string(), Value::Array(gen_music));
+        }
+        if !gen_videos.is_empty() {
+            extra_meta.insert("generated_videos".to_string(), Value::Array(gen_videos));
         }
 
         candidates.push(ParsedCandidate {

@@ -940,3 +940,261 @@ fn parses_deep_research_report_with_dense_slot12_array() {
     assert_eq!(rep["widget_ids"].as_array().unwrap().len(), 1);
     assert!(doc.nodes["rc_d"].attachments.is_empty());
 }
+
+#[test]
+fn parses_demo_canvas_fenced_html_generated_image_youtube_maps_and_drive_files() {
+    let mut payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_demo", "r_drive"],
+                ["c_demo", "r_ym", "rc_ym"],
+                [["дальше"]],
+                [
+                    [
+                        [
+                            "rc_drive",
+                            ["[Демо] Трекер\n[file-tag: drive-uploaded-file-sheet123]\n[Демо] Записка\n[file-tag: drive-uploaded-file-doc456]"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                {
+                                    "8": [],
+                                    "59": [
+                                        [
+                                            [
+                                                "[file-tag: drive-uploaded-file-sheet123]",
+                                                null,
+                                                [null, 6, "[Демо] Трекер испытаний", "https://docs.google.com/spreadsheets/d/sheet123/edit", null, null, null, null, 4, null, null, "application/vnd.google-apps.spreadsheet"]
+                                            ],
+                                            [
+                                                "[file-tag: drive-uploaded-file-doc456]",
+                                                null,
+                                                [null, 8, "[Демо] Инженерная записка", "https://docs.google.com/document/d/doc456/edit", null, null, null, null, 4, null, null, "application/vnd.google-apps.document"]
+                                            ]
+                                        ]
+                                    ]
+                                }
+                            ]
+                        ]
+                    ],
+                    null, [[1798245943, 0]], "rc_drive"
+                ],
+                [1798245943, 0]
+            ],
+            [
+                ["c_demo", "r_ym"],
+                ["c_demo", "r_canvas", "rc_canvas"],
+                [["youtube и карты"]],
+                [
+                    [
+                        [
+                            "rc_ym",
+                            ["Видео и карта\nhttp://googleusercontent.com/map_content/0"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                null, null, null,
+                                [
+                                    [
+                                        null,
+                                        [
+                                            [[["пр-т Мира"]]],
+                                            "https://www.google.com/maps/dir/Red+Square/Cosmonautics+Museum"
+                                        ],
+                                        ["http://googleusercontent.com/map_content/3", null, "Маршрут до Музея космонавтики"]
+                                    ],
+                                    [
+                                        [
+                                            [
+                                                [null, null, null, [
+                                                    "places/ChIJ123", "ChIJ123", null, null, null, null,
+                                                    "+7 499 750-23-00", null, "пр-т Мира, 111, Москва", null, null,
+                                                    [55.8229932, 37.6398367], null, 4.8,
+                                                    "https://www.google.com/maps/place/123", "http://www.kosmo-museum.ru/",
+                                                    null, null, null, null,
+                                                    [false, null, ["Tue-Sun: 10AM - 7PM"]],
+                                                    null, null, null, null, null, null, 17161, null, null,
+                                                    ["Музей космонавтики"], ["Музей истории космонавтики"]
+                                                ]]
+                                            ]
+                                        ]
+                                    ]
+                                ],
+                                [
+                                    [
+                                        ["http://googleusercontent.com/youtube_content/1", null, "Raptor 3"],
+                                        null, null, null,
+                                        [
+                                            [
+                                                [
+                                                    "Куда делись трубки у Raptor 3?",
+                                                    "TtkxKh2k288",
+                                                    "http://www.youtube.com/watch?v=TtkxKh2k288",
+                                                    "TechGum",
+                                                    "//yt3.googleusercontent.com/avatar=s88",
+                                                    ["У <b>Raptor</b> 3 трубки внутри."],
+                                                    "chan1", 50221, 601, "PT2M29S", "2026-12-22", null,
+                                                    "https://i.ytimg.com/vi/TtkxKh2k288/maxresdefault.jpg"
+                                                ]
+                                            ]
+                                        ]
+                                    ]
+                                ]
+                            ]
+                        ]
+                    ],
+                    null, [[1798245200, 0]], "rc_ym"
+                ],
+                [1798245200, 0]
+            ],
+            [
+                ["c_demo", "r_canvas"],
+                ["c_demo", null, null],
+                [["сделай симулятор"]],
+                [
+                    [
+                        [
+                            "rc_canvas",
+                            ["Вот симулятор\n\nhttp://googleusercontent.com/immersive_entry_chip/0\n\n<Image alt=\"Ракета\" src=\"image_generation_content/999\"/>"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                null, null,
+                                {
+                                    "57": [
+                                        [
+                                            ["http://googleusercontent.com/immersive_entry_chip/0"],
+                                            "c_demo_rocket.html", null, "Симулятор ракеты", null, [1798244598, 0], null, 2
+                                        ]
+                                    ],
+                                    "dup": [
+                                        [null, 1, "watermarked_img_999.jpg", "https://lh3.googleusercontent.com/gg/GEN_IMG_999_ALT_SIG", null, null, null, null, null, null, null, "image/jpeg"]
+                                    ]
+                                },
+                                null, null, null, null,
+                                [
+                                    [
+                                        [
+                                            [[null, 1, "watermarked_img_999.jpg", "https://lh3.googleusercontent.com/gg/GEN_IMG_999", null, null, null, null, null, null, null, "image/jpeg"]],
+                                            ["http://googleusercontent.com/image_generation_content/999"]
+                                        ]
+                                    ]
+                                ]
+                            ],
+                            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                            [
+                                [
+                                    "c_demo_rocket.html", null, "Симулятор ракеты", null,
+                                    "```html\n<!DOCTYPE html><html><head><title>Rocket</title></head><body><canvas id='c'></canvas><script>console.log(1)</script></body></html>\n```",
+                                    [["https://encrypted-tbn0.gstatic.com/images?q=tbn:leaked_from_cand30"]]
+                                ]
+                            ]
+                        ]
+                    ],
+                    null, [[1798244600, 0]], "rc_canvas"
+                ],
+                [1798244600, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    let _ = &mut payload;
+    let now = Utc.timestamp_opt(1798246000, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("demo", Some("Demo"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse demo features");
+
+    let c_node = &doc.nodes["rc_canvas"];
+    assert_eq!(c_node.widgets.len(), 1);
+    assert_eq!(c_node.widgets[0].title.as_deref(), Some("Симулятор ракеты"));
+    assert!(
+        c_node.metadata.get("deep_research_report").is_none(),
+        "fenced HTML Canvas app must not be misclassified as deep_research_report"
+    );
+    let cards = c_node.metadata["immersive_cards"].as_array().expect("immersive_cards");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["kind"], "code");
+    assert_eq!(cards[0]["widget_id"], "c_demo_rocket.html");
+    assert!(c_node.attachments.iter().any(|a| a.id == "image_generation_content/999"));
+    assert_eq!(
+        c_node
+            .attachments
+            .iter()
+            .filter(|a| a.filename == "watermarked_img_999.jpg")
+            .count(),
+        1,
+        "duplicate watermarked_img_* must be deduplicated across cand[12][2] and cand[12][7]"
+    );
+    assert!(
+        !c_node
+            .attachments
+            .iter()
+            .any(|a| a.relative_path.contains("leaked_from_cand30")),
+        "cached history thumbnails inside cand[30] must not leak as attachments"
+    );
+
+    let ym_node = &doc.nodes["rc_ym"];
+    assert_eq!(ym_node.metadata["youtube_videos"].as_array().unwrap().len(), 1);
+    assert_eq!(ym_node.metadata["youtube_videos"][0]["video_id"], "TtkxKh2k288");
+    assert_eq!(ym_node.metadata["youtube_videos"][0]["snippet"], "У Raptor 3 трубки внутри.");
+    assert_eq!(ym_node.metadata["maps_places"].as_array().unwrap().len(), 1);
+    assert_eq!(ym_node.metadata["maps_places"][0]["name"], "Музей космонавтики");
+    assert_eq!(ym_node.metadata["maps_places"][0]["rating"], 4.8);
+    assert_eq!(ym_node.metadata["maps_route"]["title"], "Маршрут до Музея космонавтики");
+
+    let d_node = &doc.nodes["rc_drive"];
+    assert!(!d_node.content_md.contains("[file-tag:"));
+    let files = d_node.metadata["drive_files"].as_array().expect("drive_files");
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["kind"], "spreadsheet");
+    assert_eq!(files[1]["kind"], "document");
+}
+
+#[test]
+fn parses_generated_music_and_video_media() {
+    let payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_media", "r_mv"],
+                ["c_media", ""],
+                [["Сгенерируй музыку и видео"]],
+                [
+                    [
+                        [
+                            "rc_mv",
+                            ["Вот ваш трек и ролик:\nhttp://googleusercontent.com/generated_music_content/1\nhttp://googleusercontent.com/generated_video_content/2"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [
+                                null,
+                                null,
+                                [
+                                    [null, 1, "ambient_orbit_track.mp3", "https://lh3.googleusercontent.com/gg/FAKE_MUSIC_STREAM=m140", null, null, null, null, 2, null, null, "audio/mpeg"],
+                                    [null, 1, "rocket_launch_clip.mp4", "https://lh3.googleusercontent.com/gg/FAKE_VIDEO_STREAM=m22", null, null, null, null, 2, null, null, "video/mp4"]
+                                ]
+                            ]
+                        ]
+                    ],
+                    null, [[1798250000, 0]], "rc_mv"
+                ],
+                [1798250000, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    let now = Utc.timestamp_opt(1798250100, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("media", Some("Media"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse music and video");
+    let node = &doc.nodes["rc_mv"];
+    assert!(!node.content_md.contains("generated_music_content/"));
+    assert!(!node.content_md.contains("generated_video_content/"));
+    let music = node.metadata["generated_music"].as_array().expect("generated_music");
+    let videos = node.metadata["generated_videos"].as_array().expect("generated_videos");
+    assert_eq!(music.len(), 1);
+    assert_eq!(music[0]["filename"], "ambient_orbit_track.mp3");
+    assert_eq!(videos.len(), 1);
+    assert_eq!(videos[0]["filename"], "rocket_launch_clip.mp4");
+}
