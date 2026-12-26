@@ -5,6 +5,8 @@ import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Inbox,
   LocateFixed,
   RefreshCw,
@@ -27,6 +29,7 @@ import { getProviderLabel, getProviderTone } from "../utils/providers";
 import { PROJECT_STATUS_LABELS } from "./ProjectCard";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import { resolveChatAccountLabel } from "../utils/accounts";
+import { fuzzyMatchAny } from "../utils/fuzzy";
 import { Select } from "./Select";
 
 type ColorMode = "provider" | "project" | "kind" | "account" | "recency" | "tag" | "cluster";
@@ -201,8 +204,15 @@ export function GraphView({
   const [repulsion, setRepulsion] = useState(savedSettings.repulsion ?? 12);
   const [colorMode, setColorMode] = useState<ColorMode>(savedSettings.colorMode ?? "provider");
   const [nodeSearch, setNodeSearch] = useState("");
+  const [archiveMatchIds, setArchiveMatchIds] = useState<string[]>([]);
+  const [matchedNodeIds, setMatchedNodeIds] = useState<string[]>([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(-1);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewChatId, setPreviewChatId] = useState<string | null>(null);
+  const searchMatchesRef = useRef<Set<string>>(new Set());
+  const activeSearchMatchRef = useRef<string | null>(null);
+  const hasSearchQueryRef = useRef(false);
+  const [graphVersion, setGraphVersion] = useState(0);
 
   useEffect(() => {
     try {
@@ -600,20 +610,43 @@ export function GraphView({
           labelColor: isLight ? "#1f1f1f" : "#e3e3e3",
         };
         const hovered = hoveredIdRef.current;
+        const searchActive = hasSearchQueryRef.current;
+        const isSearchMatch = searchMatchesRef.current.has(node);
+        const isActiveSearchMatch = activeSearchMatchRef.current === node;
+
         if (hovered && graph.hasNode(hovered)) {
           const dist = hoveredDistancesRef.current.get(node);
           if (dist === 0) {
             res.highlighted = true;
-            res.size = scaledSize * 1.2;
+            res.size = scaledSize * 1.25;
+            res.opacity = 1;
+            res.zIndex = 5;
+            res.depth = "topNodes";
+            res.labelVisibility = "visible";
+          } else if (dist === 1) {
+            res.size = scaledSize * 1.08;
+            res.opacity = 1;
+            res.zIndex = 3;
+            res.depth = "topNodes";
+            if (isSearchMatch) {
+              res.highlighted = true;
+              res.labelVisibility = "visible";
+            }
+          } else if (isActiveSearchMatch) {
+            res.highlighted = true;
+            res.color = tones[0];
+            res.size = scaledSize * 1.45;
+            res.opacity = 1;
+            res.zIndex = 5;
+            res.depth = "topNodes";
+            res.labelVisibility = "visible";
+          } else if (isSearchMatch) {
+            res.highlighted = true;
+            res.size = scaledSize * 1.25;
             res.opacity = 1;
             res.zIndex = 4;
             res.depth = "topNodes";
             res.labelVisibility = "visible";
-          } else if (dist === 1) {
-            res.size = scaledSize * 1.06;
-            res.opacity = 1;
-            res.zIndex = 3;
-            res.depth = "topNodes";
           } else if (dist === 2) {
             res.opacity = 0.82;
             res.zIndex = 2;
@@ -631,6 +664,29 @@ export function GraphView({
             res.zIndex = 0;
             res.depth = "nodes";
           }
+        } else if (searchActive) {
+          if (isActiveSearchMatch) {
+            res.highlighted = true;
+            res.color = tones[0];
+            res.size = scaledSize * 1.45;
+            res.opacity = 1;
+            res.zIndex = 5;
+            res.depth = "topNodes";
+            res.labelVisibility = "visible";
+          } else if (isSearchMatch) {
+            res.highlighted = true;
+            res.size = scaledSize * 1.25;
+            res.opacity = 1;
+            res.zIndex = 4;
+            res.depth = "topNodes";
+            res.labelVisibility = "visible";
+          } else {
+            res.color = "rgb(128, 130, 134)";
+            res.opacity = isLight ? 0.16 : 0.12;
+            res.label = "";
+            res.zIndex = 0;
+            res.depth = "nodes";
+          }
         } else if (selectedChatId && node === selectedChatId) {
           res.highlighted = true;
           res.color = tones[0];
@@ -643,6 +699,7 @@ export function GraphView({
       edgeReducer: (edge, data) => {
         const res = { ...data };
         const hovered = hoveredIdRef.current;
+        const searchActive = hasSearchQueryRef.current;
         if (hovered && graph.hasNode(hovered)) {
           const srcDist = hoveredDistancesRef.current.get(graph.source(edge));
           const tgtDist = hoveredDistancesRef.current.get(graph.target(edge));
@@ -671,6 +728,21 @@ export function GraphView({
           } else {
             res.color = "rgb(128, 130, 134)";
             res.opacity = 0.05;
+            res.zIndex = 0;
+            res.depth = "edges";
+          }
+        } else if (searchActive) {
+          const srcMatch = searchMatchesRef.current.has(graph.source(edge));
+          const tgtMatch = searchMatchesRef.current.has(graph.target(edge));
+          if (srcMatch && tgtMatch) {
+            res.color = tones[0];
+            res.size = (data.size ?? 1) * 1.5;
+            res.opacity = 0.9;
+            res.zIndex = 3;
+            res.depth = "topEdges";
+          } else {
+            res.color = "rgb(128, 130, 134)";
+            res.opacity = 0.04;
             res.zIndex = 0;
             res.depth = "edges";
           }
@@ -871,6 +943,7 @@ export function GraphView({
     }
 
     sigmaRef.current = renderer;
+    setGraphVersion((v) => v + 1);
 
     return () => {
       if (physicsRaf !== null) {
@@ -909,30 +982,191 @@ export function GraphView({
     theme,
   ]);
 
-  const handleFocusNodeSearch = () => {
-    const q = nodeSearch.trim().toLowerCase();
+  const showsProjects = viewMode === "projects" && !narrowed && !expandedProjectId && !inboxOnly;
+
+  // Query backend archive search (FTS5 + fuzzy over titles, notes, tags, and messages)
+  // so chats matching inside message content or with typos are also highlighted on the graph.
+  useEffect(() => {
+    const q = nodeSearch.trim();
+    if (!q || showsProjects) {
+      setArchiveMatchIds([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      client
+        .searchArchive({
+          query: q,
+          provider: filter.provider || null,
+          account_id: filter.account || null,
+          tags: filter.tag ? [filter.tag] : [],
+          date_from: null,
+          only_active_branch: false,
+          include_thinking: true,
+          limit: 200,
+          offset: 0,
+        })
+        .then((hits) => {
+          if (cancelled) return;
+          const seen = new Set<string>();
+          const ids: string[] = [];
+          for (const h of hits) {
+            if (!seen.has(h.chat_id)) {
+              seen.add(h.chat_id);
+              ids.push(h.chat_id);
+            }
+          }
+          setArchiveMatchIds(ids);
+        })
+        .catch(() => {
+          if (!cancelled) setArchiveMatchIds([]);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [client, nodeSearch, showsProjects, filter.provider, filter.account, filter.tag]);
+
+  // Recompute highlighted node matches whenever query, archive hits, or graph instance changes.
+  useEffect(() => {
+    const q = nodeSearch.trim();
     const graph = graphRef.current;
     const sigma = sigmaRef.current;
-    if (!q || !graph || !sigma) return;
+    hasSearchQueryRef.current = Boolean(q);
 
-    let matchId: string | null = null;
+    if (!q || !graph) {
+      searchMatchesRef.current = new Set();
+      activeSearchMatchRef.current = null;
+      setMatchedNodeIds([]);
+      setActiveMatchIdx(-1);
+      sigma?.refresh();
+      return;
+    }
+
+    const scored: Array<{ id: string; score: number }> = [];
+    const seen = new Set<string>();
+
     graph.forEachNode((id, attrs) => {
-      if (matchId) return;
-      const label = String(attrs.label ?? "").toLowerCase();
-      if (label.includes(q)) {
-        matchId = id;
+      const raw = attrs.raw as GraphNode | undefined;
+      const rawProject = attrs.rawProject as ProjectNode | undefined;
+      const fields: Array<string | null | undefined> = [String(attrs.label ?? "")];
+      if (raw) {
+        fields.push(
+          raw.custom_title,
+          raw.title,
+          raw.cluster_label,
+          raw.provider,
+          raw.account_label,
+          ...raw.tags,
+        );
+      } else if (rawProject) {
+        fields.push(rawProject.name, rawProject.summary);
+      }
+      const score = fuzzyMatchAny(fields, q);
+      if (score > 0) {
+        scored.push({ id, score });
+        seen.add(id);
       }
     });
 
-    if (matchId) {
-      const pos = sigma.getNodeDisplayData(matchId);
-      if (pos) {
-        void sigma.getCamera().animate(
-          { x: pos.x, y: pos.y, ratio: 0.35 },
-          { duration: 350 },
-        );
-      }
+    // Append message-content / backend-fuzzy hits that exist on the current graph.
+    if (!showsProjects) {
+      archiveMatchIds.forEach((cid, idx) => {
+        if (seen.has(cid) || !graph.hasNode(cid)) return;
+        seen.add(cid);
+        scored.push({ id: cid, score: Math.max(0.1, 0.5 - idx * 0.001) });
+      });
     }
+
+    scored.sort((a, b) => b.score - a.score);
+    const ids = scored.map((s) => s.id);
+    searchMatchesRef.current = new Set(ids);
+    setMatchedNodeIds(ids);
+    setActiveMatchIdx((prev) => {
+      if (prev >= 0 && prev < ids.length) return prev;
+      return ids.length === 1 ? 0 : -1;
+    });
+    sigma?.refresh();
+  }, [nodeSearch, archiveMatchIds, graphVersion, showsProjects]);
+
+  // Keep activeSearchMatchRef in sync and refresh Sigma highlights when cycling matches.
+  useEffect(() => {
+    activeSearchMatchRef.current =
+      activeMatchIdx >= 0 && activeMatchIdx < matchedNodeIds.length
+        ? matchedNodeIds[activeMatchIdx]
+        : null;
+    sigmaRef.current?.refresh();
+  }, [activeMatchIdx, matchedNodeIds]);
+
+  const animateToMatches = useCallback(
+    (ids: string[], focusIndex: number | null) => {
+      const sigma = sigmaRef.current;
+      if (!sigma || ids.length === 0) return;
+
+      if (focusIndex !== null) {
+        const targetId = ids[focusIndex];
+        const pos = targetId ? sigma.getNodeDisplayData(targetId) : undefined;
+        if (pos) {
+          void sigma.getCamera().animate(
+            { x: pos.x, y: pos.y, ratio: 0.35 },
+            { duration: 350 },
+          );
+        }
+        return;
+      }
+
+      if (ids.length === 1) {
+        const pos = sigma.getNodeDisplayData(ids[0]);
+        if (pos) {
+          void sigma.getCamera().animate(
+            { x: pos.x, y: pos.y, ratio: 0.35 },
+            { duration: 350 },
+          );
+        }
+        return;
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let count = 0;
+      for (const id of ids) {
+        const pos = sigma.getNodeDisplayData(id);
+        if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
+        if (pos.x < minX) minX = pos.x;
+        if (pos.x > maxX) maxX = pos.x;
+        if (pos.y < minY) minY = pos.y;
+        if (pos.y > maxY) maxY = pos.y;
+        count++;
+      }
+      if (count === 0) return;
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const span = Math.max(maxX - minX, maxY - minY);
+      const ratio = Math.max(0.28, Math.min(1.15, span * 1.45 + 0.18));
+      void sigma.getCamera().animate({ x: cx, y: cy, ratio }, { duration: 400 });
+    },
+    [],
+  );
+
+  const handleFocusNodeSearch = (step: 1 | -1 = 1) => {
+    if (!nodeSearch.trim() || matchedNodeIds.length === 0) return;
+    if (matchedNodeIds.length === 1) {
+      setActiveMatchIdx(0);
+      animateToMatches(matchedNodeIds, 0);
+      return;
+    }
+    if (activeMatchIdx === -1) {
+      // First Enter zooms to frame all highlighted matches together.
+      animateToMatches(matchedNodeIds, null);
+      setActiveMatchIdx(0);
+      return;
+    }
+    const nextIdx = (activeMatchIdx + step + matchedNodeIds.length) % matchedNodeIds.length;
+    setActiveMatchIdx(nextIdx);
+    animateToMatches(matchedNodeIds, nextIdx);
   };
 
   const handleResetCamera = () => {
@@ -953,8 +1187,6 @@ export function GraphView({
       setRebuilding(false);
     }
   };
-
-  const showsProjects = viewMode === "projects" && !narrowed && !expandedProjectId && !inboxOnly;
 
   return (
     <div className="gem-graph-stage">
@@ -1036,11 +1268,66 @@ export function GraphView({
               value={nodeSearch}
               placeholder="Показать на графе…"
               aria-label="Показать чат или проект на графе"
-              onChange={(e) => setNodeSearch(e.target.value)}
+              onChange={(e) => {
+                setNodeSearch(e.target.value);
+                setActiveMatchIdx(-1);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleFocusNodeSearch();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleFocusNodeSearch(e.shiftKey ? -1 : 1);
+                } else if (e.key === "Escape" && nodeSearch) {
+                  e.preventDefault();
+                  setNodeSearch("");
+                  setActiveMatchIdx(-1);
+                }
               }}
             />
+            {nodeSearch.trim() !== "" && (
+              <div className="gem-graph-search-controls">
+                <span className="gem-graph-search-count" title="Найденные узлы">
+                  {matchedNodeIds.length > 0
+                    ? activeMatchIdx >= 0
+                      ? `${activeMatchIdx + 1}/${matchedNodeIds.length}`
+                      : `${matchedNodeIds.length}`
+                    : "0"}
+                </span>
+                {matchedNodeIds.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      className="gem-icon-btn-xs"
+                      onClick={() => handleFocusNodeSearch(-1)}
+                      title="Предыдущий результат (Shift+Enter)"
+                      aria-label="Предыдущий результат"
+                    >
+                      <ChevronUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="gem-icon-btn-xs"
+                      onClick={() => handleFocusNodeSearch(1)}
+                      title="Следующий результат (Enter)"
+                      aria-label="Следующий результат"
+                    >
+                      <ChevronDown size={13} />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="gem-icon-btn-xs"
+                  onClick={() => {
+                    setNodeSearch("");
+                    setActiveMatchIdx(-1);
+                  }}
+                  title="Очистить поиск (Esc)"
+                  aria-label="Очистить поиск"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
           </div>
 
           <button

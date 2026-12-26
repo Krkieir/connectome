@@ -715,6 +715,21 @@ textarea:focus-visible {
   min-width: 150px;
 }
 
+.gem-graph-search-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gem-graph-search-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gem-sys-color--on-surface-variant);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
 .gem-graph-floating-bar .gem-icon-btn {
   width: 34px;
 }

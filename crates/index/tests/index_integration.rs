@@ -545,3 +545,171 @@ fn indexes_and_filters_chats_by_account() {
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn fuzzy_and_prefix_search_handles_typos_and_respects_filters() {
+    let temp_root = std::env::temp_dir().join(format!(
+        "connectome_index_fuzzy_test_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let store = ArchiveStore::new(temp_root.join("archive"));
+    store.ensure_layout().unwrap();
+
+    let c1 = make_chat(
+        "f1",
+        Provider::Gemini,
+        "Программирование на Rust",
+        vec![
+            ("u1", None, Role::User, "Расскажи про самолёт и быструю разработку", None),
+            (
+                "a1",
+                Some("u1"),
+                Role::Assistant,
+                "Асинхронный рантайм tokio работает отлично.",
+                Some("Внутреннее размышление про дирижабль"),
+            ),
+            (
+                "a1_alt",
+                Some("u1"),
+                Role::Assistant,
+                "Альтернативный ответ про вертолёт",
+                None,
+            ),
+        ],
+        "a1",
+    );
+    let c2 = make_chat(
+        "f2",
+        Provider::ChatGpt,
+        "Кулинария и рецепты",
+        vec![("u1", None, Role::User, "Как испечь шоколадный торт", None)],
+        "u1",
+    );
+    store.write_chat(&c1).unwrap();
+    store.write_chat(&c2).unwrap();
+
+    let db = IndexDb::open_in_memory().unwrap();
+    sync_from_archive(&db, &store).unwrap();
+
+    // Typo in title (missing double 'м')
+    let title_typo = search_archive(
+        &db,
+        &SearchQuery {
+            query: "програмирование".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(title_typo.first().map(|h| h.chat_id.as_str()), Some("gemini_f1"));
+
+    // Prefix in title
+    let prefix = search_archive(
+        &db,
+        &SearchQuery {
+            query: "програм".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(prefix.first().map(|h| h.chat_id.as_str()), Some("gemini_f1"));
+
+    // Substitution & transposition typos in message body
+    for typo in ["самалет", "саомлет", "самолт", "асинхроный", "tokoi"] {
+        let hits = search_archive(
+            &db,
+            &SearchQuery {
+                query: typo.to_string(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            hits.first().map(|h| h.chat_id.as_str()),
+            Some("gemini_f1"),
+            "expected typo `{typo}` to match gemini_f1, got {hits:?}"
+        );
+    }
+
+    // Typo in multi-word query
+    let multi = search_archive(
+        &db,
+        &SearchQuery {
+            query: "шаколадный торте".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(multi.first().map(|h| h.chat_id.as_str()), Some("chatgpt_f2"));
+
+    // Respects include_thinking=false even with typo
+    let no_think = search_archive(
+        &db,
+        &SearchQuery {
+            query: "дирежабль".to_string(),
+            include_thinking: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(no_think.is_empty(), "expected empty without thinking, got {no_think:?}");
+
+    // Finds typo in thinking when include_thinking=true
+    let with_think = search_archive(
+        &db,
+        &SearchQuery {
+            query: "дирежабль".to_string(),
+            include_thinking: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(with_think.first().map(|h| h.chat_id.as_str()), Some("gemini_f1"));
+
+    // Respects only_active_branch=true even with typo
+    let active_only = search_archive(
+        &db,
+        &SearchQuery {
+            query: "верталет".to_string(),
+            only_active_branch: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(active_only.is_empty(), "expected empty on inactive branch, got {active_only:?}");
+
+    // Respects provider filter even with typo
+    let wrong_provider = search_archive(
+        &db,
+        &SearchQuery {
+            query: "самалет".to_string(),
+            provider: Some("chatgpt".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(wrong_provider.is_empty());
+
+    // Exact match ranks strictly above fuzzy match
+    let c3 = make_chat(
+        "f3",
+        Provider::Gemini,
+        "Чат с опечаткой",
+        vec![("u1", None, Role::User, "Точный текст про самалет", None)],
+        "u1",
+    );
+    store.write_chat(&c3).unwrap();
+    sync_from_archive(&db, &store).unwrap();
+    let ranked = search_archive(
+        &db,
+        &SearchQuery {
+            query: "самалет".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ranked.first().map(|h| h.chat_id.as_str()), Some("gemini_f3"));
+    assert!(ranked.iter().any(|h| h.chat_id == "gemini_f1"));
+
+    let _ = fs::remove_dir_all(&temp_root);
+}

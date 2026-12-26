@@ -8,13 +8,12 @@ import {
   isFilterActive,
   periodStart,
 } from "./archiveFilter";
+import { fuzzyMatchAny } from "./fuzzy";
 
 export type ChatSearchRow = Pick<
   ChatSummaryItem,
   "chat_id" | "title" | "custom_title" | "provider" | "account_id" | "account_label" | "updated_at"
 > & { snippet: string | null };
-
-const normalize = (text: string) => text.toLowerCase().replaceAll("ё", "е");
 
 export interface ChatSearchOptions {
   filter?: ArchiveFilter;
@@ -24,8 +23,9 @@ export interface ChatSearchOptions {
 }
 
 /**
- * Debounced search, one row per chat. The index matches whole words only, so chats whose title
- * contains the typed text are added first. Without a query and a filter it finds nothing.
+ * Debounced typo-tolerant search, one row per chat. Matches titles/tags locally
+ * with fuzzy tolerance and merges with backend archive search (FTS5 + fuzzy).
+ * Without a query and a filter it finds nothing.
  */
 export function useChatSearch(
   client: ApiClient,
@@ -74,9 +74,16 @@ export function useChatSearch(
         const allowed = inProject && new Set(inProject.map((c) => c.chat_id));
         const byTitle = text
           ? filterChats(chats, filter, allowed)
-              .filter((c) => normalize(c.custom_title ?? c.title).includes(normalize(text)))
-              .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
               .map((c) => ({
+                chat: c,
+                score: fuzzyMatchAny([c.custom_title, c.title, ...(c.tags ?? [])], text),
+              }))
+              .filter((entry) => entry.score > 0)
+              .sort(
+                (a, b) =>
+                  b.score - a.score || b.chat.updated_at.localeCompare(a.chat.updated_at),
+              )
+              .map(({ chat: c }) => ({
                 ...c,
                 snippet: found.find((h) => h.chat_id === c.chat_id)?.snippet ?? null,
               }))

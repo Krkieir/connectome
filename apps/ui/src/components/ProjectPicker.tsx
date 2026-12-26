@@ -3,6 +3,7 @@ import { Check, FolderKanban, Loader2, Pin, Plus } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { ProjectKind, ProjectSummary } from "../api/types";
 import { PROJECT_KIND_LABELS } from "./ProjectCard";
+import { fuzzyMatchAny } from "../utils/fuzzy";
 
 interface ProjectPickerProps {
   client: ApiClient;
@@ -71,13 +72,16 @@ export function ProjectPicker({
   }, [open]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     if (!q) return projects;
-    return projects.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.anchors.some((a) => a.toLowerCase().includes(q)),
-    );
+    return projects
+      .map((p) => ({
+        project: p,
+        score: fuzzyMatchAny([p.name, ...p.anchors], q),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.project);
   }, [projects, query]);
 
   const handleAssign = async (proj: ProjectSummary) => {

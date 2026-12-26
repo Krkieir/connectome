@@ -1292,6 +1292,8 @@ async fn run_desktop_unified_sync(
     }
 
     if run_myactivity && !state.sync_cancel.load(Ordering::Relaxed) {
+        let gemini_synced_this_run: HashSet<String> =
+            counters.updated_ids.iter().cloned().collect();
         for (idx, account) in accounts.iter().enumerate() {
             if state.sync_cancel.load(Ordering::Relaxed) {
                 break;
@@ -1305,6 +1307,7 @@ async fn run_desktop_unified_sync(
                 idx + 1,
                 accounts_total,
                 mode == SyncMode::Full,
+                &gemini_synced_this_run,
                 &mut known_chat_ids,
                 &mut counters,
             )
@@ -1724,6 +1727,7 @@ async fn sync_desktop_myactivity_for_account(
     account_index: usize,
     accounts_total: usize,
     full_resync: bool,
+    gemini_synced_this_run: &HashSet<String>,
     known_chat_ids: &mut HashSet<String>,
     counters: &mut DesktopSyncCounters,
 ) {
@@ -1828,19 +1832,21 @@ async fn sync_desktop_myactivity_for_account(
             break;
         }
 
-        let mut missing_gemini: Vec<(String, String)> = Vec::new();
+        let mut missing_gemini: Vec<String> = Vec::new();
         let mut fallback_entries = Vec::new();
 
         for entry in entries {
             if let Some(ref cid) = entry.gemini_chat_id {
                 let full_doc_id = format!("gemini_{cid}");
-                if !full_resync && known_chat_ids.contains(&full_doc_id) {
+                if gemini_synced_this_run.contains(&full_doc_id)
+                    || (!full_resync && known_chat_ids.contains(&full_doc_id))
+                {
                     counters.skipped += 1;
                     continue;
                 }
                 if attempted_gemini_ids.insert(cid.clone()) {
                     if gemini_ctx.is_some() {
-                        missing_gemini.push((cid.clone(), entry.title.clone()));
+                        missing_gemini.push(cid.clone());
                     } else {
                         failed_gemini_ids.insert(cid.clone());
                     }
@@ -1862,61 +1868,78 @@ async fn sync_desktop_myactivity_for_account(
             let mut iter = missing_gemini.into_iter();
             let mut join_set = tokio::task::JoinSet::new();
 
-            let spawn_missing =
-                |join_set: &mut tokio::task::JoinSet<_>, cid: String, title: String| {
-                    let g_client_c = g_client.clone();
-                    let g_tokens_c = g_tokens.clone();
-                    let index_map_c = index_map.clone();
-                    let store_c = store.clone();
-                    let acc_id_c = account.id.clone();
-                    let acc_label_c = account.label.clone();
-                    join_set.spawn(async move {
-                        let mut full_doc = g_client_c
-                            .fetch_chat(&g_tokens_c, &cid, Some(&title), &index_map_c)
-                            .await
-                            .map_err(|e| (cid.clone(), e.to_string(), true))?;
-
-                        let chat_media_count = connectome_core::sync::download_doc_attachments(
-                            &store_c,
-                            &mut full_doc,
-                            MEDIA_CONCURRENCY,
-                            |url| {
-                                let c = g_client_c.clone();
-                                async move { c.download_attachment(&url).await }
-                            },
+            let spawn_missing = |join_set: &mut tokio::task::JoinSet<_>, cid: String| {
+                let g_client_c = g_client.clone();
+                let g_tokens_c = g_tokens.clone();
+                let index_map_c = index_map.clone();
+                let store_c = store.clone();
+                let acc_id_c = account.id.clone();
+                let acc_label_c = account.label.clone();
+                join_set.spawn(async move {
+                    // MyActivity's `entry.title` is the latest user prompt, not the chat title.
+                    // Preserve any real local title; otherwise let the parser infer from the first prompt.
+                    let existing_title = store_c
+                        .read_chat(&format!("gemini_{cid}"))
+                        .ok()
+                        .flatten()
+                        .map(|d| d.title)
+                        .filter(|t| {
+                            let trimmed = t.trim();
+                            !trimmed.is_empty()
+                                && !trimmed.starts_with("Gemini Chat ")
+                                && !trimmed.starts_with("Gemini MyActivity")
+                        });
+                    let mut full_doc = g_client_c
+                        .fetch_chat(
+                            &g_tokens_c,
+                            &cid,
+                            existing_title.as_deref(),
+                            &index_map_c,
                         )
-                        .await;
+                        .await
+                        .map_err(|e| (cid.clone(), e.to_string(), true))?;
 
-                        let mut meta = full_doc.metadata.as_object().cloned().unwrap_or_default();
-                        meta.insert(
-                            "account_id".to_string(),
-                            serde_json::Value::String(acc_id_c),
-                        );
-                        meta.insert(
-                            "account_label".to_string(),
-                            serde_json::Value::String(acc_label_c),
-                        );
-                        full_doc.metadata = serde_json::Value::Object(meta);
+                    let chat_media_count = connectome_core::sync::download_doc_attachments(
+                        &store_c,
+                        &mut full_doc,
+                        MEDIA_CONCURRENCY,
+                        |url| {
+                            let c = g_client_c.clone();
+                            async move { c.download_attachment(&url).await }
+                        },
+                    )
+                    .await;
 
-                        let _ = full_doc.refresh_content_hash();
-                        store_c
-                            .write_chat(&full_doc)
-                            .map_err(|e| (cid.clone(), e.to_string(), false))?;
-                        Ok::<(String, usize), (String, String, bool)>((
-                            full_doc.id,
-                            chat_media_count,
-                        ))
-                    });
-                };
+                    let mut meta = full_doc.metadata.as_object().cloned().unwrap_or_default();
+                    meta.insert(
+                        "account_id".to_string(),
+                        serde_json::Value::String(acc_id_c),
+                    );
+                    meta.insert(
+                        "account_label".to_string(),
+                        serde_json::Value::String(acc_label_c),
+                    );
+                    full_doc.metadata = serde_json::Value::Object(meta);
+
+                    let _ = full_doc.refresh_content_hash();
+                    store_c
+                        .write_chat(&full_doc)
+                        .map_err(|e| (cid.clone(), e.to_string(), false))?;
+                    Ok::<(String, usize), (String, String, bool)>((
+                        full_doc.id,
+                        chat_media_count,
+                    ))
+                });
+            };
 
             for _ in 0..CONCURRENCY {
                 if state.sync_cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let Some((cid, title)) = iter.next() else {
+                let Some(cid) = iter.next() else {
                     break;
                 };
-                spawn_missing(&mut join_set, cid, title);
+                spawn_missing(&mut join_set, cid);
             }
 
             while let Some(res) = join_set.join_next().await {
@@ -1939,8 +1962,8 @@ async fn sync_desktop_myactivity_for_account(
                     }
                 }
                 if !state.sync_cancel.load(Ordering::Relaxed) {
-                    if let Some((cid, title)) = iter.next() {
-                        spawn_missing(&mut join_set, cid, title);
+                    if let Some(cid) = iter.next() {
+                        spawn_missing(&mut join_set, cid);
                     }
                 } else {
                     join_set.abort_all();
