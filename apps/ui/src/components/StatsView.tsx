@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   Bot,
   Calendar,
+  Clock,
   Code2,
+  DollarSign,
   FileText,
   Flame,
+  FolderKanban,
   GitBranch,
   Image as ImageIcon,
   Layers,
@@ -15,6 +19,7 @@ import {
   Sparkles,
   Tag,
   User,
+  Users,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
@@ -27,6 +32,10 @@ import type {
 import { toneVar } from "../utils/palette";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 import { type ArchiveFilter, periodStart } from "../utils/archiveFilter";
+import { formatDeltaPct } from "./stats/statsFormat";
+import { StatsCharts } from "./stats/StatsCharts";
+import { StatsInsights } from "./stats/StatsInsights";
+import { StatsWrappedModal } from "./stats/StatsWrappedModal";
 
 interface StatsViewProps {
   client: ApiClient;
@@ -39,8 +48,95 @@ interface StatsViewProps {
 
 type TimelineGranularity = "day" | "week" | "month";
 type TimelineMetric = "messages" | "chats" | "chars";
-type ProviderMetric = "chats" | "messages" | "chars";
-type TopChatTab = "messages" | "chars" | "branches" | "media";
+type ProviderMetric = "chats" | "messages" | "chars" | "cost";
+type TopChatTab = "messages" | "chars" | "cost" | "duration" | "branches" | "media";
+type CostMode = "direct" | "cached" | "context";
+type Currency = "USD" | "RUB";
+
+const COST_STORAGE_KEY = "connectome.stats.costPrefs";
+
+function loadCostPrefs(): { currency: Currency; rubRate: number; subUsd: number } {
+  try {
+    const raw = localStorage.getItem(COST_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{
+        currency: Currency;
+        rubRate: number;
+        subUsd: number;
+      }>;
+      return {
+        currency: parsed.currency === "RUB" ? "RUB" : "USD",
+        rubRate:
+          typeof parsed.rubRate === "number" && parsed.rubRate > 0
+            ? parsed.rubRate
+            : 90,
+        subUsd:
+          typeof parsed.subUsd === "number" && parsed.subUsd >= 0
+            ? parsed.subUsd
+            : 20,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { currency: "USD", rubRate: 90, subUsd: 20 };
+}
+
+function formatMoney(usd: number, currency: Currency, rubRate: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) {
+    return currency === "RUB" ? "0 ₽" : "$0.00";
+  }
+  if (currency === "RUB") {
+    const rub = usd * rubRate;
+    if (rub < 1) return `${rub.toFixed(2)} ₽`;
+    if (rub < 100) return `${rub.toFixed(1)} ₽`;
+    return `${Math.round(rub).toLocaleString("ru-RU")} ₽`;
+  }
+  return formatUsd(usd);
+}
+
+function formatDuration(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return "—";
+  const total = Math.round(secs);
+  if (total < 60) return `${total}с`;
+  const mins = Math.floor(total / 60);
+  if (mins < 60) return `${mins}м`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 48) return remMins > 0 ? `${hours}ч ${remMins}м` : `${hours}ч`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}д ${remHours}ч` : `${days}д`;
+}
+
+const COST_MODE_LABELS: Record<CostMode, string> = {
+  direct: "1× прямые",
+  cached: "С кэшем",
+  context: "Полный API",
+};
+
+const COST_MODE_HINTS: Record<CostMode, string> = {
+  direct: "Каждый символ учтён 1 раз (вход + выход + thinking)",
+  cached: "История пересылается на каждый ответ с prompt cache",
+  context: "Вся история пересылается без кэша (верхняя граница)",
+};
+
+function pickCost(
+  mode: CostMode,
+  direct = 0,
+  cached = 0,
+  context = 0,
+): number {
+  return mode === "direct" ? direct : mode === "cached" ? cached : context;
+}
+
+function formatUsd(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "$0.00";
+  if (n < 0.001) return "<$0.001";
+  if (n < 0.01) return `$${n.toFixed(3)}`;
+  if (n < 100) return `$${n.toFixed(2)}`;
+  return `$${Math.round(n).toLocaleString("en-US")}`;
+}
 
 /** Соседние слои стопки контрастны друг другу */
 const MODEL_PALETTE = [0, 3, 1, 5, 2, 4, 6].map(toneVar);
@@ -93,6 +189,23 @@ export function StatsView({
   const [providerMetric, setProviderMetric] =
     useState<ProviderMetric>("chats");
   const [topChatTab, setTopChatTab] = useState<TopChatTab>("messages");
+  const [costMode, setCostMode] = useState<CostMode>("cached");
+  const [costPrefs, setCostPrefs] = useState(loadCostPrefs);
+  const [showWrapped, setShowWrapped] = useState(false);
+
+  const updateCostPrefs = (patch: Partial<typeof costPrefs>) => {
+    setCostPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(COST_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const fmtMoney = (usd: number) =>
+    formatMoney(usd, costPrefs.currency, costPrefs.rubRate);
 
   const [stats, setStats] = useState<ArchiveStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -302,7 +415,7 @@ export function StatsView({
   );
   const maxTagChats = Math.max(1, ...stats.top_tags.map((t) => t.chats));
   const totalProviderMetric = Math.max(
-    1,
+    providerMetric === "cost" ? 1e-9 : 1,
     stats.providers.reduce(
       (acc, p) =>
         acc +
@@ -310,9 +423,65 @@ export function StatsView({
           ? p.chats
           : providerMetric === "messages"
             ? p.messages
-            : p.chars),
+            : providerMetric === "chars"
+              ? p.chars
+              : pickCost(
+                  costMode,
+                  p.cost_direct_usd,
+                  p.cost_cached_usd,
+                  p.cost_context_usd,
+                )),
       0,
     ),
+  );
+
+  const totalCostUsd = pickCost(
+    costMode,
+    ov.estimated_cost_direct_usd,
+    ov.estimated_cost_cached_usd,
+    ov.estimated_cost_context_usd,
+  );
+  const avgCostUsd = pickCost(
+    costMode,
+    ov.avg_cost_per_chat_direct_usd,
+    ov.avg_cost_per_chat_cached_usd,
+    ov.avg_cost_per_chat_context_usd,
+  );
+  const medianCostUsd = pickCost(
+    costMode,
+    ov.median_chat_cost_direct_usd,
+    ov.median_chat_cost_cached_usd,
+    ov.median_chat_cost_context_usd,
+  );
+
+  const monthlyCostSeries = stats.monthly_cost ?? [];
+  const maxMonthlyCost = Math.max(
+    1e-9,
+    ...monthlyCostSeries.map((pt) =>
+      pickCost(costMode, pt.direct_usd, pt.cached_usd, pt.context_usd),
+    ),
+  );
+  const activeCostMonths = monthlyCostSeries.length;
+  const totalSubUsd = activeCostMonths * costPrefs.subUsd;
+  const roiRatio = totalSubUsd > 0 ? totalCostUsd / totalSubUsd : 0;
+  const roiDeltaUsd = totalCostUsd - totalSubUsd;
+
+  const modelsByCost = [...stats.models].sort(
+    (a, b) =>
+      pickCost(costMode, b.cost_direct_usd, b.cost_cached_usd, b.cost_context_usd) -
+      pickCost(costMode, a.cost_direct_usd, a.cost_cached_usd, a.cost_context_usd),
+  );
+  const maxModelCost = Math.max(
+    1e-9,
+    ...modelsByCost.map((m) =>
+      pickCost(costMode, m.cost_direct_usd, m.cost_cached_usd, m.cost_context_usd),
+    ),
+  );
+
+  const topChatsByCostSorted = [...(stats.top_chats_by_cost ?? [])].sort(
+    (a, b) =>
+      pickCost(costMode, b.cost_direct_usd, b.cost_cached_usd, b.cost_context_usd) -
+      pickCost(costMode, a.cost_direct_usd, a.cost_cached_usd, a.cost_context_usd),
   );
 
   const topChatsList: TopChatItem[] =
@@ -320,9 +489,26 @@ export function StatsView({
       ? stats.top_chats_by_messages
       : topChatTab === "chars"
         ? stats.top_chats_by_chars
-        : topChatTab === "branches"
-          ? stats.top_chats_by_branches
-          : stats.top_chats_by_media;
+        : topChatTab === "cost"
+          ? topChatsByCostSorted
+          : topChatTab === "duration"
+            ? (stats.top_chats_by_duration ?? [])
+            : topChatTab === "branches"
+              ? stats.top_chats_by_branches
+              : stats.top_chats_by_media;
+
+  const codeLanguages = stats.top_code_languages ?? [];
+  const maxCodeBlocks = Math.max(1, ...codeLanguages.map((l) => l.blocks));
+  const accounts = stats.accounts ?? [];
+  const maxAccountChats = Math.max(1, ...accounts.map((a) => a.chats));
+  const projectStats = stats.project_stats ?? [];
+  const maxProjectChats = Math.max(1, ...projectStats.map((p) => p.chats));
+  const passportStats = stats.passport_stats;
+  const promptStats = stats.prompt_stats;
+  const durationStats = stats.duration_stats;
+  const health = stats.archive_health;
+  const cyrPct = ov.cyrillic_share_pct ?? 0;
+  const regenPct = Math.round((ov.regeneration_ratio ?? 0) * 100);
 
   const totalCharsAll = Math.max(1, ov.user_chars + ov.assistant_chars);
   const userCharPct = Math.round((ov.user_chars / totalCharsAll) * 100);
@@ -336,6 +522,53 @@ export function StatsView({
 
   return (
     <div className="gem-stats-root">
+      {/* 0. Quick Highlights: Wrapped & Month-over-Month Delta */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 10,
+          paddingInline: 4,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {stats.wrapped && (
+            <span className="gem-top-badge" title={stats.wrapped.archetype_desc}>
+              <Sparkles size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+              {stats.wrapped.archetype_title}
+            </span>
+          )}
+          {stats.month_delta && (() => {
+            const md = stats.month_delta;
+            const cDelta = formatDeltaPct(md.chats_cur, md.chats_prev);
+            const $Delta = formatDeltaPct(md.cost_cur_cached_usd, md.cost_prev_cached_usd);
+            return (
+              <span className="gem-stats-muted" style={{ fontSize: 12 }}>
+                {md.current_month} vs {md.previous_month}: {md.chats_cur} чат.
+                {cDelta ? ` (${cDelta})` : ""} · {fmtMoney(md.cost_cur_cached_usd)}
+                { $Delta ? ` (${$Delta})` : "" }
+              </span>
+            );
+          })()}
+          {stats.exact_usage && stats.exact_usage.chats_with_exact_tokens > 0 && (
+            <span className="gem-top-badge">
+              Точный usage: {stats.exact_usage.chats_with_exact_tokens} чат.
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="gem-btn-secondary"
+          onClick={() => setShowWrapped(true)}
+          style={{ display: "flex", alignItems: "center", gap: 6 }}
+        >
+          <Sparkles size={14} />
+          <span>Итоги (Wrapped)</span>
+        </button>
+      </div>
+
       {/* 1. KPI Summary Cards */}
       <div className="gem-stats-kpi-grid">
         <div className="gem-stats-kpi-card">
@@ -362,7 +595,10 @@ export function StatsView({
           </div>
         </div>
 
-        <div className="gem-stats-kpi-card">
+        <div
+          className="gem-stats-kpi-card"
+          title={`С учётом кириллицы: ~${formatNum(ov.estimated_tokens)} ток. (наивный chars/4: ~${formatNum(ov.naive_estimated_tokens ?? Math.round(ov.total_chars / 4))} ток.)`}
+        >
           <div className="gem-stats-kpi-head">
             <span>Объём текста</span>
             <FileText size={16} />
@@ -371,7 +607,27 @@ export function StatsView({
             {formatCompact(ov.total_chars)} симв.
           </div>
           <div className="gem-stats-kpi-sub">
-            ~{formatCompact(ov.estimated_tokens)} токенов · thinking: {formatCompact(ov.total_thinking_chars)}
+            ~{formatCompact(ov.estimated_tokens)} ток.{cyrPct > 0 ? ` · ${Math.round(cyrPct)}% кир.` : ""} · think: {formatCompact(ov.total_thinking_chars)}
+          </div>
+        </div>
+
+        <div
+          className="gem-stats-kpi-card"
+          title={`${COST_MODE_HINTS[costMode]}. Вход: ${formatCompact(
+            costMode === "direct"
+              ? ov.input_tokens ?? 0
+              : ov.context_input_tokens ?? 0,
+          )} ток. · Выход: ${formatCompact(ov.output_tokens ?? 0)} ток. (в т.ч. thinking: ${formatCompact(ov.thinking_tokens ?? 0)})`}
+        >
+          <div className="gem-stats-kpi-head">
+            <span>Оценка в API</span>
+            <DollarSign size={16} />
+          </div>
+          <div className="gem-stats-kpi-value">
+            {fmtMoney(totalCostUsd)}
+          </div>
+          <div className="gem-stats-kpi-sub">
+            ср. {fmtMoney(avgCostUsd)} · мед. {fmtMoney(medianCostUsd)} / чат
           </div>
         </div>
 
@@ -635,6 +891,234 @@ export function StatsView({
         </div>
       </div>
 
+      {/* 2b. Token Cost Estimate */}
+      <div
+        className="gem-stats-section-title"
+        style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <DollarSign size={16} />
+          <h3>Стоимость токенов (оценка API)</h3>
+        </div>
+        <div className="gem-stats-controls-inline" style={{ flexWrap: "wrap" }}>
+          <div className="gem-stats-segmented small">
+            {(["direct", "cached", "context"] as CostMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={costMode === mode ? "active" : ""}
+                title={COST_MODE_HINTS[mode]}
+                onClick={() => setCostMode(mode)}
+              >
+                {COST_MODE_LABELS[mode]}
+              </button>
+            ))}
+          </div>
+          <div className="gem-stats-segmented small">
+            {(["USD", "RUB"] as Currency[]).map((cur) => (
+              <button
+                key={cur}
+                type="button"
+                className={costPrefs.currency === cur ? "active" : ""}
+                onClick={() => updateCostPrefs({ currency: cur })}
+              >
+                {cur === "USD" ? "$" : "₽"}
+              </button>
+            ))}
+          </div>
+          {costPrefs.currency === "RUB" && (
+            <label className="gem-stats-muted" style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 4 }}>
+              курс
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={costPrefs.rubRate}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0) updateCostPrefs({ rubRate: v });
+                }}
+                style={{
+                  width: 54,
+                  padding: "2px 6px",
+                  borderRadius: 6,
+                  border: "1px solid var(--gem-sys-color--outline-variant)",
+                  background: "var(--gem-sys-color--surface-container)",
+                  color: "var(--gem-sys-color--on-surface)",
+                  fontSize: 11,
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+
+      <div className="gem-stats-grid-2">
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Расходы по месяцам ({costPrefs.currency})</h4>
+            <span className="gem-stats-muted">
+              1×: {fmtMoney(ov.estimated_cost_direct_usd ?? 0)} · API: {fmtMoney(ov.estimated_cost_context_usd ?? 0)}
+            </span>
+          </div>
+          {monthlyCostSeries.length === 0 ? (
+            <div className="gem-stats-empty">Нет данных</div>
+          ) : (
+            <div className="gem-stats-bar-chart">
+              <div className="gem-stats-bars">
+                {monthlyCostSeries.map((pt) => {
+                  const val = pickCost(
+                    costMode,
+                    pt.direct_usd,
+                    pt.cached_usd,
+                    pt.context_usd,
+                  );
+                  const pct = val > 0 ? Math.max(3, Math.round((val / maxMonthlyCost) * 100)) : 0;
+                  const perChat = pt.chats > 0 ? val / pt.chats : 0;
+                  return (
+                    <div
+                      key={pt.month}
+                      className="gem-stats-bar-col"
+                      title={`${pt.month}\nЧаты: ${pt.chats}\n${COST_MODE_LABELS[costMode]}: ${fmtMoney(val)} (~${fmtMoney(perChat)}/чат)\n1×: ${fmtMoney(pt.direct_usd)} · С кэшем: ${fmtMoney(pt.cached_usd)} · Без кэша: ${fmtMoney(pt.context_usd)}`}
+                    >
+                      <div className="gem-stats-bar-track">
+                        <div
+                          className="gem-stats-bar-fill"
+                          style={{ height: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="gem-stats-bar-lbl">
+                        {monthlyCostSeries.length <= 14 ? pt.month.slice(2) : ""}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              {monthlyCostSeries.length > 14 && (
+                <div className="gem-stats-axis-range">
+                  <span>{monthlyCostSeries[0].month}</span>
+                  <span>{monthlyCostSeries[monthlyCostSeries.length - 1].month}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Subscription ROI comparison */}
+          <div className="gem-stats-day-banner" style={{ marginTop: 10, flexWrap: "wrap", gap: 8 }}>
+            <span style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              Подписка:
+              <input
+                type="number"
+                min={0}
+                step={5}
+                value={costPrefs.subUsd}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v >= 0) updateCostPrefs({ subUsd: v });
+                }}
+                style={{
+                  width: 48,
+                  padding: "1px 5px",
+                  borderRadius: 6,
+                  border: "1px solid var(--gem-sys-color--outline-variant)",
+                  background: "var(--gem-sys-color--surface-container)",
+                  color: "var(--gem-sys-color--on-surface)",
+                  fontSize: 12,
+                }}
+              />
+              <span>$/мес · {activeCostMonths} мес. = {fmtMoney(totalSubUsd)}</span>
+            </span>
+            {totalSubUsd > 0 && (
+              <strong style={{ fontSize: 12 }}>
+                {roiDeltaUsd >= 0
+                  ? `×${roiRatio.toFixed(1)} (экономия ${fmtMoney(roiDeltaUsd)})`
+                  : `×${roiRatio.toFixed(2)} (переплата ${fmtMoney(-roiDeltaUsd)})`}
+              </strong>
+            )}
+          </div>
+          {ov.most_expensive_day && (
+            <div className="gem-stats-muted" style={{ fontSize: 11, marginTop: 6 }}>
+              Рекордный день: {formatDateRu(ov.most_expensive_day.date)} —{" "}
+              {fmtMoney(
+                pickCost(
+                  costMode,
+                  ov.most_expensive_day.direct_usd,
+                  ov.most_expensive_day.cached_usd,
+                  ov.most_expensive_day.context_usd,
+                ),
+              )}{" "}
+              ({ov.most_expensive_day.chats} чат.)
+            </div>
+          )}
+        </div>
+
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Стоимость по моделям</h4>
+            <span className="gem-stats-muted">
+              {formatNum(ov.chats_with_known_model_pricing ?? 0)} точн. · {formatNum(ov.chats_with_fallback_pricing ?? 0)} по ср. тарифу
+            </span>
+          </div>
+          {modelsByCost.length === 0 ? (
+            <div className="gem-stats-empty">Нет данных</div>
+          ) : (
+            <div className="gem-stats-hbar-list">
+              {modelsByCost.slice(0, 8).map((m) => {
+                const val = pickCost(
+                  costMode,
+                  m.cost_direct_usd,
+                  m.cost_cached_usd,
+                  m.cost_context_usd,
+                );
+                const pct = val > 0 ? Math.max(4, Math.round((val / maxModelCost) * 100)) : 0;
+                const perChat = m.chats > 0 ? val / m.chats : 0;
+                const tokIn =
+                  costMode === "direct"
+                    ? m.input_tokens ?? 0
+                    : m.context_input_tokens ?? 0;
+                const tokOut = m.output_tokens ?? 0;
+                return (
+                  <div key={`cost:${m.provider}:${m.model}`} className="gem-hbar-item">
+                    <div className="gem-hbar-meta">
+                      <span
+                        className="gem-hbar-name"
+                        title={`Тариф: ${m.pricing_tier || "default"}${m.pricing_is_fallback ? " (средний тариф провайдера)" : ""}\nВход: ~${formatNum(tokIn)} ток. · Выход: ~${formatNum(tokOut)} ток.`}
+                      >
+                        <span
+                          className="gem-legend-dot"
+                          style={{ backgroundColor: getProviderColor(m.provider) }}
+                        />
+                        {m.model}
+                        {m.pricing_is_fallback ? "*" : ""}
+                      </span>
+                      <span className="gem-hbar-val">
+                        {fmtMoney(val)} · ~{fmtMoney(perChat)}/чат · ~{formatCompact(tokIn + tokOut)} ток.
+                      </span>
+                    </div>
+                    <div className="gem-hbar-track">
+                      <div
+                        className="gem-hbar-fill"
+                        style={{
+                          width: `${pct}%`,
+                          backgroundColor: getProviderColor(m.provider),
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="gem-stats-muted" style={{ fontSize: 11, paddingInline: 4 }}>
+        {COST_MODE_HINTS[costMode]}. Оценка с учётом кириллицы (кир. ≈ 2.5 симв./ток., прочее ≈ 4 симв./ток.), thinking по цене выхода, по ориентировочным тарифам API.
+        {(ov.chats_with_fallback_pricing ?? 0) > 0
+          ? ` * Для ${formatNum(ov.chats_with_fallback_pricing ?? 0)} чат. без указанной модели использован средний тариф провайдера.`
+          : ""}
+      </div>
+
       {/* 3. Providers & Models */}
       <div className="gem-stats-section-title">
         <Sparkles size={16} />
@@ -652,6 +1136,7 @@ export function StatsView({
                   ["chats", "Чаты"],
                   ["messages", "Сообщ."],
                   ["chars", "Симв."],
+                  ["cost", "$"],
                 ] as [ProviderMetric, string][]
               ).map(([k, lbl]) => (
                 <button
@@ -681,7 +1166,14 @@ export function StatsView({
                         ? p.chats
                         : providerMetric === "messages"
                           ? p.messages
-                          : p.chars;
+                          : providerMetric === "chars"
+                            ? p.chars
+                            : pickCost(
+                                costMode,
+                                p.cost_direct_usd,
+                                p.cost_cached_usd,
+                                p.cost_context_usd,
+                              );
                     const frac = val / totalProviderMetric;
                     const dash = frac * circ;
                     const el = (
@@ -701,7 +1193,7 @@ export function StatsView({
                           toggleProvider(p.provider)
                         }
                       >
-                        <title>{`${p.provider}: ${formatNum(val)} (${Math.round(frac * 100)}%)`}</title>
+                        <title>{`${p.provider}: ${providerMetric === "cost" ? fmtMoney(val) : formatNum(val)} (${Math.round(frac * 100)}%)`}</title>
                       </circle>
                     );
                     offset += dash;
@@ -714,7 +1206,9 @@ export function StatsView({
                   textAnchor="middle"
                   className="gem-donut-center-val"
                 >
-                  {formatCompact(totalProviderMetric)}
+                  {providerMetric === "cost"
+                    ? fmtMoney(totalProviderMetric > 1e-8 ? totalProviderMetric : 0)
+                    : formatCompact(totalProviderMetric)}
                 </text>
                 <text
                   x="60"
@@ -726,7 +1220,9 @@ export function StatsView({
                     ? "чатов"
                     : providerMetric === "messages"
                       ? "сообщ."
-                      : "симв."}
+                      : providerMetric === "chars"
+                        ? "симв."
+                        : costPrefs.currency}
                 </text>
               </svg>
 
@@ -737,7 +1233,14 @@ export function StatsView({
                       ? p.chats
                       : providerMetric === "messages"
                         ? p.messages
-                        : p.chars;
+                        : providerMetric === "chars"
+                          ? p.chars
+                          : pickCost(
+                              costMode,
+                              p.cost_direct_usd,
+                              p.cost_cached_usd,
+                              p.cost_context_usd,
+                            );
                   const pct = Math.round((val / totalProviderMetric) * 100);
                   return (
                     <button
@@ -756,7 +1259,10 @@ export function StatsView({
                       />
                       <span className="gem-legend-name">{getProviderLabel(p.provider)}</span>
                       <span className="gem-legend-val">
-                        {formatCompact(val)} ({pct}%)
+                        {providerMetric === "cost"
+                          ? fmtMoney(val)
+                          : formatCompact(val)}{" "}
+                        ({pct}%)
                       </span>
                     </button>
                   );
@@ -792,7 +1298,7 @@ export function StatsView({
                       <span className="gem-hbar-val">
                         {m.chats} чат. · {formatCompact(m.messages)} сообщ.
                         {m.thinking_messages > 0 &&
-                          ` · thinking ${m.thinking_messages}`}
+                          ` · think ${m.thinking_messages} (${Math.round(m.thinking_share_pct ?? 0)}%)`}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -872,6 +1378,73 @@ export function StatsView({
                       : ""}
                   </span>
                 </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Accounts breakdown (when multiple accounts or labels exist) */}
+      {accounts.length > 0 && (
+        <div className="gem-stats-card gem-stats-full">
+          <div className="gem-stats-card-head">
+            <h4>
+              <Users size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
+              Аккаунты
+            </h4>
+            <span className="gem-stats-muted">Клик фильтрует</span>
+          </div>
+          <div className="gem-stats-hbar-list">
+            {accounts.map((acc) => {
+              const pct = Math.max(4, Math.round((acc.chats / maxAccountChats) * 100));
+              const filterVal = acc.account_id || `label:${acc.account_label}`;
+              const costVal = pickCost(
+                costMode,
+                acc.cost_direct_usd,
+                acc.cost_cached_usd,
+                acc.cost_context_usd,
+              );
+              const isSelected = filter.account === filterVal;
+              const clickable = acc.account_label !== "Без аккаунта";
+              return (
+                <button
+                  key={`${acc.provider}:${filterVal}`}
+                  type="button"
+                  disabled={!clickable}
+                  className={`gem-hbar-item ${clickable ? "clickable" : ""} ${
+                    isSelected ? "active" : ""
+                  }`}
+                  onClick={() =>
+                    clickable &&
+                    onFilterChange({
+                      ...filter,
+                      provider: acc.provider,
+                      account: isSelected ? "" : filterVal,
+                    })
+                  }
+                >
+                  <div className="gem-hbar-meta">
+                    <span className="gem-hbar-name">
+                      <span
+                        className="gem-legend-dot"
+                        style={{ backgroundColor: getProviderColor(acc.provider) }}
+                      />
+                      {getProviderLabel(acc.provider)} · {acc.account_label}
+                    </span>
+                    <span className="gem-hbar-val">
+                      {formatNum(acc.chats)} чат. · {formatCompact(acc.messages)} сообщ. · {fmtMoney(costVal)}
+                    </span>
+                  </div>
+                  <div className="gem-hbar-track">
+                    <div
+                      className="gem-hbar-fill"
+                      style={{
+                        width: `${pct}%`,
+                        backgroundColor: getProviderColor(acc.provider),
+                      }}
+                    />
+                  </div>
+                </button>
               );
             })}
           </div>
@@ -990,6 +1563,8 @@ export function StatsView({
               [
                 ["messages", "По сообщениям"],
                 ["chars", "По объёму"],
+                ["cost", "По стоимости"],
+                ["duration", "По длительности"],
                 ["branches", "По ветвлению"],
                 ["media", "По медиа/виджетам"],
               ] as [TopChatTab, string][]
@@ -1031,6 +1606,22 @@ export function StatsView({
                 <span className="gem-top-metric">
                   {topChatTab === "messages" && `${formatNum(chat.message_count)} сообщ.`}
                   {topChatTab === "chars" && `${formatCompact(chat.total_chars)} симв.`}
+                  {topChatTab === "cost" &&
+                    `${fmtMoney(
+                      pickCost(
+                        costMode,
+                        chat.cost_direct_usd,
+                        chat.cost_cached_usd,
+                        chat.cost_context_usd,
+                      ),
+                    )} · ~${formatCompact(
+                      (costMode === "direct"
+                        ? chat.input_tokens ?? 0
+                        : chat.context_input_tokens ?? 0) +
+                        (chat.output_tokens ?? 0),
+                    )} ток.${chat.pricing_is_fallback ? "*" : ""}`}
+                  {topChatTab === "duration" &&
+                    `${formatDuration(chat.duration_secs ?? 0)} · ${chat.message_count} сообщ.`}
                   {topChatTab === "branches" && `${formatNum(chat.branch_messages)} ветвл.`}
                   {topChatTab === "media" &&
                     `${chat.attachment_count} влож. · ${chat.widget_count} видж.`}
@@ -1039,6 +1630,241 @@ export function StatsView({
             ))}
           </div>
         )}
+      </div>
+
+      {/* 4b. Code, Prompts & Duration */}
+      <div className="gem-stats-section-title">
+        <Code2 size={16} />
+        <h3>Код, промпты и длительность</h3>
+      </div>
+
+      <div className="gem-stats-grid-2">
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Языки кода</h4>
+            <span className="gem-stats-muted">Fenced-блоки</span>
+          </div>
+          {codeLanguages.length === 0 ? (
+            <div className="gem-stats-empty">Блоки кода не найдены</div>
+          ) : (
+            <div className="gem-stats-hbar-list">
+              {codeLanguages.slice(0, 10).map((lang) => {
+                const pct = Math.max(4, Math.round((lang.blocks / maxCodeBlocks) * 100));
+                return (
+                  <div key={lang.language} className="gem-hbar-item">
+                    <div className="gem-hbar-meta">
+                      <span className="gem-hbar-name">{lang.language}</span>
+                      <span className="gem-hbar-val">
+                        {formatNum(lang.blocks)} бл. · {lang.chats} чат. · {formatCompact(lang.chars)} симв.
+                      </span>
+                    </div>
+                    <div className="gem-hbar-track">
+                      <div className="gem-hbar-fill accent" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Промпты, перегенерации и длительность</h4>
+            <span className="gem-stats-muted">
+              <Clock size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
+              span чатов
+            </span>
+          </div>
+
+          <div className="gem-stats-mini-grid">
+            <div className="gem-mini-stat">
+              <User size={15} />
+              <div>
+                <strong>
+                  {Math.round(promptStats?.avg_user_chars ?? 0)} / {Math.round(promptStats?.median_user_chars ?? 0)}
+                </strong>
+                <span>ср. / мед. длина запроса (симв.)</span>
+              </div>
+            </div>
+            <div className="gem-mini-stat">
+              <Bot size={15} />
+              <div>
+                <strong>
+                  {Math.round(promptStats?.avg_assistant_chars ?? 0)} / {Math.round(promptStats?.median_assistant_chars ?? 0)}
+                </strong>
+                <span>
+                  ответ (×{(promptStats?.response_expansion_ratio ?? 0).toFixed(1)} к запросу)
+                </span>
+              </div>
+            </div>
+            <div className="gem-mini-stat">
+              <Clock size={15} />
+              <div>
+                <strong>
+                  {formatDuration(durationStats?.avg_duration_secs ?? 0)} / {formatDuration(durationStats?.median_duration_secs ?? 0)}
+                </strong>
+                <span>
+                  макс. {formatDuration(durationStats?.max_duration_secs ?? 0)} · {durationStats?.multi_day_chats ?? 0} многодн.
+                </span>
+              </div>
+            </div>
+            <div className="gem-mini-stat">
+              <GitBranch size={15} />
+              <div>
+                <strong>{regenPct}% · мед. {(ov.median_chat_messages ?? 0).toFixed(0)} сообщ.</strong>
+                <span>перегенераций к ответам ИИ</span>
+              </div>
+            </div>
+          </div>
+
+          {promptStats && (
+            <>
+              <div className="gem-stats-subhead">Длина ваших запросов</div>
+              <div className="gem-stats-hbar-list compact">
+                {(() => {
+                  const rows = [
+                    { label: "< 100 симв.", val: promptStats.short_prompts },
+                    { label: "100–500 симв.", val: promptStats.medium_prompts },
+                    { label: "500–2K симв.", val: promptStats.long_prompts },
+                    { label: "2K+ симв.", val: promptStats.huge_prompts },
+                  ];
+                  const maxP = Math.max(1, ...rows.map((r) => r.val));
+                  return rows.map((r) => (
+                    <div key={r.label} className="gem-hbar-item">
+                      <div className="gem-hbar-meta">
+                        <span className="gem-hbar-name">{r.label}</span>
+                        <span className="gem-hbar-val">{formatNum(r.val)}</span>
+                      </div>
+                      <div className="gem-hbar-track">
+                        <div
+                          className="gem-hbar-fill accent"
+                          style={{
+                            width: `${r.val > 0 ? Math.max(3, Math.round((r.val / maxP) * 100)) : 0}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 4c. Projects & Passports */}
+      <div className="gem-stats-section-title">
+        <FolderKanban size={16} />
+        <h3>Проекты и паспорта</h3>
+      </div>
+
+      <div className="gem-stats-grid-2">
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Топ проектов / сфер</h4>
+            <span className="gem-stats-muted">Клик фильтрует</span>
+          </div>
+          {projectStats.length === 0 ? (
+            <div className="gem-stats-empty">Нет привязанных проектов</div>
+          ) : (
+            <div className="gem-stats-hbar-list">
+              {projectStats.slice(0, 10).map((p) => {
+                const pct = Math.max(4, Math.round((p.chats / maxProjectChats) * 100));
+                const costVal = pickCost(
+                  costMode,
+                  p.cost_direct_usd,
+                  p.cost_cached_usd,
+                  p.cost_context_usd,
+                );
+                return (
+                  <button
+                    key={p.project_id}
+                    type="button"
+                    className={`gem-hbar-item clickable ${
+                      filter.project === p.project_id ? "active" : ""
+                    }`}
+                    onClick={() =>
+                      onFilterChange({
+                        ...filter,
+                        project: filter.project === p.project_id ? "" : p.project_id,
+                      })
+                    }
+                  >
+                    <div className="gem-hbar-meta">
+                      <span className="gem-hbar-name" title={`${p.kind} · ${p.status}`}>
+                        {p.name}
+                      </span>
+                      <span className="gem-hbar-val">
+                        {p.chats} чат. · {formatCompact(p.messages)} сообщ. · {fmtMoney(costVal)}
+                      </span>
+                    </div>
+                    <div className="gem-hbar-track">
+                      <div className="gem-hbar-fill tag" style={{ width: `${pct}%` }} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="gem-stats-card">
+          <div className="gem-stats-card-head">
+            <h4>Паспорта, домены и артефакты</h4>
+            <span className="gem-stats-muted">
+              {formatNum(passportStats?.total_passports ?? 0)} паспортов
+            </span>
+          </div>
+
+          <div className="gem-stats-graph-summary">
+            <div className="gem-graph-pill">
+              <span>В проектах</span>
+              <strong>{formatNum(passportStats?.project_linked_chats ?? 0)}</strong>
+            </div>
+            <div className="gem-graph-pill">
+              <span>Разовые</span>
+              <strong>{formatNum(passportStats?.one_off_chats ?? 0)}</strong>
+            </div>
+            <div className="gem-graph-pill">
+              <span>Inbox</span>
+              <strong>{formatNum(passportStats?.inbox_chats ?? 0)}</strong>
+            </div>
+            <div className="gem-graph-pill">
+              <span>Продолжений</span>
+              <strong>
+                {formatNum(passportStats?.total_continuations ?? 0)} (
+                {formatNum(passportStats?.chats_with_continuations ?? 0)} чат.)
+              </strong>
+            </div>
+          </div>
+
+          {(passportStats?.top_domains.length ?? 0) > 0 && (
+            <>
+              <div className="gem-stats-subhead">Топ доменов</div>
+              <div className="gem-stats-inline-legend">
+                {passportStats!.top_domains.slice(0, 10).map((d) => (
+                  <span key={d.label} className="gem-top-badge">
+                    {d.label}: {d.count}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+
+          {(passportStats?.top_artifacts.length ?? 0) > 0 && (
+            <>
+              <div className="gem-stats-subhead">Топ артефактов</div>
+              <div className="gem-stats-inline-legend">
+                {passportStats!.top_artifacts.slice(0, 10).map((a) => (
+                  <span key={a.label} className="gem-top-badge">
+                    {a.label}: {a.count}
+                  </span>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* 5. Tags & Knowledge Graph */}
@@ -1197,6 +2023,74 @@ export function StatsView({
           )}
         </div>
       </div>
+      <StatsCharts
+        stats={stats}
+        costMode={costMode}
+        fmtMoney={fmtMoney}
+        onSelectChat={onSelectChat}
+        onFilterProject={(pid) =>
+          onFilterChange({ ...filter, project: filter.project === pid ? "" : pid })
+        }
+      />
+
+      <StatsInsights
+        stats={stats}
+        costMode={costMode}
+        fmtMoney={fmtMoney}
+        onSelectChat={onSelectChat}
+      />
+
+      {/* Archive Health */}
+      {health && (
+        <div className="gem-stats-card gem-stats-full">
+          <div className="gem-stats-card-head">
+            <h4>
+              <Activity size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
+              Здоровье и покрытие архива
+            </h4>
+            <span className="gem-stats-muted">
+              {formatNum(health.total_embedding_chunks)} векторных чанков
+            </span>
+          </div>
+          <div className="gem-stats-hbar-list compact">
+            {[
+              { label: "С эмбеддингами", val: health.chats_with_embeddings },
+              { label: "С паспортами", val: health.chats_with_passports },
+              { label: "С AI-выжимками", val: health.chats_with_ai_summaries },
+              { label: "С указанной моделью", val: health.chats_with_model },
+              { label: "С таймстемпами сообщений", val: health.chats_with_timestamps },
+            ].map((row) => {
+              const denom = Math.max(1, ov.total_chats);
+              const pct = Math.round((row.val / denom) * 100);
+              return (
+                <div key={row.label} className="gem-hbar-item">
+                  <div className="gem-hbar-meta">
+                    <span className="gem-hbar-name">{row.label}</span>
+                    <span className="gem-hbar-val">
+                      {formatNum(row.val)} / {formatNum(ov.total_chats)} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="gem-hbar-track">
+                    <div
+                      className="gem-hbar-fill accent"
+                      style={{ width: `${row.val > 0 ? Math.max(2, pct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {showWrapped && (
+        <StatsWrappedModal
+          stats={stats}
+          costMode={costMode}
+          fmtMoney={fmtMoney}
+          onClose={() => setShowWrapped(false)}
+        />
+      )}
     </div>
   );
 }
