@@ -539,6 +539,243 @@ export interface HourWeekdayCell {
   chats: number;
 }
 
+export interface DailyCostPoint {
+  date: string;
+  chats: number;
+  direct_usd: number;
+  cached_usd: number;
+  context_usd: number;
+}
+
+export interface MonthlyCostPoint {
+  month: string;
+  chats: number;
+  direct_usd: number;
+  cached_usd: number;
+  context_usd: number;
+}
+
+export interface CodeLanguageStat {
+  language: string;
+  blocks: number;
+  chats: number;
+  chars: number;
+}
+
+export interface AccountStat {
+  provider: string;
+  account_id: string | null;
+  account_label: string;
+  chats: number;
+  messages: number;
+  chars: number;
+  attachments: number;
+  widgets: number;
+  cost_direct_usd: number;
+  cost_cached_usd: number;
+  cost_context_usd: number;
+}
+
+export interface ProjectStat {
+  project_id: string;
+  name: string;
+  kind: string;
+  status: string;
+  chats: number;
+  messages: number;
+  chars: number;
+  cost_direct_usd: number;
+  cost_cached_usd: number;
+  cost_context_usd: number;
+  first_activity_at: number | null;
+  last_activity_at: number | null;
+}
+
+export interface LabelCountStat {
+  label: string;
+  count: number;
+}
+
+export interface PassportOverviewStats {
+  total_passports: number;
+  one_off_chats: number;
+  project_linked_chats: number;
+  inbox_chats: number;
+  chats_with_continuations: number;
+  total_continuations: number;
+  top_domains: LabelCountStat[];
+  top_artifacts: LabelCountStat[];
+}
+
+export interface PromptStats {
+  avg_user_chars: number;
+  median_user_chars: number;
+  avg_assistant_chars: number;
+  median_assistant_chars: number;
+  response_expansion_ratio: number;
+  short_prompts: number;
+  medium_prompts: number;
+  long_prompts: number;
+  huge_prompts: number;
+}
+
+export interface DurationStats {
+  avg_duration_secs: number;
+  median_duration_secs: number;
+  max_duration_secs: number;
+  multi_day_chats: number;
+  total_span_hours: number;
+}
+
+export interface ArchiveHealthStats {
+  chats_with_embeddings: number;
+  total_embedding_chunks: number;
+  chats_with_passports: number;
+  chats_with_ai_summaries: number;
+  chats_with_model: number;
+  chats_with_timestamps: number;
+}
+
+export interface StyleMarkerStats {
+  total_user_messages: number;
+  polite_messages: number;
+  error_fix_messages: number;
+  why_messages: number;
+  brevity_messages: number;
+  shout_caps_messages: number;
+  user_code_messages: number;
+  latex_messages: number;
+  table_messages: number;
+}
+
+export interface RhythmSummary {
+  peak_hour: number | null;
+  peak_hour_messages: number;
+  night_messages: number;
+  morning_messages: number;
+  day_messages: number;
+  evening_messages: number;
+  weekday_messages: number;
+  weekend_messages: number;
+  night_share_pct: number;
+  weekend_share_pct: number;
+}
+
+export interface BurstWeekStat {
+  week: string;
+  messages: number;
+  chats: number;
+}
+
+export interface PaceStats {
+  avg_gap_secs: number;
+  median_gap_secs: number;
+  blitz_gaps: number;
+  normal_gaps: number;
+  deep_gaps: number;
+  top_burst_weeks: BurstWeekStat[];
+}
+
+export interface KeywordStat {
+  word: string;
+  count: number;
+  chats: number;
+  trend: "rising" | "steady" | "fading" | string;
+}
+
+export interface WhatIfCostItem {
+  label: string;
+  provider: string;
+  model: string;
+  input_per_1m: number;
+  output_per_1m: number;
+  direct_usd: number;
+  cached_usd: number;
+  context_usd: number;
+}
+
+export interface ModelBattleStat {
+  model: string;
+  provider: string;
+  chats: number;
+  avg_reply_chars: number;
+  code_density: number;
+  thinking_share_pct: number;
+  regen_ratio: number;
+  avg_cost_cached_usd: number;
+}
+
+export interface ReentryChatItem {
+  chat_id: string;
+  title: string;
+  custom_title: string | null;
+  provider: string;
+  max_gap_days: number;
+  gaps_over_7d: number;
+  message_count: number;
+}
+
+export interface ScatterPoint {
+  chat_id: string;
+  title: string;
+  provider: string;
+  message_count: number;
+  cost_direct_usd: number;
+  cost_cached_usd: number;
+  cost_context_usd: number;
+  avg_user_chars: number;
+  avg_assistant_chars: number;
+  code_density: number;
+}
+
+export interface ProviderPairStat {
+  provider_a: string;
+  provider_b: string;
+  edges: number;
+}
+
+export interface GraphInsights {
+  connected_components: number;
+  largest_component_size: number;
+  isolated_clusters: number;
+  cross_provider_edges: number;
+  provider_pairs: ProviderPairStat[];
+  top_bridge_chats: GraphHubItem[];
+}
+
+export interface MonthDeltaStats {
+  current_month: string;
+  previous_month: string;
+  chats_cur: number;
+  chats_prev: number;
+  cost_cur_cached_usd: number;
+  cost_prev_cached_usd: number;
+  avg_cost_cur_usd: number;
+  avg_cost_prev_usd: number;
+}
+
+export interface ExactUsageStats {
+  chats_with_exact_tokens: number;
+  messages_with_exact_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+}
+
+export interface WrappedSummary {
+  archetype_id: string;
+  archetype_title: string;
+  archetype_desc: string;
+  book_pages: number;
+  war_and_peace_x: number;
+  top_project_name: string | null;
+  top_language: string | null;
+  peak_hour: number | null;
+  night_share_pct: number;
+  favorite_provider: string | null;
+  favorite_model: string | null;
+}
+
 export interface ProviderStat {
   provider: string;
   chats: number;
@@ -546,6 +783,12 @@ export interface ProviderStat {
   chars: number;
   attachments: number;
   widgets: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  context_input_tokens?: number;
+  cost_direct_usd?: number;
+  cost_cached_usd?: number;
+  cost_context_usd?: number;
 }
 
 export interface ModelStat {
@@ -557,6 +800,15 @@ export interface ModelStat {
   thinking_messages: number;
   thinking_chars: number;
   assistant_chars: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  context_input_tokens?: number;
+  cost_direct_usd?: number;
+  cost_cached_usd?: number;
+  cost_context_usd?: number;
+  pricing_tier?: string;
+  pricing_is_fallback?: boolean;
+  thinking_share_pct?: number;
 }
 
 export interface LengthBucket {
@@ -578,6 +830,15 @@ export interface TopChatItem {
   branch_messages: number;
   attachment_count: number;
   widget_count: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  context_input_tokens?: number;
+  cost_direct_usd?: number;
+  cost_cached_usd?: number;
+  cost_context_usd?: number;
+  pricing_tier?: string;
+  pricing_is_fallback?: boolean;
+  duration_secs?: number;
 }
 
 export interface TagStat {
@@ -619,6 +880,26 @@ export interface OverviewStats {
   total_thinking_chars: number;
   thinking_messages: number;
   estimated_tokens: number;
+  naive_estimated_tokens?: number;
+  cyrillic_share_pct?: number;
+  regeneration_ratio?: number;
+  median_chat_messages?: number;
+  median_chat_cost_direct_usd?: number;
+  median_chat_cost_cached_usd?: number;
+  median_chat_cost_context_usd?: number;
+  most_expensive_day?: DailyCostPoint | null;
+  input_tokens?: number;
+  output_tokens?: number;
+  thinking_tokens?: number;
+  context_input_tokens?: number;
+  estimated_cost_direct_usd?: number;
+  estimated_cost_cached_usd?: number;
+  estimated_cost_context_usd?: number;
+  avg_cost_per_chat_direct_usd?: number;
+  avg_cost_per_chat_cached_usd?: number;
+  avg_cost_per_chat_context_usd?: number;
+  chats_with_known_model_pricing?: number;
+  chats_with_fallback_pricing?: number;
   total_attachments: number;
   total_widgets: number;
   branched_chats: number;
@@ -640,14 +921,40 @@ export interface ArchiveStats {
   daily_activity: DailyActivityPoint[];
   monthly_by_provider: MonthlyProviderPoint[];
   monthly_by_model: MonthlyModelPoint[];
+  monthly_cost?: MonthlyCostPoint[];
   hourly_weekday_matrix: HourWeekdayCell[];
   providers: ProviderStat[];
   models: ModelStat[];
   length_buckets: LengthBucket[];
   top_chats_by_messages: TopChatItem[];
   top_chats_by_chars: TopChatItem[];
+  top_chats_by_cost?: TopChatItem[];
+  top_chats_by_duration?: TopChatItem[];
   top_chats_by_branches: TopChatItem[];
   top_chats_by_media: TopChatItem[];
+  top_code_languages?: CodeLanguageStat[];
+  accounts?: AccountStat[];
+  project_stats?: ProjectStat[];
+  passport_stats?: PassportOverviewStats;
+  prompt_stats?: PromptStats;
+  duration_stats?: DurationStats;
+  archive_health?: ArchiveHealthStats;
+  style_markers?: StyleMarkerStats;
+  rhythm_summary?: RhythmSummary;
+  pace_stats?: PaceStats;
+  top_keywords?: KeywordStat[];
+  what_if_costs?: WhatIfCostItem[];
+  model_battle?: ModelBattleStat[];
+  heavy_context_chats?: TopChatItem[];
+  top_chats_by_density?: TopChatItem[];
+  on_this_day?: TopChatItem[];
+  forgotten_gems?: TopChatItem[];
+  reentry_chats?: ReentryChatItem[];
+  scatter_points?: ScatterPoint[];
+  graph_insights?: GraphInsights;
+  month_delta?: MonthDeltaStats | null;
+  exact_usage?: ExactUsageStats;
+  wrapped?: WrappedSummary;
   top_tags: TagStat[];
   graph_stats: GraphOverviewStats;
   available_providers: string[];
