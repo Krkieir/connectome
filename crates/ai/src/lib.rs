@@ -11,13 +11,15 @@ pub mod wiki;
 
 pub use auto_process::{AutoProcessReport, process_synced_chats};
 pub use cli_agents::{
-    CliAgent, CliAgentStatus, CliAgentsView, CliChatRequest, cli_agent_chat, install_cli_agent,
-    list_cli_agents, open_cli_agent_login,
+    CliAccountStatus, CliAgent, CliAgentStatus, CliAgentsView, CliChatRequest, cli_agent_chat,
+    install_cli_agent, list_cli_agents, logout_cli_agent, open_cli_agent_login,
+    remove_cli_account_data,
 };
 pub use client::{ChatMessage, LlmClient, LlmRequest, LlmResponse};
 pub use config::{
-    AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, CliAgentsConfig, EmbeddingConfig,
-    ModelChoice, is_zero_retention_opencode_model,
+    AiConfig, AiProviderKind, AiProviderProfile, AiRoleAssignments, CliAccountProfile,
+    CliAgentsConfig, EmbeddingConfig, ModelChoice, is_valid_cli_account_id,
+    is_zero_retention_opencode_model,
 };
 pub use error::AiError;
 pub use gateway::{

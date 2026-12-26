@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use crate::config::{AiConfig, CliAgentsConfig};
+use crate::config::{AiConfig, CliAgentsConfig, is_valid_cli_account_id};
 use crate::error::AiError;
 use crate::gateway::{AGENT_GATEWAY_ARG, CONFIG_FILE, McpGatewayConfig, resolve_command};
 use crate::pipelines::{ContinueChatResponse, append_exchange};
@@ -30,6 +30,7 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const AI_CONFIG_FILE: &str = "ai_config.json";
 const STDERR_TAIL_LINES: usize = 8;
 const WORKSPACE_DIR: &str = "cli_workspace";
+const ACCOUNTS_DIR: &str = "cli_accounts";
 const MCP_CONFIG_FILE: &str = "cli_agent_mcp.json";
 /// Name of our MCP server inside the agent.
 const MCP_SERVER_NAME: &str = "connectome";
@@ -46,16 +47,37 @@ pub enum CliAgent {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct CliAccountStatus {
+    /// `None` (`null` in JSON) for the system default account.
+    pub id: Option<String>,
+    pub label: String,
+    pub is_default: bool,
+    pub active: bool,
+    pub logged_in: bool,
+    /// Best-effort identity parsed from the CLI's own status stdout (never reads credential files).
+    pub identity: Option<String>,
+    pub login_command: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct CliAgentStatus {
     pub id: CliAgent,
     pub label: &'static str,
     pub installed: bool,
     pub version: Option<String>,
     pub logged_in: bool,
+    /// Best-effort identity of the currently active account.
+    pub identity: Option<String>,
     /// Models that can be requested; empty when the agent has no way to list them.
     pub models: Vec<String>,
     /// Whether `CliChatRequest::use_mcp` works with this agent.
     pub supports_mcp: bool,
+    /// Whether isolated account profiles (env-var config directories) are supported.
+    pub supports_multi_account: bool,
+    /// Currently selected account profile id, or `None` for the system default account.
+    pub active_account_id: Option<String>,
+    /// System default account followed by any user-added isolated profiles.
+    pub accounts: Vec<CliAccountStatus>,
     pub install_command: String,
     pub login_command: String,
 }
@@ -75,6 +97,9 @@ pub struct CliChatRequest {
     pub message: String,
     #[serde(default)]
     pub model: Option<String>,
+    /// Optional account profile id override (`"default"` or empty selects system default).
+    #[serde(default)]
+    pub account_id: Option<String>,
     /// Chat to continue; a chat from another provider is forked. A new chat is created without it.
     #[serde(default)]
     pub chat_id: Option<String>,
@@ -99,6 +124,15 @@ impl CliAgent {
         Self::OpenCode,
     ];
 
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Antigravity => "antigravity",
+            Self::Codex => "codex",
+            Self::ClaudeCode => "claude_code",
+            Self::OpenCode => "opencode",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Antigravity => "Antigravity",
@@ -106,6 +140,10 @@ impl CliAgent {
             Self::ClaudeCode => "Claude Code",
             Self::OpenCode => "OpenCode",
         }
+    }
+
+    pub fn supports_multi_account(self) -> bool {
+        matches!(self, Self::Codex | Self::ClaudeCode | Self::OpenCode)
     }
 
     fn program(self) -> &'static str {
@@ -133,12 +171,68 @@ impl CliAgent {
         }
     }
 
+    fn logout_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Antigravity | Self::Codex => &["logout"],
+            Self::ClaudeCode | Self::OpenCode => &["auth", "logout"],
+        }
+    }
+
     fn login_status_args(self) -> &'static [&'static str] {
         match self {
             Self::Antigravity => &["login", "--status"],
             Self::Codex => &["login", "status"],
             Self::ClaudeCode => &["auth", "status"],
             Self::OpenCode => &["auth", "list"],
+        }
+    }
+
+    fn account_dir(self, cache_dir: &Path, account_id: &str) -> Result<PathBuf, AiError> {
+        if !self.supports_multi_account() {
+            return Err(AiError::Agent(format!(
+                "{} не поддерживает несколько изолированных аккаунтов",
+                self.label()
+            )));
+        }
+        if !is_valid_cli_account_id(account_id) {
+            return Err(AiError::Agent(format!("Недопустимый ID аккаунта: {account_id}")));
+        }
+        let abs_cache = std::path::absolute(cache_dir).unwrap_or_else(|_| cache_dir.to_path_buf());
+        Ok(abs_cache.join(ACCOUNTS_DIR).join(self.as_str()).join(account_id))
+    }
+
+    fn account_env(self, dir: &Path) -> Vec<(&'static str, PathBuf)> {
+        match self {
+            Self::Codex => vec![("CODEX_HOME", dir.to_path_buf())],
+            Self::ClaudeCode => vec![("CLAUDE_CONFIG_DIR", dir.to_path_buf())],
+            Self::OpenCode => vec![
+                ("XDG_DATA_HOME", dir.join("data")),
+                ("XDG_CONFIG_HOME", dir.join("config")),
+                ("XDG_STATE_HOME", dir.join("state")),
+            ],
+            Self::Antigravity => Vec::new(),
+        }
+    }
+
+    fn account_login_command(self, env: &[(&'static str, PathBuf)]) -> String {
+        let base = format!("{} {}", self.program(), self.login_args().join(" "));
+        if env.is_empty() {
+            return base;
+        }
+        if cfg!(windows) {
+            let prefix = env
+                .iter()
+                .map(|(k, v)| format!("$env:{k}=\"{}\"", v.display()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            format!("{prefix}; {base}")
+        } else {
+            let prefix = env
+                .iter()
+                .map(|(k, v)| format!("{k}=\"{}\"", v.display()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("{prefix} {base}")
         }
     }
 
@@ -333,18 +427,40 @@ fn find_program(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+fn is_sanitized_env_key(name: &str) -> bool {
+    name.starts_with("CONNECTOME_")
+        || matches!(
+            name,
+            "CLAUDECODE" | "CLAUDE_CODE_CHILD_SESSION" | "CLAUDE_CODE_ENTRYPOINT"
+        )
+}
+
+fn prepare_account_env(
+    agent: CliAgent,
+    cache_dir: &Path,
+    account_id: Option<&str>,
+    create_dirs: bool,
+) -> Result<Vec<(&'static str, PathBuf)>, AiError> {
+    let Some(id) = account_id.map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default")) else {
+        return Ok(Vec::new());
+    };
+    let dir = agent.account_dir(cache_dir, id)?;
+    let env = agent.account_env(&dir);
+    if create_dirs {
+        std::fs::create_dir_all(&dir)?;
+        for (_, path) in &env {
+            std::fs::create_dir_all(path)?;
+        }
+    }
+    Ok(env)
+}
+
 /// A hidden process that sees neither our own settings (they include the Bearer token) nor the
 /// markers of a Claude Code session the app may have been started from.
 fn command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     for (key, _) in std::env::vars_os() {
-        let name = key.to_string_lossy();
-        if name.starts_with("CONNECTOME_")
-            || matches!(
-                name.as_ref(),
-                "CLAUDECODE" | "CLAUDE_CODE_CHILD_SESSION" | "CLAUDE_CODE_ENTRYPOINT"
-            )
-        {
+        if is_sanitized_env_key(&key.to_string_lossy()) {
             cmd.env_remove(&key);
         }
     }
@@ -358,55 +474,256 @@ fn command(program: &Path) -> Command {
 }
 
 /// Exit success and stdout of a short command, or `None` when it cannot run or hangs.
-async fn probe(program: &Path, args: &[&str]) -> Option<(bool, String)> {
-    let output = command(program).args(args).output();
-    let output = tokio::time::timeout(PROBE_TIMEOUT, output).await.ok()?.ok()?;
+async fn probe_with_env(
+    program: &Path,
+    args: &[&str],
+    env: &[(&'static str, PathBuf)],
+) -> Option<(bool, String)> {
+    let mut cmd = command(program);
+    cmd.args(args);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     Some((output.status.success(), text))
 }
 
-async fn agent_status(agent: CliAgent) -> CliAgentStatus {
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for n in chars.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn clip_identity(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.chars().take(80).collect())
+}
+
+fn parse_login_status(agent: CliAgent, ok: bool, raw_out: &str) -> (bool, Option<String>) {
+    let clean = strip_ansi(raw_out);
+    match agent {
+        CliAgent::Antigravity => {
+            if !ok {
+                return (false, None);
+            }
+            let identity = clean.lines().find_map(|line| {
+                let l = line.trim();
+                let rest = l.strip_prefix("Signed in as ")?;
+                let first = rest.split(" (").next().unwrap_or(rest);
+                clip_identity(first.trim_end_matches('.'))
+            });
+            (true, identity)
+        }
+        CliAgent::Codex => {
+            if !ok {
+                return (false, None);
+            }
+            let identity = clean.lines().map(str::trim).find(|l| !l.is_empty()).and_then(clip_identity);
+            (true, identity)
+        }
+        CliAgent::ClaudeCode => {
+            let parsed = serde_json::from_str::<Value>(&clean).ok();
+            let logged_in = parsed
+                .as_ref()
+                .is_some_and(|v| v["loggedIn"].as_bool() == Some(true));
+            let identity = if logged_in {
+                parsed.as_ref().and_then(|v| {
+                    v["email"]
+                        .as_str()
+                        .or_else(|| v["authMethod"].as_str())
+                        .and_then(clip_identity)
+                })
+            } else {
+                None
+            };
+            (logged_in, identity)
+        }
+        CliAgent::OpenCode => {
+            if !ok {
+                return (false, None);
+            }
+            let lower = clean.to_ascii_lowercase();
+            let has_explicit_none = lower.contains("0 credentials") || lower.contains("no credentials");
+            let mut providers = Vec::new();
+            if !has_explicit_none {
+                for line in clean.lines() {
+                    let t = line.trim();
+                    let l = t.to_ascii_lowercase();
+                    if t.is_empty()
+                        || l.starts_with("credentials")
+                        || l.starts_with("stored")
+                        || l.starts_with("no ")
+                        || l.contains("auth.json")
+                    {
+                        continue;
+                    }
+                    if l.contains("oauth") || l.contains("api") || t.starts_with('●') || t.starts_with('•') {
+                        let name = t
+                            .trim_start_matches(['●', '•', '-', '*', ' '])
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("")
+                            .trim_end_matches(':');
+                        if !name.is_empty()
+                            && name.len() <= 32
+                            && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+                            && !providers.iter().any(|p: &String| p == name)
+                        {
+                            providers.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            if providers.is_empty() {
+                (false, None)
+            } else {
+                let summary = providers.into_iter().take(3).collect::<Vec<_>>().join(", ");
+                (true, clip_identity(&summary))
+            }
+        }
+    }
+}
+
+fn load_cli_config(cache_dir: &Path) -> CliAgentsConfig {
+    let mut cfg = AiConfig::load_or_default(&cache_dir.join(AI_CONFIG_FILE))
+        .map(|c| c.cli_agents)
+        .unwrap_or_default();
+    cfg.normalize();
+    cfg
+}
+
+async fn agent_status(agent: CliAgent, cache_dir: &Path, cfg: &CliAgentsConfig) -> CliAgentStatus {
+    let active_id = if agent.supports_multi_account() {
+        cfg.active_accounts.get(agent.as_str()).cloned()
+    } else {
+        None
+    };
+    let custom_profiles = if agent.supports_multi_account() {
+        cfg.accounts.get(agent.as_str()).cloned().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let default_login_cmd = agent.account_login_command(&[]);
     let mut status = CliAgentStatus {
         id: agent,
         label: agent.label(),
         installed: false,
         version: None,
         logged_in: false,
+        identity: None,
         models: Vec::new(),
         supports_mcp: agent.supports_mcp(),
+        supports_multi_account: agent.supports_multi_account(),
+        active_account_id: active_id.clone(),
+        accounts: Vec::new(),
         install_command: agent.install_command(),
-        login_command: format!("{} {}", agent.program(), agent.login_args().join(" ")),
+        login_command: default_login_cmd.clone(),
     };
     let Some(program) = agent.find() else {
+        status.accounts.push(CliAccountStatus {
+            id: None,
+            label: "Системный".to_string(),
+            is_default: true,
+            active: active_id.is_none(),
+            logged_in: false,
+            identity: None,
+            login_command: default_login_cmd,
+        });
         return status;
     };
     status.installed = true;
-    let (version, login) = tokio::join!(
-        probe(&program, &["--version"]),
-        probe(&program, agent.login_status_args())
+    let (version, default_login) = tokio::join!(
+        probe_with_env(&program, &["--version"], &[]),
+        probe_with_env(&program, agent.login_status_args(), &[])
     );
     status.version = version
         .filter(|(ok, _)| *ok)
         .and_then(|(_, out)| out.lines().next().map(|l| l.trim().to_string()))
         .filter(|v| !v.is_empty());
-    status.logged_in = match agent {
-        // OpenCode ships built-in free models (`opencode/...`) usable without signing in.
-        CliAgent::OpenCode => true,
-        CliAgent::ClaudeCode => login.is_some_and(|(ok, out)| {
-            let _ = ok;
-            serde_json::from_str::<Value>(&out)
-                .is_ok_and(|v| v["loggedIn"].as_bool() == Some(true))
-        }),
-        CliAgent::Antigravity | CliAgent::Codex => login.is_some_and(|(ok, _)| ok),
+
+    let (def_logged_in, def_identity) = default_login
+        .map(|(ok, out)| parse_login_status(agent, ok, &out))
+        .unwrap_or((false, None));
+    status.accounts.push(CliAccountStatus {
+        id: None,
+        label: "Системный".to_string(),
+        is_default: true,
+        active: active_id.is_none(),
+        logged_in: def_logged_in,
+        identity: def_identity,
+        login_command: default_login_cmd,
+    });
+
+    let mut active_env: Vec<(&'static str, PathBuf)> = Vec::new();
+    for profile in custom_profiles {
+        let is_active = active_id.as_deref() == Some(profile.id.as_str());
+        let env = prepare_account_env(agent, cache_dir, Some(&profile.id), false).unwrap_or_default();
+        let dir_exists = agent
+            .account_dir(cache_dir, &profile.id)
+            .map(|p| p.is_dir())
+            .unwrap_or(false);
+        let (acc_logged_in, acc_identity) = if dir_exists {
+            probe_with_env(&program, agent.login_status_args(), &env)
+                .await
+                .map(|(ok, out)| parse_login_status(agent, ok, &out))
+                .unwrap_or((false, None))
+        } else {
+            (false, None)
+        };
+        let login_command = agent.account_login_command(&env);
+        if is_active {
+            status.login_command = login_command.clone();
+            active_env = env;
+        }
+        status.accounts.push(CliAccountStatus {
+            id: Some(profile.id),
+            label: profile.label,
+            is_default: false,
+            active: is_active,
+            logged_in: acc_logged_in,
+            identity: acc_identity,
+            login_command,
+        });
+    }
+
+    let active_status = status
+        .accounts
+        .iter()
+        .find(|a| a.active)
+        .or_else(|| status.accounts.first());
+    status.identity = active_status.and_then(|a| a.identity.clone());
+    // OpenCode ships built-in free models (`opencode/...`) usable without signing in.
+    status.logged_in = if agent == CliAgent::OpenCode {
+        true
+    } else {
+        active_status.is_some_and(|a| a.logged_in)
     };
     status.models = match agent {
         CliAgent::ClaudeCode => ["opus", "sonnet", "haiku"].map(String::from).to_vec(),
-        CliAgent::Antigravity if status.logged_in => probe(&program, &["models"])
-            .await
-            .filter(|(ok, _)| *ok)
-            .map(|(_, out)| parse_model_list(&out))
-            .unwrap_or_default(),
-        CliAgent::OpenCode => probe(&program, &["models"])
+        CliAgent::Antigravity if status.logged_in => {
+            probe_with_env(&program, &["models"], &active_env)
+                .await
+                .filter(|(ok, _)| *ok)
+                .map(|(_, out)| parse_model_list(&out))
+                .unwrap_or_default()
+        }
+        CliAgent::OpenCode => probe_with_env(&program, &["models"], &active_env)
             .await
             .filter(|(ok, _)| *ok)
             .map(|(_, out)| parse_opencode_models(&out))
@@ -455,9 +772,15 @@ fn valid_model(model: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c))
 }
 
-pub async fn list_cli_agents(can_manage: bool) -> CliAgentsView {
+pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsView {
+    let cfg = load_cli_config(cache_dir);
     let [a, b, c, d] = CliAgent::ALL;
-    let (a, b, c, d) = tokio::join!(agent_status(a), agent_status(b), agent_status(c), agent_status(d));
+    let (a, b, c, d) = tokio::join!(
+        agent_status(a, cache_dir, &cfg),
+        agent_status(b, cache_dir, &cfg),
+        agent_status(c, cache_dir, &cfg),
+        agent_status(d, cache_dir, &cfg)
+    );
     CliAgentsView {
         can_manage,
         can_install: can_manage && cfg!(windows),
@@ -466,7 +789,7 @@ pub async fn list_cli_agents(can_manage: bool) -> CliAgentsView {
 }
 
 /// Installs the vendor's own winget package. Only ids from this file are ever installed.
-pub async fn install_cli_agent(agent: CliAgent) -> Result<CliAgentStatus, AiError> {
+pub async fn install_cli_agent(cache_dir: &Path, agent: CliAgent) -> Result<CliAgentStatus, AiError> {
     if agent.find().is_none() {
         if !cfg!(windows) {
             return Err(AiError::Agent(format!(
@@ -496,7 +819,8 @@ pub async fn install_cli_agent(agent: CliAgent) -> Result<CliAgentStatus, AiErro
             )));
         }
     }
-    Ok(agent_status(agent).await)
+    let cfg = load_cli_config(cache_dir);
+    Ok(agent_status(agent, cache_dir, &cfg).await)
 }
 
 /// winget draws its progress bar into stdout; keep only lines with words.
@@ -509,28 +833,113 @@ fn last_lines(text: &str) -> String {
     lines[lines.len().saturating_sub(4)..].join(" ")
 }
 
-/// Opens the agent's own sign-in in a console window. The credentials stay with the agent.
-pub fn open_cli_agent_login(agent: CliAgent) -> Result<(), AiError> {
-    let program = agent
-        .find()
-        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+fn spawn_console_command(program: &Path, args: &[&str], env: &[(&'static str, PathBuf)]) -> Result<(), AiError> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new(program)
-            .args(agent.login_args())
+        let mut cmd = std::process::Command::new(program);
+        for (key, _) in std::env::vars_os() {
+            if is_sanitized_env_key(&key.to_string_lossy()) {
+                cmd.env_remove(&key);
+            }
+        }
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd.args(args)
             .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
             .spawn()?;
         Ok(())
     }
     #[cfg(not(windows))]
     {
+        let prefix = env
+            .iter()
+            .map(|(k, v)| format!("{k}=\"{}\" ", v.display()))
+            .collect::<String>();
         Err(AiError::Agent(format!(
-            "Выполните в терминале: {} {}",
+            "Выполните в терминале: {prefix}{} {}",
             program.display(),
-            agent.login_args().join(" ")
+            args.join(" ")
         )))
     }
+}
+
+/// Opens the agent's own sign-in in a console window. The credentials stay with the agent.
+pub fn open_cli_agent_login(
+    cache_dir: &Path,
+    agent: CliAgent,
+    account_id: Option<&str>,
+) -> Result<(), AiError> {
+    let program = agent
+        .find()
+        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+    let env = prepare_account_env(agent, cache_dir, account_id, true)?;
+    spawn_console_command(&program, agent.login_args(), &env)
+}
+
+/// Signs out of the selected account via the CLI's own logout command.
+pub async fn logout_cli_agent(
+    cache_dir: &Path,
+    agent: CliAgent,
+    account_id: Option<&str>,
+) -> Result<(), AiError> {
+    let program = agent
+        .find()
+        .ok_or_else(|| AiError::Agent(format!("{} не установлен", agent.label())))?;
+    let trimmed = account_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    if let Some(id) = trimmed {
+        let dir = agent.account_dir(cache_dir, id)?;
+        if !dir.exists() {
+            return Ok(());
+        }
+    }
+    let env = prepare_account_env(agent, cache_dir, trimmed, false)?;
+    // OpenCode's logout can be interactive when multiple providers exist.
+    if agent == CliAgent::OpenCode {
+        return spawn_console_command(&program, agent.logout_args(), &env);
+    }
+    let mut cmd = command(&program);
+    cmd.args(agent.logout_args());
+    for (k, v) in &env {
+        cmd.env(k, v);
+    }
+    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| AiError::Agent(format!("{} не завершил выход вовремя", agent.label())))?
+        .map_err(|e| AiError::Agent(format!("Не удалось выполнить выход {}: {e}", agent.label())))?;
+    if !output.status.success() {
+        let err_text = String::from_utf8_lossy(&output.stderr);
+        let out_text = String::from_utf8_lossy(&output.stdout);
+        let detail = if !err_text.trim().is_empty() {
+            last_lines(&err_text)
+        } else {
+            last_lines(&out_text)
+        };
+        return Err(AiError::Agent(format!(
+            "{} не смог выйти (код {}): {}",
+            agent.label(),
+            output.status.code().unwrap_or(-1),
+            detail
+        )));
+    }
+    Ok(())
+}
+
+/// Deletes an isolated CLI account directory inside `<LOCAL_CACHE_DIR>/cli_accounts/<agent>/<id>`.
+/// Never reads or parses any credential files inside it.
+pub fn remove_cli_account_data(
+    cache_dir: &Path,
+    agent: CliAgent,
+    account_id: &str,
+) -> Result<(), AiError> {
+    let dir = agent.account_dir(cache_dir, account_id.trim())?;
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
 }
 
 /// Sends one message through a CLI agent and saves the exchange to the archive. `cache_dir` holds
@@ -551,10 +960,7 @@ where
         .agent
         .find()
         .ok_or_else(|| AiError::Agent(format!("{} не установлен", req.agent.label())))?;
-    let mut cfg = AiConfig::load_or_default(&cache_dir.join(AI_CONFIG_FILE))
-        .map(|c| c.cli_agents)
-        .unwrap_or_default();
-    cfg.normalize();
+    let cfg = load_cli_config(cache_dir);
     chat_with_program(&program, store, db, cache_dir, req, &cfg, on_delta, on_status).await
 }
 
@@ -593,6 +999,27 @@ where
     };
     let workspace = cache_dir.join(WORKSPACE_DIR);
     std::fs::create_dir_all(&workspace)?;
+    let selected_account_id = match req.account_id.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+                None
+            } else {
+                Some(trimmed)
+            }
+        }
+        None if req.agent.supports_multi_account() => {
+            cfg.active_accounts.get(req.agent.as_str()).map(String::as_str)
+        }
+        None => None,
+    };
+    let account_env = prepare_account_env(req.agent, cache_dir, selected_account_id, true)?;
+    let selected_account_label = selected_account_id.and_then(|id| {
+        cfg.accounts
+            .get(req.agent.as_str())
+            .and_then(|list| list.iter().find(|a| a.id == id))
+            .map(|a| a.label.clone())
+    });
     let mcp_config = req.use_mcp.then(|| write_mcp_config(cache_dir)).transpose()?;
     let mcp_arg = mcp_config.as_ref().map(|p| p.to_string_lossy().into_owned());
 
@@ -608,6 +1035,9 @@ where
         let mut cmd = command(program);
         cmd.args(req.agent.chat_args(model, mcp_arg.as_deref(), cfg.effort.as_deref()))
             .current_dir(&workspace);
+        for (k, v) in &account_env {
+            cmd.env(k, v);
+        }
         if req.agent == CliAgent::OpenCode {
             cmd.env("OPENCODE_CONFIG_CONTENT", OPENCODE_DENY_CONFIG);
         }
@@ -757,6 +1187,12 @@ where
         "allow_write": req.use_archive && req.allow_write,
     });
     if let Some(obj) = metadata.as_object_mut() {
+        if let Some(acc_id) = selected_account_id {
+            obj.insert("cli_account_id".to_string(), json!(acc_id));
+            if let Some(label) = selected_account_label {
+                obj.insert("cli_account_label".to_string(), json!(label));
+            }
+        }
         if !tool_calls_log.is_empty() {
             obj.insert("tool_calls".to_string(), Value::Array(tool_calls_log));
         }
@@ -1637,6 +2073,7 @@ mod tests {
             agent: CliAgent::Codex,
             message: "ping".into(),
             model: None,
+            account_id: None,
             chat_id: None,
             target_node_id: None,
             use_mcp: false,
@@ -1752,6 +2189,7 @@ mod tests {
             agent: CliAgent::Codex,
             message: "Сколько чатов?".into(),
             model: None,
+            account_id: None,
             chat_id: None,
             target_node_id: None,
             use_mcp: false,
@@ -1786,5 +2224,74 @@ mod tests {
         assert!(statuses.iter().any(|s| s.contains("get_archive_stats")));
         drop(db);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_cli_login_status_and_validates_accounts() {
+        assert_eq!(
+            parse_login_status(
+                CliAgent::Antigravity,
+                true,
+                "Signed in as user@example.com (Google OAuth).\n"
+            ),
+            (true, Some("user@example.com".to_string()))
+        );
+        assert_eq!(
+            parse_login_status(
+                CliAgent::ClaudeCode,
+                true,
+                r#"{"loggedIn":true,"email":"me@example.com","authMethod":"claude.ai"}"#
+            ),
+            (true, Some("me@example.com".to_string()))
+        );
+        assert_eq!(
+            parse_login_status(CliAgent::Codex, true, "\x1b[32mLogged in using ChatGPT\x1b[0m\n"),
+            (true, Some("Logged in using ChatGPT".to_string()))
+        );
+        assert_eq!(
+            parse_login_status(
+                CliAgent::OpenCode,
+                true,
+                "Credentials ~/.local/share/opencode/auth.json\n●  Anthropic  oauth\n●  OpenAI  api\n"
+            ),
+            (true, Some("Anthropic, OpenAI".to_string()))
+        );
+        assert_eq!(
+            parse_login_status(CliAgent::OpenCode, true, "0 credentials\n"),
+            (false, None)
+        );
+
+        let cache = Path::new("cache_root");
+        assert!(CliAgent::Antigravity.account_dir(cache, "work").is_err());
+        assert!(CliAgent::Codex.account_dir(cache, "../evil").is_err());
+        assert!(CliAgent::Codex.account_dir(cache, "default").is_err());
+        let codex_dir = CliAgent::Codex.account_dir(cache, "work_1").expect("codex dir");
+        assert_eq!(CliAgent::Codex.account_env(&codex_dir)[0].0, "CODEX_HOME");
+        let claude_dir = CliAgent::ClaudeCode.account_dir(cache, "work").expect("claude dir");
+        assert_eq!(CliAgent::ClaudeCode.account_env(&claude_dir)[0].0, "CLAUDE_CONFIG_DIR");
+        let oc_dir = CliAgent::OpenCode.account_dir(cache, "work").expect("opencode dir");
+        assert_eq!(CliAgent::OpenCode.account_env(&oc_dir).len(), 3);
+
+        let mut cfg = CliAgentsConfig::default();
+        cfg.accounts.insert(
+            "antigravity".into(),
+            vec![crate::config::CliAccountProfile { id: "a".into(), label: "A".into() }],
+        );
+        cfg.accounts.insert(
+            "codex".into(),
+            vec![
+                crate::config::CliAccountProfile { id: "work".into(), label: "  Work  ".into() },
+                crate::config::CliAccountProfile { id: "work".into(), label: "Dup".into() },
+                crate::config::CliAccountProfile { id: "../bad".into(), label: "Bad".into() },
+            ],
+        );
+        cfg.active_accounts.insert("codex".into(), "work".into());
+        cfg.active_accounts.insert("claude_code".into(), "missing".into());
+        cfg.normalize();
+        assert!(!cfg.accounts.contains_key("antigravity"));
+        assert_eq!(cfg.accounts["codex"].len(), 1);
+        assert_eq!(cfg.accounts["codex"][0].label, "Work");
+        assert_eq!(cfg.active_accounts.get("codex").map(String::as_str), Some("work"));
+        assert!(!cfg.active_accounts.contains_key("claude_code"));
     }
 }

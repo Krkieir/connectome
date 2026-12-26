@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -65,6 +66,12 @@ pub struct AiRoleAssignments {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CliAccountProfile {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CliAgentsConfig {
     /// Max tool-call rounds per turn; `0` means no fixed limit (bounded by `timeout_secs` and `stop_on_repeat`).
     #[serde(default = "default_max_tool_rounds")]
@@ -92,6 +99,13 @@ pub struct CliAgentsConfig {
     pub default_use_archive: bool,
     #[serde(default)]
     pub default_allow_write: bool,
+    /// User-added isolated account profiles per CLI agent id (`codex`, `claude_code`, `opencode`).
+    /// Credentials stay inside `<LOCAL_CACHE_DIR>/cli_accounts/<agent>/<id>` and are managed only by the CLI.
+    #[serde(default)]
+    pub accounts: BTreeMap<String, Vec<CliAccountProfile>>,
+    /// Active account profile id per CLI agent id. Absent means the system default account.
+    #[serde(default)]
+    pub active_accounts: BTreeMap<String, String>,
 }
 
 fn default_max_tool_rounds() -> usize { 30 }
@@ -101,6 +115,20 @@ fn default_max_tool_trace_chars() -> usize { 96_000 }
 fn default_max_history_chars() -> usize { 120_000 }
 fn default_timeout_secs() -> u64 { 900 }
 fn default_true() -> bool { true }
+
+pub fn is_valid_cli_account_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 48
+        && !id.eq_ignore_ascii_case("default")
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn is_multi_account_agent_key(key: &str) -> bool {
+    matches!(key, "codex" | "claude_code" | "opencode")
+}
 
 impl Default for CliAgentsConfig {
     fn default() -> Self {
@@ -116,6 +144,8 @@ impl Default for CliAgentsConfig {
             custom_instructions: String::new(),
             default_use_archive: true,
             default_allow_write: false,
+            accounts: BTreeMap::new(),
+            active_accounts: BTreeMap::new(),
         }
     }
 }
@@ -139,6 +169,34 @@ impl CliAgentsConfig {
         if !self.default_use_archive {
             self.default_allow_write = false;
         }
+        self.accounts.retain(|k, list| {
+            if !is_multi_account_agent_key(k) {
+                return false;
+            }
+            let mut seen = std::collections::HashSet::new();
+            list.retain_mut(|acc| {
+                acc.id = acc.id.trim().to_string();
+                if !is_valid_cli_account_id(&acc.id) || !seen.insert(acc.id.clone()) {
+                    return false;
+                }
+                let label = acc.label.trim();
+                acc.label = if label.is_empty() {
+                    acc.id.clone()
+                } else {
+                    label.chars().take(80).collect()
+                };
+                true
+            });
+            !list.is_empty()
+        });
+        self.active_accounts.retain(|k, id| {
+            *id = id.trim().to_string();
+            is_multi_account_agent_key(k)
+                && self
+                    .accounts
+                    .get(k)
+                    .is_some_and(|list| list.iter().any(|a| &a.id == id))
+        });
     }
 }
 
