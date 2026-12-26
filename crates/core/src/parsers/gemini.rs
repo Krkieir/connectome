@@ -1255,20 +1255,40 @@ fn scan_value_for_html_widgets(
                     let idx = widgets.len();
                     let widget_id = arr
                         .first()
-                        .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty() && s.len() <= 160)
-                        .map(ToString::to_string)
+                        .and_then(|v| {
+                            v.as_str().or_else(|| {
+                                v.as_array()
+                                    .and_then(|a| a.first())
+                                    .and_then(Value::as_str)
+                            })
+                        })
+                        .and_then(|s| {
+                            let trimmed = s.trim();
+                            if trimmed.is_empty() || trimmed.len() > 160 {
+                                None
+                            } else if let Some(ve) = trimmed
+                                .strip_prefix("http://googleusercontent.com/")
+                                .or_else(|| trimmed.strip_prefix("https://googleusercontent.com/"))
+                                .filter(|rest| rest.starts_with("visual_element_"))
+                            {
+                                Some(ve.to_string())
+                            } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                                None
+                            } else {
+                                Some(trimmed.to_string())
+                            }
+                        })
                         .unwrap_or_else(|| format!("canvas_{turn_idx}_{c_idx}_{idx}"));
                     let title = arr
                         .get(2)
                         .and_then(Value::as_str)
-                        .filter(|s| !s.trim().is_empty())
+                        .filter(|s| is_sane_widget_title(s))
                         .or_else(|| {
                             arr.get(9)
                                 .and_then(Value::as_str)
-                                .filter(|s| !s.trim().is_empty())
+                                .filter(|s| is_sane_widget_title(s))
                         })
-                        .map(ToString::to_string)
+                        .map(|s| s.trim().to_string())
                         .or_else(|| extract_html_title(&html));
                     widgets.push(WidgetRef {
                         id: widget_id,
@@ -1302,6 +1322,20 @@ fn scan_value_for_html_widgets(
         }
         _ => {}
     }
+}
+
+fn is_sane_widget_title(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 200 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    !lower.starts_with("<!doctype")
+        && !lower.starts_with("<html")
+        && !lower.contains("<head")
+        && !lower.contains("<style")
+        && !lower.contains("<script")
+        && !lower.contains('\n')
 }
 
 fn extract_html_title(html: &str) -> Option<String> {
@@ -1946,6 +1980,7 @@ fn extract_deep_research_report(
     let mut chip_id: Option<String> = None;
     let mut chip_title: Option<String> = None;
     let mut chip_ts: Option<DateTime<Utc>> = None;
+    let mut chip_kind: Option<i64> = None;
 
     for (chips_val, _) in find_slot12_field(cand, 56) {
         let Some(chips) = chips_val.as_array() else {
@@ -1972,9 +2007,11 @@ fn extract_deep_research_report(
             chip_title = c
                 .get(3)
                 .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
             chip_ts = c.get(5).and_then(parse_gemini_timestamp);
+            chip_kind = c.get(7).and_then(Value::as_i64);
             if chip_id.is_some() {
                 break;
             }
@@ -1999,12 +2036,15 @@ fn extract_deep_research_report(
         .and_then(Value::as_str)
         .filter(|s| s.trim().len() >= 200)?;
 
-    // Ensure it really is a prose/markdown report (not raw or fenced HTML Canvas app)
+    // Ensure it really is a prose/markdown report (not raw/fenced HTML Canvas app or fenced quiz)
     if unwrap_html_code_fence(report_md).is_some() {
         return None;
     }
     let lower_start = report_md.trim_start().to_ascii_lowercase();
-    if lower_start.starts_with("<!doctype html") || lower_start.starts_with("<html") {
+    if lower_start.starts_with("<!doctype html")
+        || lower_start.starts_with("<html")
+        || lower_start.starts_with("```quiz")
+    {
         return None;
     }
 
@@ -2012,7 +2052,14 @@ fn extract_deep_research_report(
         .or_else(|| im_entry.first().and_then(Value::as_str).map(ToString::to_string))
         .unwrap_or_else(|| "deep_research_report".to_string());
     let title = chip_title
-        .or_else(|| im_entry.get(2).and_then(Value::as_str).map(ToString::to_string))
+        .or_else(|| {
+            im_entry
+                .get(2)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+        })
         .unwrap_or_else(|| "Отчёт Deep Research".to_string());
 
     let mut sources = Vec::new();
@@ -2032,6 +2079,35 @@ fn extract_deep_research_report(
             .unwrap_or(u64::MAX)
     });
 
+    // Reject non-DR artifacts (Canvas cheat-sheets, markdown docs with 0 sources and wrong kind)
+    let entry_kind = im_entry.get(10).and_then(Value::as_i64);
+    let has_dr_signal = chip_kind == Some(3)
+        || entry_kind == Some(3)
+        || !sources.is_empty()
+        || report_md.contains("[cite:");
+    if !has_dr_signal {
+        return None;
+    }
+
+    let mut unused_sources = Vec::new();
+    let mut seen_unused_urls = seen_src_urls.clone();
+    if let Some(slot12_57) = cand
+        .get(12)
+        .and_then(Value::as_array)
+        .and_then(|s12| s12.get(57))
+    {
+        collect_unused_report_sources(slot12_57, &mut unused_sources, &mut seen_unused_urls);
+    }
+
+    let mut visual_elements = Vec::new();
+    let mut seen_ve = HashSet::new();
+    if let Some(blocks_root) = im_entry.get(8) {
+        collect_report_visual_elements(blocks_root, cand_widgets, &mut visual_elements, &mut seen_ve);
+    }
+    if let Some(cite_root) = im_entry.get(5) {
+        collect_report_visual_elements(cite_root, cand_widgets, &mut visual_elements, &mut seen_ve);
+    }
+
     let widget_ids: Vec<Value> = cand_widgets
         .iter()
         .map(|w| Value::String(w.id.clone()))
@@ -2047,10 +2123,45 @@ fn extract_deep_research_report(
     if !sources.is_empty() {
         out.insert("sources".to_string(), Value::Array(sources));
     }
+    if !unused_sources.is_empty() {
+        out.insert("unused_sources".to_string(), Value::Array(unused_sources));
+    }
+    if !visual_elements.is_empty() {
+        out.insert("visual_elements".to_string(), Value::Array(visual_elements));
+    }
     if !widget_ids.is_empty() {
         out.insert("widget_ids".to_string(), Value::Array(widget_ids));
     }
     Some(Value::Object(out))
+}
+
+fn host_from_url_str(url: &str) -> String {
+    let without_scheme = url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url);
+    let host_port = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
+    host_port
+        .strip_prefix("www.")
+        .unwrap_or(host_port)
+        .to_string()
+}
+
+fn strip_simple_html_tags(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => cleaned.push(ch),
+            _ => {}
+        }
+    }
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn collect_report_sources(
@@ -2061,25 +2172,33 @@ fn collect_report_sources(
 ) {
     match val {
         Value::Array(arr) => {
-            // Web citation tuple shape: [[favicon_url, url, title, null, null, highlight_url], cite_index, ...]
+            // Web citation tuple shape: [[favicon_url, url, title_or_null, null, null, highlight_url], cite_index, ...]
             if let (Some(inner), Some(idx)) = (
                 arr.first().and_then(Value::as_array),
                 arr.get(1).and_then(Value::as_u64),
-            ) && let (Some(url), Some(title)) = (
-                inner.get(1).and_then(Value::as_str).filter(|s| s.starts_with("http://") || s.starts_with("https://")),
-                inner.get(2).and_then(Value::as_str).filter(|s| !s.trim().is_empty()),
-            ) && !url.contains("googleusercontent.com/immersive_entry_chip")
-                && seen_urls.insert(url.to_string())
+            ) && let Some(url) = inner
+                .get(1)
+                .and_then(Value::as_str)
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                && !url.contains("googleusercontent.com/immersive_entry_chip")
                 && seen_indices.insert(idx)
             {
+                let title = inner
+                    .get(2)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| host_from_url_str(url));
                 let favicon = inner
                     .first()
                     .and_then(Value::as_str)
                     .filter(|s| s.starts_with("https://"));
+                seen_urls.insert(url.to_string());
                 let mut src = serde_json::Map::new();
                 src.insert("index".to_string(), json!(idx));
                 src.insert("url".to_string(), Value::String(url.to_string()));
-                src.insert("title".to_string(), Value::String(title.trim().to_string()));
+                src.insert("title".to_string(), Value::String(title));
                 if let Some(fav) = favicon {
                     src.insert("favicon_url".to_string(), Value::String(fav.to_string()));
                 }
@@ -2095,6 +2214,116 @@ fn collect_report_sources(
         Value::Object(map) => {
             for v in map.values() {
                 collect_report_sources(v, out, seen_urls, seen_indices);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_unused_report_sources(
+    val: &Value,
+    out: &mut Vec<Value>,
+    seen_urls: &mut HashSet<String>,
+) {
+    match val {
+        Value::Array(arr) => {
+            if arr.len() >= 3
+                && let Some(fav) = arr.first().and_then(Value::as_str).filter(|s| s.contains("faviconV2"))
+                && let Some(url) = arr
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                && !url.contains("googleusercontent.com")
+                && seen_urls.insert(url.to_string())
+            {
+                let title = arr
+                    .get(2)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| host_from_url_str(url));
+                let mut src = serde_json::Map::new();
+                src.insert("url".to_string(), Value::String(url.to_string()));
+                src.insert("title".to_string(), Value::String(title));
+                src.insert("favicon_url".to_string(), Value::String(fav.to_string()));
+                out.push(Value::Object(src));
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    collect_unused_report_sources(child, out, seen_urls);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_unused_report_sources(v, out, seen_urls);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_report_visual_elements(
+    val: &Value,
+    cand_widgets: &[WidgetRef],
+    out: &mut Vec<Value>,
+    seen_markers: &mut HashSet<String>,
+) {
+    match val {
+        Value::Array(arr) => {
+            if let Some(meta) = arr.first().and_then(Value::as_array)
+                && let Some(raw_marker) = meta.first().and_then(Value::as_str)
+                && let Some(marker) = raw_marker
+                    .strip_prefix("http://googleusercontent.com/")
+                    .or_else(|| raw_marker.strip_prefix("https://googleusercontent.com/"))
+                    .filter(|s| s.starts_with("visual_element_"))
+                && seen_markers.insert(marker.to_string())
+            {
+                let title = meta
+                    .get(2)
+                    .and_then(Value::as_str)
+                    .map(strip_simple_html_tags)
+                    .filter(|s| !s.is_empty());
+                let description = meta
+                    .get(3)
+                    .and_then(Value::as_str)
+                    .map(strip_simple_html_tags)
+                    .filter(|s| !s.is_empty());
+                let html_sha = arr
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .filter(|s| looks_like_html_document(s))
+                    .map(|html| hex::encode(Sha256::digest(html.as_bytes())));
+                let widget_id = html_sha
+                    .as_deref()
+                    .and_then(|sha| cand_widgets.iter().find(|w| w.sha256 == sha))
+                    .or_else(|| cand_widgets.iter().find(|w| w.id == marker))
+                    .map(|w| w.id.clone());
+                let mut obj = serde_json::Map::new();
+                obj.insert("marker".to_string(), Value::String(marker.to_string()));
+                if let Some(wid) = widget_id {
+                    obj.insert("widget_id".to_string(), Value::String(wid));
+                }
+                if let Some(t) = title {
+                    obj.insert("title".to_string(), Value::String(t));
+                }
+                if let Some(d) = description {
+                    obj.insert("description".to_string(), Value::String(d));
+                }
+                out.push(Value::Object(obj));
+                return;
+            }
+            for child in arr {
+                if child.is_array() || child.is_object() {
+                    collect_report_visual_elements(child, cand_widgets, out, seen_markers);
+                }
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values() {
+                collect_report_visual_elements(v, cand_widgets, out, seen_markers);
             }
         }
         _ => {}

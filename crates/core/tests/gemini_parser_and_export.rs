@@ -1198,3 +1198,153 @@ fn parses_generated_music_and_video_media() {
     assert_eq!(videos.len(), 1);
     assert_eq!(videos[0]["filename"], "rocket_launch_clip.mp4");
 }
+
+#[test]
+fn fixes_dr_visual_element_titles_null_source_titles_unused_sources_and_rejects_quiz() {
+    let html_doc = "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"UTF-8\"><title>Юнит-экономика 3D-печати</title></head><body><div>".to_string()
+        + &"x".repeat(250)
+        + "</div></body></html>";
+    let report_md = "Введение в рынок 3D-печати [cite: 1, 2].\n\nhttp://googleusercontent.com/visual_element_0\n\n".to_string()
+        + &"Подробный аналитический абзац о юнит-экономике и маркетплейсах. ".repeat(6);
+    let mut slot12 = vec![serde_json::Value::Null; 69];
+    slot12[56] = json!([
+        [
+            ["http://googleusercontent.com/immersive_entry_chip/0"],
+            "im_dr_ve",
+            "task-1",
+            "Идеи 3D-печати\n",
+            null,
+            [1798234396, 0],
+            null,
+            3
+        ]
+    ]);
+    slot12[57] = json!([
+        null,
+        [null, null, null, null, [
+            null, null, [
+                ["https://t0.gstatic.com/faviconV2?url=https://example.org/&client=BARD", "https://example.org/used", "Used Page"],
+                ["https://t0.gstatic.com/faviconV2?url=https://unused.example/&client=BARD", "https://unused.example/guide", "Unused Guide"]
+            ]
+        ]]
+    ]);
+    slot12[68] = json!([
+        [
+            ["http://googleusercontent.com/visual_element_0", null, "Краткий заголовок", "Описание с <b>жирным</b> текстом", "CODE"],
+            html_doc,
+            html_doc
+        ]
+    ]);
+
+    let quiz_md = "```quiz\n{\n  \"questions\": [{\"questionNumber\": 1, \"question\": \"Какой процесс деления клетки?\", \"answerOptions\": [\"Митоз\", \"Мейоз\"]}]\n}\n```".to_string()
+        + &" ".repeat(180);
+    let mut quiz_slot12 = vec![serde_json::Value::Null; 57];
+    quiz_slot12[56] = json!([
+        [["http://googleusercontent.com/immersive_entry_chip/0"], "im_quiz_1", "task-q", "Тест по биологии", null, [1798234396, 0], null, 2]
+    ]);
+
+    let mut payload: serde_json::Value = serde_json::from_str(
+        r#"[
+        [
+            [
+                ["c_dr_ve", "r_1"],
+                ["c_dr_ve", ""],
+                [["Исследуй"]],
+                [
+                    [
+                        [
+                            "rc_dr_ve",
+                            ["Вот отчёт.\nhttp://googleusercontent.com/immersive_entry_chip/0\n"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [],
+                            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                            [
+                                [
+                                    "im_dr_ve", null, "Идеи 3D-печати", "task-1", "",
+                                    [{
+                                        "44": [
+                                            [[" [cite: 1, 2]"], [
+                                                [null, null, null, [["https://t0.gstatic.com/faviconV2?x=1", "https://example.org/used", "Used Page", null, null, "https://example.org/used"], 1]],
+                                                [null, null, null, [["https://t0.gstatic.com/faviconV2?x=2", "https://notitle.example/post", null, null, null, "https://notitle.example/post"], 2]]
+                                            ]]
+                                        ],
+                                        "69": []
+                                    }],
+                                    null, null, null, "im_dr_ve", 3
+                                ]
+                            ]
+                        ]
+                    ],
+                    null, [[1798234396, 0]], "rc_dr_ve"
+                ],
+                [1798234396, 0]
+            ],
+            [
+                ["c_dr_ve", "r_2"],
+                ["c_dr_ve", "rc_dr_ve"],
+                [["Тест"]],
+                [
+                    [
+                        [
+                            "rc_quiz",
+                            ["http://googleusercontent.com/immersive_entry_chip/0"],
+                            null, null, null, null, null, null,
+                            [2], "ru", null, null,
+                            [],
+                            null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                            [["im_quiz_1", null, "Тест по биологии", "task-q", "", null, null, null, null, "im_quiz_1", 2]]
+                        ]
+                    ],
+                    null, [[1798234500, 0]], "rc_quiz"
+                ],
+                [1798234500, 0]
+            ]
+        ]
+    ]"#,
+    )
+    .expect("valid json");
+    payload[0][0][3][0][0][30][0][4] = json!(report_md);
+    payload[0][0][3][0][0][30][0][5][0]["69"] = json!([
+        [
+            ["http://googleusercontent.com/visual_element_0", null, "Краткий заголовок", "Описание с <b>жирным</b> текстом", "CODE"],
+            html_doc,
+            html_doc
+        ]
+    ]);
+    payload[0][1][3][0][0][30][0][4] = json!(quiz_md);
+    payload[0][0][3][0][0][12] = serde_json::Value::Array(slot12);
+    payload[0][1][3][0][0][12] = serde_json::Value::Array(quiz_slot12);
+
+    let now = Utc.timestamp_opt(1798234600, 0).single().unwrap();
+    let doc = parse_gemini_h_nv_q_hb("dr_ve", Some("DR VE"), &payload, &GeminiIndexMap::default(), now)
+        .expect("parse dr_ve");
+
+    let node = &doc.nodes["rc_dr_ve"];
+    assert_eq!(node.widgets.len(), 1);
+    assert_eq!(node.widgets[0].id, "visual_element_0");
+    assert_eq!(node.widgets[0].title.as_deref(), Some("Юнит-экономика 3D-печати"));
+
+    let rep = &node.metadata["deep_research_report"];
+    assert_eq!(rep["title"], "Идеи 3D-печати");
+    let srcs = rep["sources"].as_array().expect("sources");
+    assert_eq!(srcs.len(), 2);
+    assert_eq!(srcs[1]["index"], 2);
+    assert_eq!(srcs[1]["title"], "notitle.example");
+
+    let unused = rep["unused_sources"].as_array().expect("unused_sources");
+    assert_eq!(unused.len(), 1);
+    assert_eq!(unused[0]["url"], "https://unused.example/guide");
+
+    let ves = rep["visual_elements"].as_array().expect("visual_elements");
+    assert_eq!(ves.len(), 1);
+    assert_eq!(ves[0]["marker"], "visual_element_0");
+    assert_eq!(ves[0]["widget_id"], "visual_element_0");
+    assert_eq!(ves[0]["title"], "Краткий заголовок");
+    assert_eq!(ves[0]["description"], "Описание с жирным текстом");
+
+    assert!(
+        doc.nodes["rc_quiz"].metadata.get("deep_research_report").is_none(),
+        "fenced quiz must not be misclassified as deep_research_report"
+    );
+}
