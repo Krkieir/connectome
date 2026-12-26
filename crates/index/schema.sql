@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS messages (
     thinking_norm      TEXT NOT NULL DEFAULT '',
     content_md         TEXT NOT NULL DEFAULT '',
     content_md_norm    TEXT NOT NULL DEFAULT '',
+    input_tokens       INTEGER,
+    output_tokens      INTEGER,
+    cache_read_tokens  INTEGER,
     UNIQUE(chat_id, node_id)
 );
 

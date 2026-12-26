@@ -263,8 +263,9 @@ fn upsert_chat_and_messages(
     let mut stmt = conn.prepare_cached(
         "INSERT INTO messages (
             chat_id, node_id, role, is_active_branch, timestamp,
-            thinking, thinking_norm, content_md, content_md_norm
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            thinking, thinking_norm, content_md, content_md_norm,
+            input_tokens, output_tokens, cache_read_tokens
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?;
 
     for node in doc.nodes.values() {
@@ -279,6 +280,12 @@ fn upsert_chat_and_messages(
             Role::System => "system",
             Role::Tool => "tool",
         };
+        let input_tokens = node.metadata.get("input_tokens").and_then(|v| v.as_i64());
+        let output_tokens = node.metadata.get("output_tokens").and_then(|v| v.as_i64());
+        let cache_read_tokens = node
+            .metadata
+            .get("cache_read_tokens")
+            .and_then(|v| v.as_i64());
 
         stmt.execute(params![
             doc.id,
@@ -290,6 +297,9 @@ fn upsert_chat_and_messages(
             thinking_norm,
             node.content_md,
             content_norm,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
         ])?;
     }
 

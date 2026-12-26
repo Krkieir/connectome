@@ -49,7 +49,7 @@ pub struct TagCount {
     pub count: i64,
 }
 
-pub const INDEX_SCHEMA_VERSION: &str = "7";
+pub const INDEX_SCHEMA_VERSION: &str = "8";
 
 /// Normalizes Cyrillic `'ё'` / `'Ё'` to `'е'` / `'Е'` for consistent FTS5 indexing and querying.
 pub fn normalize_yo(input: &str) -> String {
@@ -107,7 +107,7 @@ impl IndexDb {
                 .optional()?;
             !matches!(
                 version.as_deref(),
-                Some("5") | Some("6") | Some(INDEX_SCHEMA_VERSION)
+                Some("5") | Some("6") | Some("7") | Some(INDEX_SCHEMA_VERSION)
             )
         } else {
             false
@@ -117,6 +117,7 @@ impl IndexDb {
             drop_all_objects(&conn)?;
         } else if meta_exists {
             migrate_to_v7(&conn)?;
+            migrate_to_v8(&conn)?;
         }
 
         conn.execute_batch(SCHEMA_SQL)?;
@@ -460,6 +461,22 @@ fn migrate_to_v7(conn: &Connection) -> Result<(), IndexError> {
         }
     }
 
+    Ok(())
+}
+
+/// Non-destructive migration to schema v8:
+/// adds optional exact token usage columns (`input_tokens`, `output_tokens`, `cache_read_tokens`) to `messages`.
+fn migrate_to_v8(conn: &Connection) -> Result<(), IndexError> {
+    if table_exists(conn, "messages")? {
+        for col in ["input_tokens", "output_tokens", "cache_read_tokens"] {
+            if !table_has_column(conn, "messages", col)? {
+                conn.execute(
+                    &format!("ALTER TABLE messages ADD COLUMN {col} INTEGER"),
+                    [],
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 
