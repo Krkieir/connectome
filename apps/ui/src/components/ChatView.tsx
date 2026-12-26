@@ -117,6 +117,7 @@ function GeminiInlineImage({
           src={image.url}
           alt={image.alt || image.caption || ""}
           loading="lazy"
+          decoding="async"
           onLoad={(e) => {
             const { naturalWidth, naturalHeight } = e.currentTarget;
             if (naturalWidth > 0 && naturalHeight > 0) {
@@ -291,6 +292,7 @@ function AttachmentGallery({
                 src={url}
                 alt={att.filename}
                 loading="lazy"
+                decoding="async"
                 onError={() =>
                   setFailedIds((prev) => (prev[att.id] ? prev : { ...prev, [att.id]: true }))
                 }
