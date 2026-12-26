@@ -219,3 +219,123 @@ async fn harvester_rejects_oversized_and_404_assets() {
     cdn_handle.abort();
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[tokio::test]
+async fn harvest_chat_widgets_follows_redirects_and_preserves_widget_id() {
+    use axum::response::Redirect;
+    use connectome_core::{ChatDocument, write_atomic};
+
+    let app = Router::new()
+        .route(
+            "/tw",
+            get(|| async { Redirect::temporary("/tw/3.4.17") }),
+        )
+        .route(
+            "/tw/3.4.17",
+            get(|| async {
+                (
+                    [(CONTENT_TYPE, HeaderValue::from_static("text/javascript"))],
+                    "window.tailwind = { config: {} };",
+                )
+            }),
+        )
+        .route(
+            "/fonts.css",
+            get(|| async {
+                (
+                    [(CONTENT_TYPE, HeaderValue::from_static("text/css"))],
+                    "body { font-family: Inter, sans-serif; }",
+                )
+            }),
+        )
+        .route(
+            "/dead.js",
+            get(|| async { StatusCode::NOT_FOUND.into_response() }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let cdn_addr = listener.local_addr().unwrap();
+    let cdn_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let temp_root = std::env::temp_dir().join(format!(
+        "ai_archive_widgets_chat_test_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&temp_root);
+    let store = ArchiveStore::new(&temp_root);
+    store.ensure_layout().unwrap();
+
+    let raw_html = format!(
+        r#"<!DOCTYPE html>
+<html><head>
+  <script src="http://{cdn_addr}/tw"></script>
+  <link href="http://{cdn_addr}/fonts.css" rel="stylesheet" />
+  <script src="http://{cdn_addr}/dead.js"></script>
+</head><body><main class="grid">ok</main></body></html>"#
+    );
+    let raw_sha = hex::encode(Sha256::digest(raw_html.as_bytes()));
+    let raw_rel = format!("widgets/{raw_sha}.html");
+    write_atomic(&store.resolve_safe(&raw_rel).unwrap(), raw_html.as_bytes()).unwrap();
+
+    let mut doc: ChatDocument = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "id": "gemini_demo",
+        "external_id": "demo",
+        "provider": "gemini",
+        "title": "Demo",
+        "model": null,
+        "created_at": "2026-12-26T00:00:00Z",
+        "updated_at": "2026-12-26T00:00:00Z",
+        "source_url": null,
+        "content_hash": "",
+        "root_ids": ["n1"],
+        "active_leaf_id": "n1",
+        "nodes": {
+            "n1": {
+                "id": "n1",
+                "parent_id": null,
+                "children_ids": [],
+                "role": "assistant",
+                "timestamp": "2026-12-26T00:00:00Z",
+                "thinking": null,
+                "content_md": "Rocket simulator",
+                "attachments": [],
+                "widgets": [{
+                    "id": "c_demo_rocket_simulator.html",
+                    "sha256": raw_sha,
+                    "title": "Симулятор запуска и посадки ракеты",
+                    "kind": "canvas",
+                    "relative_path": raw_rel,
+                    "vendor_hashes": []
+                }],
+                "metadata": null
+            }
+        }
+    }))
+    .unwrap();
+
+    let harvester = VendorHarvester::with_defaults().unwrap();
+    let updated = harvester.harvest_chat_widgets(&store, &mut doc).await;
+    assert_eq!(updated, 1);
+
+    let w = &doc.nodes["n1"].widgets[0];
+    assert_eq!(w.id, "c_demo_rocket_simulator.html");
+    assert_ne!(w.sha256, raw_sha);
+    assert_eq!(w.vendor_hashes.len(), 2);
+
+    let tw_hash = hex::encode(Sha256::digest(b"window.tailwind = { config: {} };"));
+    let css_hash = hex::encode(Sha256::digest(b"body { font-family: Inter, sans-serif; }"));
+    assert!(w.vendor_hashes.contains(&tw_hash));
+    assert!(w.vendor_hashes.contains(&css_hash));
+
+    let rewritten = fs::read_to_string(store.resolve_safe(&w.relative_path).unwrap()).unwrap();
+    assert!(rewritten.contains(&format!("../vendor/{tw_hash}.js")));
+    assert!(rewritten.contains(&format!("../vendor/{css_hash}.css")));
+    assert!(!rewritten.contains(&format!("http://{cdn_addr}/tw\"")));
+    assert!(!rewritten.contains(&format!("http://{cdn_addr}/fonts.css\"")));
+
+    cdn_handle.abort();
+    let _ = fs::remove_dir_all(&temp_root);
+}

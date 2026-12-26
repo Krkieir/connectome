@@ -1743,6 +1743,9 @@ export function GeminiWidgetSidePanel({
   const [sourceErr, setSourceErr] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const autoTriedRef = useRef<Set<string>>(new Set());
+  const onReharvestedRef = useRef(onReharvested);
+  onReharvestedRef.current = onReharvested;
 
   const safeTitle = sanitizeWidgetTitle(title, kind === "document" ? "Документ" : "Интерактивная страница");
 
@@ -1775,6 +1778,34 @@ export function GeminiWidgetSidePanel({
     setSourceHtml(null);
     setSourceErr(null);
   }, [widget.sha256]);
+
+  useEffect(() => {
+    if (!chatId || widget.vendor_hashes.length > 0) return;
+    if (autoTriedRef.current.has(widget.id)) return;
+    autoTriedRef.current.add(widget.id);
+
+    let cancelled = false;
+    setCaching(true);
+    void client
+      .reharvestChatWidgets(chatId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.harvested > 0) {
+          onReharvestedRef.current?.();
+          setReloadKey((k) => k + 1);
+        }
+      })
+      .catch(() => {
+        // Non-fatal: widget remains viewable offline
+      })
+      .finally(() => {
+        if (!cancelled) setCaching(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chatId, widget.id, widget.vendor_hashes.length, client]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

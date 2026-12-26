@@ -830,6 +830,10 @@ async fn sync_single_gemini_account(
             )
             .await;
 
+            if let Ok(harvester) = connectome_widgets::VendorHarvester::with_defaults() {
+                let _ = harvester.harvest_chat_widgets(&store_c, &mut doc).await;
+            }
+
             let mut meta = doc.metadata.as_object().cloned().unwrap_or_default();
             if summary.is_pinned {
                 meta.insert("gemini_pinned".to_string(), serde_json::Value::Bool(true));
