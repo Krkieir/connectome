@@ -172,6 +172,7 @@ html, body, #root {
 .gem-chat-scroll {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px 20px 156px;
 }
 
@@ -338,6 +339,97 @@ html, body, #root {
 
 .markdown-body p {
   margin: 0 0 12px;
+}
+
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 16px;
+  display: block;
+  margin: 12px 0;
+}
+
+/* Gemini inline <Image> figures (generated hero & centered web search diagrams) */
+.gem-inline-figure {
+  margin: 14px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+}
+
+.gem-inline-figure--generated {
+  width: 100%;
+}
+
+.gem-inline-figure--search {
+  width: fit-content;
+  max-width: min(100%, 580px);
+  margin: 16px auto;
+}
+
+.gem-inline-figure--search.is-portrait {
+  max-width: min(100%, 400px);
+}
+
+.gem-inline-figure--search.is-landscape {
+  max-width: min(100%, 580px);
+}
+
+.gem-inline-img-btn {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 28px;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.gem-inline-figure--generated .gem-inline-img-btn {
+  width: 100%;
+}
+
+.gem-inline-figure--search .gem-inline-img-btn {
+  background: #fff;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+.gem-inline-img-btn img {
+  display: block;
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 28px;
+  transition: transform 0.2s ease;
+}
+
+.gem-inline-figure--generated .gem-inline-img-btn img {
+  width: 100%;
+  max-height: 760px;
+  object-fit: cover;
+}
+
+.gem-inline-figure--search .gem-inline-img-btn img {
+  max-height: 520px;
+}
+
+.gem-inline-img-btn:hover img {
+  transform: scale(1.01);
+}
+
+.gem-inline-caption {
+  margin: 8px 16px 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-family: var(--font-mono, "Google Sans Code", ui-monospace, monospace);
+  color: var(--gem-lumi-on-surface-variant);
+  text-align: center;
 }
 
 .markdown-body strong {
@@ -706,6 +798,7 @@ html, body, #root {
 .attachments-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
 }
@@ -757,12 +850,14 @@ html, body, #root {
 .attachment-chip {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   gap: 6px;
   padding: 6px 12px;
   background: var(--gem-sys-color--surface-container);
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 9999px;
   font-size: 12px;
+  line-height: 1.3;
   color: inherit;
   text-decoration: none;
 }
@@ -1807,10 +1902,7 @@ html, body, #root {
 .gem-steps-card,
 .gem-timeline-card {
   margin: 14px 0;
-  padding: 16px 18px;
-  border-radius: 20px;
-  background: var(--gem-sys-color--surface-container);
-  border: 1px solid var(--gem-sys-color--outline-variant);
+  padding: 6px 0;
   display: flex;
   flex-direction: column;
 }
@@ -1847,8 +1939,33 @@ html, body, #root {
   height: 10px;
   margin-top: 6px;
   border-radius: 9999px;
-  background: var(--gem-sys-color--primary);
-  box-shadow: 0 0 0 4px var(--gem-sys-color--primary-container);
+  border: 1.5px solid var(--gem-sys-color--on-surface-variant);
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.gem-timeline-row .gem-step-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.gem-timeline-row .gem-step-subtitle {
+  order: 2;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-style: italic;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-timeline-row .gem-step-title {
+  order: 1;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .gem-step-line {
@@ -4642,8 +4759,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  width: min(56vw, 760px);
-  min-width: 400px;
+  width: min(50vw, 680px);
+  min-width: 380px;
   margin: 12px 16px 12px 8px;
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 24px;
@@ -4814,4 +4931,881 @@ html, body, #root {
   .gem-dr-btn-confirm {
     width: 100%;
   }
+}
+
+/* ---------- Gemini Demo Capabilities: Checklist, YouTube, Maps, Drive, Widget Panel ---------- */
+
+.gem-widget-panel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+}
+
+.gem-widget-panel-body > .widget-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  border-radius: 16px;
+}
+
+.gem-widget-panel-body .widget-iframe {
+  flex: 1;
+  height: auto !important;
+  min-height: 480px;
+}
+
+.gem-widget-panel-body .widget-toolbar {
+  padding: 6px 10px;
+  min-height: 36px;
+}
+
+/* --- Interactive Checklist Card (<TemplateWidget templateName="checklist">) --- */
+
+.gem-checklist-card {
+  margin: 14px 0;
+  padding: 20px;
+  border-radius: 24px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+}
+
+.gem-checklist-title {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  margin-bottom: 14px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-checklist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.gem-checklist-pill {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: transparent;
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gem-checklist-pill:hover {
+  background: var(--hover-bg);
+}
+
+.gem-checklist-pill.active {
+  border-color: transparent;
+  background: var(--gem-lumi-accent-container);
+  color: var(--gem-lumi-on-surface);
+}
+
+.gem-checklist-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gem-checklist-group.divided {
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--gem-sys-color--outline-variant) 55%, transparent);
+}
+
+.gem-checklist-cat-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gem-lumi-on-surface-variant);
+  margin-bottom: 8px;
+}
+
+.gem-checklist-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.gem-checklist-row:hover {
+  background: var(--hover-bg);
+}
+
+.gem-checklist-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--gem-sys-color--outline);
+  background: transparent;
+  color: var(--gem-lumi-surface-bright);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.gem-checklist-box.checked {
+  border-color: var(--gem-lumi-on-surface);
+  background: var(--gem-lumi-on-surface);
+}
+
+.gem-checklist-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gem-checklist-label {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-checklist-row.checked .gem-checklist-label {
+  opacity: 0.85;
+}
+
+.gem-checklist-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+/* --- YouTube Video Carousel --- */
+
+.gem-yt-carousel {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 260px);
+  gap: 12px;
+  margin: 14px 0;
+  padding-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.gem-yt-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-lumi-surface-bright);
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.gem-yt-card:hover {
+  border-color: var(--gem-sys-color--outline);
+  transform: translateY(-1px);
+}
+
+.gem-yt-thumb-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--gem-lumi-surface-dim);
+  overflow: hidden;
+}
+
+.gem-yt-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gem-yt-thumb-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-yt-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.gem-yt-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+}
+
+.gem-yt-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--gem-sys-color--on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gem-yt-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-yt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #ff0000;
+  flex-shrink: 0;
+}
+
+.gem-yt-sub {
+  font-size: 11.5px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+/* --- Google Maps Places & Route --- */
+
+.gem-maps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.gem-maps-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.gem-maps-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--gem-lumi-surface-dim);
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-maps-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.gem-maps-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-bright);
+  color: #ea4335;
+  flex-shrink: 0;
+}
+
+.gem-maps-pin.route {
+  color: var(--gem-audio-accent);
+}
+
+.gem-maps-card-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.gem-maps-title {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-maps-rating-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.gem-maps-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #f59e0b;
+  font-weight: 500;
+}
+
+.gem-maps-muted {
+  color: var(--gem-lumi-on-surface-variant);
+  font-size: 12px;
+}
+
+.gem-maps-detail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-maps-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.gem-maps-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.gem-maps-btn:hover {
+  opacity: 0.85;
+}
+
+.gem-maps-route-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--gem-lumi-surface-dim);
+  color: inherit;
+  text-decoration: none;
+}
+
+.gem-maps-route-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.gem-maps-route-btn {
+  flex-shrink: 0;
+  height: 32px;
+  font-size: 13px;
+}
+
+/* --- Google Drive File Chips (Docs / Sheets / Slides) --- */
+
+.gem-drive-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.gem-drive-chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 300px;
+  min-width: 260px;
+  max-width: 480px;
+  padding: 16px 18px;
+  border-radius: 24px;
+  background: var(--gem-lumi-surface-dim);
+  color: var(--gem-lumi-on-surface);
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.gem-drive-chip:hover {
+  background: color-mix(in srgb, var(--gem-lumi-on-surface) 5%, var(--gem-lumi-surface-dim));
+}
+
+.gem-drive-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  color: #fff;
+}
+
+.gem-drive-icon.sheets {
+  background: #0f9d58;
+}
+
+.gem-drive-icon.docs {
+  background: #4285f4;
+}
+
+.gem-drive-icon.slides {
+  background: #f4b400;
+}
+
+.gem-drive-icon.drive {
+  background: var(--gem-sys-color--surface-container-highest);
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-drive-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.gem-drive-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--gem-lumi-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-drive-sub {
+  font-size: 11.5px;
+  line-height: 15px;
+  color: var(--gem-lumi-on-surface-variant);
+}
+
+.gem-drive-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-lumi-on-surface);
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* --- Interactive OSM Map Preview (Gemini Maps) --- */
+
+.gem-map-preview {
+  position: relative;
+  width: 100%;
+  height: 340px;
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background:
+    linear-gradient(to right, rgba(128, 128, 128, 0.08) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(to bottom, rgba(128, 128, 128, 0.08) 1px, transparent 1px) 0 0 / 32px 32px,
+    var(--gem-lumi-surface-dim);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.gem-map-preview:active {
+  cursor: grabbing;
+}
+
+.gem-map-tiles-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .gem-map-tiles-layer {
+  filter: invert(0.92) hue-rotate(180deg) brightness(0.9) contrast(0.92);
+}
+
+.gem-map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  max-width: none;
+  pointer-events: none;
+  display: block;
+}
+
+.gem-map-route-svg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gem-map-pins-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gem-map-marker {
+  position: absolute;
+  transform: translate(-50%, -95%);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+  transition: transform 0.14s ease;
+}
+
+.gem-map-marker:hover,
+.gem-map-marker.active {
+  transform: translate(-50%, -95%) scale(1.16);
+  z-index: 3;
+}
+
+.gem-map-head-pill {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-lumi-on-surface);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  pointer-events: none;
+}
+
+.gem-map-head-pill svg {
+  color: #ea4335;
+}
+
+.gem-map-popup {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  max-width: min(320px, calc(100% - 76px));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-lumi-on-surface);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-size: 12.5px;
+  z-index: 4;
+  cursor: default;
+}
+
+.gem-map-popup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.gem-map-popup-close {
+  border: 0;
+  background: transparent;
+  color: var(--gem-lumi-on-surface-variant);
+  padding: 2px;
+  cursor: pointer;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.gem-map-popup-close:hover {
+  background: var(--hover-bg);
+}
+
+.gem-map-popup-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gem-audio-accent);
+  text-decoration: none;
+}
+
+.gem-map-popup-link:hover {
+  text-decoration: underline;
+}
+
+.gem-map-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 3;
+}
+
+.gem-map-zoom-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--gem-lumi-surface-bright);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.gem-map-zoom-sep {
+  height: 1px;
+  background: var(--gem-sys-color--outline-variant);
+}
+
+.gem-map-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: var(--gem-lumi-surface-bright);
+  color: var(--gem-lumi-on-surface);
+  cursor: pointer;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.gem-map-zoom-group .gem-map-ctrl-btn {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.gem-map-ctrl-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gem-lumi-on-surface) 7%, var(--gem-lumi-surface-bright));
+}
+
+.gem-map-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.gem-map-offline-pill {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 11px;
+}
+
+.gem-map-attribution {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gem-lumi-surface-bright) 82%, transparent);
+  color: var(--gem-lumi-on-surface-variant);
+  font-size: 10px;
+  line-height: 14px;
+  text-decoration: none;
+  z-index: 2;
+}
+
+/* --- Inline Document Preview (<generated-file> HTML/PDF) --- */
+
+.gem-doc-inline-card {
+  width: 100%;
+  margin: 14px 0;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-lumi-surface-bright);
+}
+
+.gem-doc-inline-card.selected {
+  border-color: var(--gem-audio-accent);
+}
+
+.gem-doc-inline-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--gem-lumi-surface-dim);
+  border-bottom: 1px solid var(--gem-sys-color--outline-variant);
+}
+
+.gem-doc-inline-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--gem-lumi-on-surface);
+}
+
+.gem-doc-inline-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-doc-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.gem-doc-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-lumi-on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.gem-doc-inline-btn:hover {
+  background: color-mix(in srgb, var(--gem-lumi-on-surface) 8%, transparent);
+  color: var(--gem-lumi-on-surface);
+}
+
+.gem-doc-inline-iframe {
+  display: block;
+  width: 100%;
+  height: 440px;
+  border: 0;
+  background: #fff;
+}
+
+/* --- Drive Copy Button --- */
+
+.gem-drive-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-lumi-on-surface-variant);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.gem-drive-copy-btn:hover {
+  background: color-mix(in srgb, var(--gem-lumi-on-surface) 8%, transparent);
+  color: var(--gem-lumi-on-surface);
+}
+
+/* --- Generated Video Player & Mini-App Fallback --- */
+
+.gem-video-card {
+  margin: 14px 0;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-lumi-surface-dim);
+}
+
+.gem-video-el {
+  display: block;
+  width: 100%;
+  max-height: 480px;
+  background: #000;
+}
+
+.gem-video-offline {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--gem-lumi-on-surface-variant);
+  font-size: 13px;
+}
+
+.gem-video-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.gem-video-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--gem-lumi-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gem-miniapp-fallback {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 0;
+  padding: 16px 18px;
+  border-radius: 24px;
+  background: var(--gem-lumi-surface-dim);
+  border: 1px dashed var(--gem-sys-color--outline-variant);
+}
+
+.gem-miniapp-meta {
+  flex: 1;
+  min-width: 0;
 }

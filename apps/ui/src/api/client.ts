@@ -55,6 +55,7 @@ import type {
   ImportChatGptJsonResult,
   InboxChatItem,
   IndexUpdateEvent,
+  MapRouteGeometry,
   MediaItem,
   Project,
   ProjectChatItem,
@@ -97,6 +98,10 @@ export interface ApiClient {
     includeImages?: boolean,
   ): Promise<void>;
   getWidgetSource(sha256: string): Promise<string>;
+  reharvestChatWidgets(chatId: string): Promise<{ harvested: number }>;
+  getMapRoute(from: string, to: string): Promise<MapRouteGeometry | null>;
+  mapTileUrl(z: number, x: number, y: number): string;
+  getMapTileDataUrl?(z: number, x: number, y: number): Promise<string>;
   getGraph(minWeight?: number): Promise<GraphData>;
   getStats(query?: StatsQuery): Promise<ArchiveStats>;
   rebuildGraph(): Promise<number>;
@@ -327,6 +332,22 @@ export class TauriApiClient implements ApiClient {
 
   getWidgetSource(sha256: string): Promise<string> {
     return invoke<string>("get_widget_source", { sha256 });
+  }
+
+  reharvestChatWidgets(chatId: string): Promise<{ harvested: number }> {
+    return invoke<{ harvested: number }>("reharvest_chat_widgets", { chatId });
+  }
+
+  getMapRoute(from: string, to: string): Promise<MapRouteGeometry | null> {
+    return invoke<MapRouteGeometry | null>("get_map_route", { from, to });
+  }
+
+  mapTileUrl(z: number, x: number, y: number): string {
+    return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  }
+
+  getMapTileDataUrl(z: number, x: number, y: number): Promise<string> {
+    return invoke<string>("get_map_tile_data_url", { z, x, y });
   }
 
   getGraph(minWeight?: number): Promise<GraphData> {
@@ -1153,6 +1174,24 @@ export class HttpApiClient implements ApiClient {
     return this.request<string>(
       `/api/v1/widgets/${encodeURIComponent(sha256)}/source`,
     );
+  }
+
+  reharvestChatWidgets(chatId: string): Promise<{ harvested: number }> {
+    return this.request<{ harvested: number }>(
+      `/api/v1/chats/${encodeURIComponent(chatId)}/reharvest-widgets`,
+      { method: "POST" },
+    );
+  }
+
+  getMapRoute(from: string, to: string): Promise<MapRouteGeometry | null> {
+    const qs = new URLSearchParams({ from, to }).toString();
+    return this.request<MapRouteGeometry | null>(`/api/v1/maps/route?${qs}`);
+  }
+
+  mapTileUrl(z: number, x: number, y: number): string {
+    const token = getStoredApiToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : "";
+    return `${this.baseUrl}/api/v1/maps/tile/${z}/${x}/${y}.png${qs}`;
   }
 
   getGraph(minWeight?: number): Promise<GraphData> {

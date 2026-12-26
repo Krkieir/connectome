@@ -63,6 +63,71 @@ export interface DeepResearchReportMeta {
   widget_ids?: string[];
 }
 
+export interface ImmersiveCardMeta {
+  id: string;
+  title: string;
+  kind: "code" | "document" | string;
+  timestamp?: string | null;
+  widget_id?: string | null;
+}
+
+export interface YoutubeVideoMeta {
+  video_id: string;
+  title: string;
+  url: string;
+  channel?: string | null;
+  avatar_url?: string | null;
+  snippet?: string | null;
+  views?: number | null;
+  likes?: number | null;
+  duration_iso?: string | null;
+  published_date?: string | null;
+  thumbnail_url?: string | null;
+}
+
+export interface MapsPlaceMeta {
+  place_id: string;
+  name: string;
+  category?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  rating?: number | null;
+  review_count?: number | null;
+  hours?: string | null;
+  website?: string | null;
+  maps_url?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface MapsRouteMeta {
+  title: string;
+  url: string;
+  summary?: string | null;
+}
+
+export interface DriveFileMeta {
+  title: string;
+  url: string;
+  mime_type?: string | null;
+  kind: "spreadsheet" | "document" | "presentation" | "file" | string;
+  tag?: string | null;
+}
+
+export interface ChecklistWidgetItem {
+  id: string;
+  label: string;
+  sublines?: string[];
+  category?: string;
+  checked?: boolean;
+}
+
+export interface ChecklistWidgetData {
+  title: string;
+  categories: string[];
+  items: ChecklistWidgetItem[];
+}
+
 export interface UnknownBlock {
   context: string;
   raw: unknown;
@@ -1130,4 +1195,27 @@ export interface RouteChatResult {
   confidence: number;
   decision: RouteDecision;
   reason: string;
+}
+
+export interface MapRouteGeometry {
+  points: [number, number][];
+  distance_m: number;
+  duration_s: number;
+}
+
+export interface GeneratedMusicMeta {
+  title: string;
+  subtitle?: string | null;
+  filename?: string | null;
+  mime_type?: string | null;
+  attachment_id?: string | null;
+  download_url?: string | null;
+}
+
+export interface GeneratedVideoMeta {
+  title: string;
+  filename?: string | null;
+  mime_type?: string | null;
+  attachment_id?: string | null;
+  download_url?: string | null;
 }

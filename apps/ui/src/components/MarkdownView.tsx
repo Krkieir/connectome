@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   FileCode2,
   Flame,
   Info,
@@ -300,23 +301,59 @@ function CodeBlock({
 
 function GemTable({ children }: { children: React.ReactNode }) {
   const tableRef = useRef<HTMLTableElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<"tsv" | "md" | null>(null);
+
+  const readMatrix = (): string[][] => {
+    const el = tableRef.current;
+    if (!el) return [];
+    return Array.from(el.querySelectorAll("tr")).map((tr) =>
+      Array.from(tr.querySelectorAll("th, td")).map((cell) =>
+        (cell.textContent ?? "").replace(/\s+/g, " ").trim(),
+      ),
+    );
+  };
 
   const handleCopyTable = async () => {
-    const el = tableRef.current;
-    if (!el) return;
-    const rows = Array.from(el.querySelectorAll("tr")).map((tr) =>
-      Array.from(tr.querySelectorAll("th, td"))
-        .map((cell) => (cell.textContent ?? "").replace(/\s+/g, " ").trim())
-        .join("\t"),
-    );
+    const rows = readMatrix().map((r) => r.join("\t"));
+    if (rows.length === 0) return;
     try {
       await navigator.clipboard.writeText(rows.join("\n"));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setCopiedMode("tsv");
+      setTimeout(() => setCopiedMode(null), 1500);
     } catch {
       // Ignore clipboard failures
     }
+  };
+
+  const handleCopyMarkdown = async () => {
+    const matrix = readMatrix();
+    if (matrix.length === 0) return;
+    const esc = (s: string) => s.replace(/\|/g, "\\|");
+    const header = `| ${matrix[0]!.map(esc).join(" | ")} |`;
+    const sep = `| ${matrix[0]!.map(() => "---").join(" | ")} |`;
+    const body = matrix.slice(1).map((r) => `| ${r.map(esc).join(" | ")} |`);
+    try {
+      await navigator.clipboard.writeText([header, sep, ...body].join("\n"));
+      setCopiedMode("md");
+      setTimeout(() => setCopiedMode(null), 1500);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleDownloadCsv = () => {
+    const matrix = readMatrix();
+    if (matrix.length === 0) return;
+    const escCsv = (s: string) =>
+      /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    const csv = matrix.map((r) => r.map(escCsv).join(",")).join("\r\n");
+    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "table.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -329,10 +366,28 @@ function GemTable({ children }: { children: React.ReactNode }) {
           type="button"
           className="gem-table-copy-btn"
           onClick={handleCopyTable}
-          title="Копировать таблицу"
+          title="Копировать таблицу (TSV)"
         >
-          {copied ? <Check size={13} /> : <Copy size={13} />}
-          <span>{copied ? "Скопировано" : "Копировать таблицу"}</span>
+          {copiedMode === "tsv" ? <Check size={13} /> : <Copy size={13} />}
+          <span>{copiedMode === "tsv" ? "Скопировано" : "Копировать"}</span>
+        </button>
+        <button
+          type="button"
+          className="gem-table-copy-btn"
+          onClick={handleCopyMarkdown}
+          title="Копировать как Markdown"
+        >
+          {copiedMode === "md" ? <Check size={13} /> : <FileCode2 size={13} />}
+          <span>{copiedMode === "md" ? "Markdown скопирован" : "Markdown"}</span>
+        </button>
+        <button
+          type="button"
+          className="gem-table-copy-btn"
+          onClick={handleDownloadCsv}
+          title="Скачать CSV"
+        >
+          <Download size={13} />
+          <span>CSV</span>
         </button>
       </div>
     </div>

@@ -34,7 +34,6 @@ import type {
   ChatDocument,
   ChatSummaryItem,
   CliAgentsView,
-  DeepResearchReportMeta,
   GeminiPaneRequest,
   GeminiSyncProgress,
   GetChatResponse,
@@ -42,7 +41,6 @@ import type {
   ProjectSummary,
   ProvidersSnapshot,
   TagCount,
-  WidgetRef,
 } from "./api/types";
 import {
   agentChoices,
@@ -53,8 +51,8 @@ import {
 import { AiHomeSessionView, type AiSessionTurn } from "./components/AiHomeSessionView";
 import { type ArchiveMode, ArchiveModeSwitch, ArchiveView } from "./components/ArchiveView";
 import { ChatPanel, type ChatPanelTab } from "./components/ChatPanel";
-import { ChatView } from "./components/ChatView";
-import { GeminiDeepResearchPanel } from "./components/GeminiRichCards";
+import { ChatView, type ActiveImmersivePanel } from "./components/ChatView";
+import { GeminiDeepResearchPanel, GeminiWidgetSidePanel } from "./components/GeminiRichCards";
 import {
   type AiOptions,
   Composer,
@@ -180,10 +178,7 @@ export function App() {
     () => window.innerWidth > 1200 && window.localStorage.getItem(PANEL_KEY) === "1",
   );
   const [panelTab, setPanelTab] = useState<ChatPanelTab>("notes");
-  const [activeReport, setActiveReport] = useState<{
-    report: DeepResearchReportMeta;
-    widgets: WidgetRef[];
-  } | null>(null);
+  const [activeReport, setActiveReport] = useState<ActiveImmersivePanel | null>(null);
   const [exportThinking, setExportThinking] = useState(true);
   const [exportImages, setExportImages] = useState(true);
   const openSeq = useRef(0);
@@ -1731,7 +1726,13 @@ export function App() {
                   onOpenChat={(id) => void openChat(id, { kind: "chat", id: shownChat.chat.id })}
                   onBatchTagApplied={() => void refreshLists()}
                   onMenuOpenChange={trackMenu}
-                  activeReportId={activeReport?.report.id ?? null}
+                  activeReportId={
+                    activeReport
+                      ? activeReport.kind === "report"
+                        ? activeReport.report.id
+                        : activeReport.card.id
+                      : null
+                  }
                   onToggleReport={setActiveReport}
                 />
                 {chat && (
@@ -1753,7 +1754,7 @@ export function App() {
                   />
                 )}
               </div>
-              {activeReport && (
+              {activeReport && activeReport.kind === "report" && (
                 <GeminiDeepResearchPanel
                   report={activeReport.report}
                   widgets={activeReport.widgets}
@@ -1761,6 +1762,34 @@ export function App() {
                   client={client}
                   onClose={() => setActiveReport(null)}
                   onMenuOpenChange={trackMenu}
+                />
+              )}
+              {activeReport && activeReport.kind === "widget" && (
+                <GeminiWidgetSidePanel
+                  title={activeReport.card.title}
+                  kind={activeReport.card.kind}
+                  widget={activeReport.widget}
+                  widgetUrl={shownChat.widget_urls[activeReport.widget.sha256]}
+                  client={client}
+                  chatId={shownChat.chat.id}
+                  onReharvested={() => {
+                    const targetId = shownChat.chat.id;
+                    const widgetId = activeReport.widget.id;
+                    void client.getChat(targetId).then((res) => {
+                      setActiveChatData(res);
+                      const updated = Object.values(res.chat.nodes)
+                        .flatMap((n) => n.widgets)
+                        .find((w) => w.id === widgetId);
+                      if (updated) {
+                        setActiveReport((prev) =>
+                          prev && prev.kind === "widget"
+                            ? { ...prev, widget: updated }
+                            : prev,
+                        );
+                      }
+                    });
+                  }}
+                  onClose={() => setActiveReport(null)}
                 />
               )}
               {chat && panelOpen && !activeReport && (

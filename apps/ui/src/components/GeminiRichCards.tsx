@@ -2,24 +2,47 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  ChevronUp,
+  Clock,
+  Code2,
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  FileText,
   Globe,
+  LocateFixed,
+  MapPin,
+  Maximize2,
+  Minus,
   MoreVertical,
+  Navigation,
   Pause,
+  Phone,
   Play,
+  Plus,
+  Presentation,
+  Printer,
   Share2,
+  Star,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type {
   AttachmentRef,
   AudioOverviewMeta,
+  ChecklistWidgetData,
   DeepResearchPlanMeta,
   DeepResearchReportMeta,
   DeepResearchReportSource,
+  DriveFileMeta,
+  GeneratedVideoMeta,
+  ImmersiveCardMeta,
+  MapRouteGeometry,
+  MapsPlaceMeta,
+  MapsRouteMeta,
   WidgetRef,
+  YoutubeVideoMeta,
 } from "../api/types";
 import type { SourceCitation } from "../utils/markdown";
 import { MarkdownView } from "./MarkdownView";
@@ -1045,5 +1068,1110 @@ export function GeminiDeepResearchPanel({
         </div>
       </div>
     </aside>
+  );
+}
+
+/* ---------- 5. Gemini Immersive Card (Canvas Code / PDF Doc) ---------- */
+
+export function GeminiImmersiveEntryCard({
+  card,
+  active,
+  widgetUrl,
+  onOpen,
+}: {
+  card: ImmersiveCardMeta;
+  active: boolean;
+  widgetUrl?: string;
+  onOpen: () => void;
+}) {
+  const tsLabel = formatChipTimestamp(card.timestamp);
+  const isDoc = card.kind === "document";
+  const [inlineExpanded, setInlineExpanded] = useState(isDoc && Boolean(widgetUrl));
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const handlePrint = () => {
+    try {
+      iframeRef.current?.contentWindow?.focus();
+      iframeRef.current?.contentWindow?.print();
+    } catch {
+      onOpen();
+    }
+  };
+
+  if (isDoc && widgetUrl && inlineExpanded) {
+    return (
+      <div className={`gem-doc-inline-card ${active ? "selected" : ""}`}>
+        <div className="gem-doc-inline-toolbar">
+          <div className="gem-doc-inline-title-wrap">
+            <FileText size={16} strokeWidth={1.8} />
+            <span className="gem-doc-inline-title" title={card.title}>
+              {card.title}
+            </span>
+          </div>
+          <div className="gem-doc-inline-actions">
+            <button
+              type="button"
+              className="gem-doc-inline-btn"
+              onClick={handlePrint}
+              title="Печать / Сохранить в PDF"
+            >
+              <Printer size={14} />
+              <span>PDF</span>
+            </button>
+            <a
+              href={widgetUrl}
+              download={`${card.title}.html`}
+              className="gem-doc-inline-btn"
+              title="Скачать HTML"
+            >
+              <Download size={14} />
+            </a>
+            <button
+              type="button"
+              className="gem-doc-inline-btn"
+              onClick={onOpen}
+              title="Открыть в боковой панели"
+            >
+              <Maximize2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="gem-doc-inline-btn"
+              onClick={() => setInlineExpanded(false)}
+              title="Свернуть превью"
+            >
+              <ChevronUp size={15} />
+            </button>
+          </div>
+        </div>
+        <iframe
+          ref={iframeRef}
+          src={widgetUrl}
+          sandbox="allow-scripts allow-same-origin allow-modals"
+          title={card.title}
+          className="gem-doc-inline-iframe"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`gem-dr-chip ${active ? "selected" : ""}`}
+      role="button"
+      tabIndex={0}
+      onClick={() => (isDoc && widgetUrl ? setInlineExpanded(true) : onOpen())}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (isDoc && widgetUrl) setInlineExpanded(true);
+          else onOpen();
+        }
+      }}
+    >
+      <span className="gem-dr-chip-icon">
+        {isDoc ? <FileText size={24} strokeWidth={1.7} /> : <Code2 size={24} strokeWidth={1.7} />}
+      </span>
+      <span className="gem-dr-chip-title">{card.title}</span>
+      {tsLabel && <span className="gem-dr-chip-sub">{tsLabel}</span>}
+      <div className="gem-dr-chip-actions">
+        <button
+          type="button"
+          className="gem-dr-open-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen();
+          }}
+        >
+          Открыть
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function GeminiWidgetSidePanel({
+  title,
+  kind,
+  widget,
+  widgetUrl,
+  client,
+  chatId,
+  onReharvested,
+  onClose,
+}: {
+  title: string;
+  kind: string;
+  widget: WidgetRef;
+  widgetUrl: string | undefined;
+  client: ApiClient;
+  chatId?: string;
+  onReharvested?: () => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <aside className="gem-dr-panel" aria-label={title}>
+      <div className="gem-dr-panel-toolbar">
+        <div className="gem-dr-panel-left">
+          {kind === "document" ? <FileText size={18} /> : <Code2 size={18} />}
+          <h2 className="gem-dr-panel-title" title={title}>
+            {title}
+          </h2>
+        </div>
+        <button
+          type="button"
+          className="gem-dr-close-btn"
+          onClick={onClose}
+          aria-label="Закрыть панель"
+          title="Закрыть панель"
+        >
+          <X size={20} />
+        </button>
+      </div>
+      <div className="gem-widget-panel-body">
+        <WidgetFrame
+          widget={widget}
+          widgetUrl={widgetUrl}
+          client={client}
+          compact
+          chatId={chatId}
+          onReharvested={onReharvested}
+        />
+      </div>
+    </aside>
+  );
+}
+
+/* ---------- 6. Gemini Interactive Checklist Widget (<TemplateWidget templateName="checklist">) ---------- */
+
+export function GeminiChecklistCard({ data }: { data: ChecklistWidgetData }) {
+  const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() => {
+    const init: Record<string, boolean> = {};
+    for (const it of data.items) init[it.id] = Boolean(it.checked);
+    return init;
+  });
+  const [activeCat, setActiveCat] = useState<string>("__all__");
+
+  const categories = useMemo(() => {
+    if (data.categories.length > 0) return data.categories;
+    return Array.from(
+      new Set(data.items.map((i) => i.category).filter((c): c is string => Boolean(c))),
+    );
+  }, [data]);
+
+  const toggleItem = (id: string) => {
+    setCheckedMap((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const shownCategories =
+    activeCat === "__all__" ? (categories.length ? categories : [""]) : [activeCat];
+
+  return (
+    <div className="gem-checklist-card">
+      <div className="gem-checklist-title">{data.title}</div>
+
+      {categories.length > 1 && (
+        <div className="gem-checklist-pills" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeCat === "__all__"}
+            className={`gem-checklist-pill ${activeCat === "__all__" ? "active" : ""}`}
+            onClick={() => setActiveCat("__all__")}
+          >
+            Все
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              role="tab"
+              aria-selected={activeCat === cat}
+              className={`gem-checklist-pill ${activeCat === cat ? "active" : ""}`}
+              onClick={() => setActiveCat(cat)}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="gem-checklist-groups">
+        {shownCategories.map((cat, gIdx) => {
+          const items = cat
+            ? data.items.filter((it) => it.category === cat)
+            : data.items;
+          if (items.length === 0) return null;
+          return (
+            <div key={cat || "all"} className={`gem-checklist-group ${gIdx > 0 ? "divided" : ""}`}>
+              {cat && <div className="gem-checklist-cat-label">{cat}</div>}
+              {items.map((item) => {
+                const isChecked = Boolean(checkedMap[item.id]);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`gem-checklist-row ${isChecked ? "checked" : ""}`}
+                    onClick={() => toggleItem(item.id)}
+                  >
+                    <span className={`gem-checklist-box ${isChecked ? "checked" : ""}`}>
+                      {isChecked && <Check size={12} strokeWidth={3} />}
+                    </span>
+                    <span className="gem-checklist-text">
+                      <span className="gem-checklist-label">{item.label}</span>
+                      {item.sublines &&
+                        item.sublines.map((sub, sIdx) => (
+                          <span key={sIdx} className="gem-checklist-sub">
+                            {sub}
+                          </span>
+                        ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 7. Gemini YouTube Video Carousel ---------- */
+
+function formatIsoDuration(iso?: string | null): string {
+  if (!iso) return "";
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso);
+  if (!m) return "";
+  const h = Number(m[1] ?? 0);
+  const min = Number(m[2] ?? 0);
+  const s = Number(m[3] ?? 0);
+  if (h > 0) return `${h}:${String(min).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return `${min}:${String(s).padStart(2, "0")}`;
+}
+
+function formatViews(v?: number | null): string {
+  if (!v || v <= 0) return "";
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")} млн`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)} тыс.`;
+  return String(v);
+}
+
+export function GeminiYoutubeCarousel({ videos }: { videos: YoutubeVideoMeta[] }) {
+  if (videos.length === 0) return null;
+  return (
+    <div className="gem-yt-carousel" role="region" aria-label="Видео YouTube">
+      {videos.map((v) => {
+        const dur = formatIsoDuration(v.duration_iso);
+        const views = formatViews(v.views);
+        return (
+          <a
+            key={v.video_id}
+            href={v.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="gem-yt-card"
+            title={v.title}
+          >
+            <div className="gem-yt-thumb-wrap">
+              {v.thumbnail_url ? (
+                <img src={v.thumbnail_url} alt={v.title} loading="lazy" className="gem-yt-thumb" />
+              ) : (
+                <div className="gem-yt-thumb-fallback">
+                  <Play size={28} />
+                </div>
+              )}
+              {dur && <span className="gem-yt-duration">{dur}</span>}
+            </div>
+            <div className="gem-yt-body">
+              <div className="gem-yt-title">{v.title}</div>
+              <div className="gem-yt-meta">
+                <span className="gem-yt-dot" aria-hidden="true" />
+                <span>{v.channel || "YouTube"}</span>
+              </div>
+              {(views || v.published_date) && (
+                <div className="gem-yt-sub">
+                  {[views ? `${views} просмотров` : "", v.published_date ?? ""]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              )}
+            </div>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- 8. Gemini Google Maps Places & Route ---------- */
+
+/* ---------- 8. Gemini Google Maps Places, Interactive Preview & Route ---------- */
+
+const TILE_SIZE = 256;
+const MIN_MAP_ZOOM = 2;
+const MAX_MAP_ZOOM = 18;
+const MAP_HEIGHT = 340;
+
+interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+function latLngToWorldPx(lat: number, lng: number, zoom: number): { x: number; y: number } {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
+  const sinLat = Math.sin((clampedLat * Math.PI) / 180);
+  const x = ((lng + 180) / 360) * scale;
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+
+function worldPxToLatLng(x: number, y: number, zoom: number): LatLng {
+  const scale = TILE_SIZE * Math.pow(2, zoom);
+  const lng = (x / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * y) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { lat, lng };
+}
+
+function parseRoutePoints(route: MapsRouteMeta | null): LatLng[] {
+  if (!route?.url) return [];
+  const pts: LatLng[] = [];
+  const re = /!1d(-?\d+(?:\.\d+)?)!2d(-?\d+(?:\.\d+)?)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(route.url)) !== null) {
+    const lng = Number(m[1]);
+    const lat = Number(m[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 85 && Math.abs(lng) <= 180) {
+      pts.push({ lat, lng });
+    }
+  }
+  return pts;
+}
+
+function computeInitialMapView(
+  points: LatLng[],
+  width: number,
+  height: number,
+): { center: LatLng; zoom: number } {
+  if (points.length === 0) {
+    return { center: { lat: 55.7558, lng: 37.6173 }, zoom: 12 };
+  }
+  if (points.length === 1) {
+    return { center: points[0]!, zoom: 15 };
+  }
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const p of points) {
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+    if (p.lng < minLng) minLng = p.lng;
+    if (p.lng > maxLng) maxLng = p.lng;
+  }
+  const center = { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2 };
+  const padW = Math.max(80, width - 120);
+  const padH = Math.max(80, height - 110);
+  let zoom = 15;
+  for (let z = 16; z >= MIN_MAP_ZOOM; z--) {
+    const tl = latLngToWorldPx(maxLat, minLng, z);
+    const br = latLngToWorldPx(minLat, maxLng, z);
+    if (Math.abs(br.x - tl.x) <= padW && Math.abs(br.y - tl.y) <= padH) {
+      zoom = z;
+      break;
+    }
+  }
+  return { center, zoom };
+}
+
+function GeminiMapsPreview({
+  places,
+  route,
+  client,
+  onRouteResolved,
+}: {
+  places: MapsPlaceMeta[];
+  route: MapsRouteMeta | null;
+  client: ApiClient;
+  onRouteResolved?: (geom: MapRouteGeometry | null) => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 680, height: MAP_HEIGHT });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [failedTiles, setFailedTiles] = useState(0);
+  const [totalTiles, setTotalTiles] = useState(0);
+  const [roadRoute, setRoadRoute] = useState<MapRouteGeometry | null>(null);
+  const [tileDataUrls, setTileDataUrls] = useState<Record<string, string>>({});
+  const fetchedTilesRef = useRef<Set<string>>(new Set());
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startCenterPx: { x: number; y: number };
+    zoom: number;
+    moved: boolean;
+  } | null>(null);
+
+  const validPlaces = useMemo(
+    () =>
+      places.filter(
+        (p): p is MapsPlaceMeta & { lat: number; lng: number } =>
+          typeof p.lat === "number" &&
+          typeof p.lng === "number" &&
+          Number.isFinite(p.lat) &&
+          Number.isFinite(p.lng),
+      ),
+    [places],
+  );
+  const routePoints = useMemo(() => parseRoutePoints(route), [route]);
+  const allPoints = useMemo(
+    () =>
+      validPlaces.length > 0
+        ? validPlaces.map((p) => ({ lat: p.lat, lng: p.lng }))
+        : routePoints,
+    [validPlaces, routePoints],
+  );
+
+  const [view, setView] = useState(() =>
+    computeInitialMapView(
+      allPoints.length > 0 ? allPoints : routePoints,
+      680,
+      MAP_HEIGHT,
+    ),
+  );
+
+  const resetView = () => {
+    const pts = validPlaces.length > 0 ? validPlaces.map((p) => ({ lat: p.lat, lng: p.lng })) : routePoints;
+    setView(computeInitialMapView(pts.length > 0 ? pts : routePoints, size.width, size.height));
+  };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0) {
+        setSize({ width: Math.round(rect.width), height: MAP_HEIGHT });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setView(
+      computeInitialMapView(
+        allPoints.length > 0 ? allPoints : routePoints,
+        size.width,
+        size.height,
+      ),
+    );
+    // Re-fit only when the underlying place/route set changes, not on drag.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [validPlaces.map((p) => p.place_id).join(","), route?.url ?? ""]);
+
+  // Fetch real road driving geometry via OSRM proxy (graceful fallback to straight line)
+  useEffect(() => {
+    if (routePoints.length < 2) {
+      setRoadRoute(null);
+      onRouteResolved?.(null);
+      return;
+    }
+    let cancelled = false;
+    const from = `${routePoints[0]!.lat},${routePoints[0]!.lng}`;
+    const to = `${routePoints[routePoints.length - 1]!.lat},${routePoints[routePoints.length - 1]!.lng}`;
+    client
+      .getMapRoute(from, to)
+      .then((geom) => {
+        if (!cancelled) {
+          setRoadRoute(geom);
+          onRouteResolved?.(geom);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRoadRoute(null);
+          onRouteResolved?.(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.url ?? ""]);
+
+  if (validPlaces.length === 0 && routePoints.length === 0) return null;
+
+  const centerPx = latLngToWorldPx(view.center.lat, view.center.lng, view.zoom);
+  const halfW = size.width / 2;
+  const halfH = size.height / 2;
+  const minTileX = Math.floor((centerPx.x - halfW) / TILE_SIZE);
+  const maxTileX = Math.floor((centerPx.x + halfW) / TILE_SIZE);
+  const minTileY = Math.floor((centerPx.y - halfH) / TILE_SIZE);
+  const maxTileY = Math.floor((centerPx.y + halfH) / TILE_SIZE);
+  const numTiles = Math.pow(2, view.zoom);
+
+  const tiles: { key: string; z: number; x: number; y: number; url: string; left: number; top: number }[] = [];
+  for (let tx = minTileX; tx <= maxTileX; tx++) {
+    for (let ty = minTileY; ty <= maxTileY; ty++) {
+      if (ty < 0 || ty >= numTiles) continue;
+      const wrappedX = ((tx % numTiles) + numTiles) % numTiles;
+      const tileId = `${view.zoom}/${wrappedX}/${ty}`;
+      const cachedUrl = tileDataUrls[tileId];
+      tiles.push({
+        key: `${tileId}/${tx}`,
+        z: view.zoom,
+        x: wrappedX,
+        y: ty,
+        url: cachedUrl ?? client.mapTileUrl(view.zoom, wrappedX, ty),
+        left: tx * TILE_SIZE - centerPx.x + halfW,
+        top: ty * TILE_SIZE - centerPx.y + halfH,
+      });
+      if (client.getMapTileDataUrl && !fetchedTilesRef.current.has(tileId)) {
+        fetchedTilesRef.current.add(tileId);
+        client
+          .getMapTileDataUrl(view.zoom, wrappedX, ty)
+          .then((dataUrl) => {
+            setTileDataUrls((prev) => (prev[tileId] ? prev : { ...prev, [tileId]: dataUrl }));
+          })
+          .catch(() => {
+            // Direct OSM URL remains active as fallback
+          });
+      }
+    }
+  }
+
+  const project = (pt: LatLng) => {
+    const wp = latLngToWorldPx(pt.lat, pt.lng, view.zoom);
+    return { x: wp.x - centerPx.x + halfW, y: wp.y - centerPx.y + halfH };
+  };
+
+  const selectedPlace = validPlaces.find((p) => p.place_id === selectedId) ?? null;
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button, a")) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startCenterPx: centerPx,
+      zoom: view.zoom,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) d.moved = true;
+    const next = worldPxToLatLng(d.startCenterPx.x - dx, d.startCenterPx.y - dy, d.zoom);
+    setView({ center: next, zoom: d.zoom });
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    if (!d.moved) setSelectedId(null);
+    dragRef.current = null;
+  };
+
+  const zoomBy = (delta: number) => {
+    setView((prev) => ({
+      ...prev,
+      zoom: Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, prev.zoom + delta)),
+    }));
+  };
+
+  const activeRoutePts: LatLng[] = roadRoute
+    ? roadRoute.points.map(([lat, lng]) => ({ lat, lng }))
+    : routePoints;
+  const routeScreenPts = activeRoutePts.map(project);
+  const isRoadLine = Boolean(roadRoute && roadRoute.points.length >= 2);
+  const allTilesFailed = totalTiles > 0 && failedTiles >= tiles.length;
+
+  return (
+    <div
+      ref={containerRef}
+      className="gem-map-preview"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      role="region"
+      aria-label="Превью карты"
+    >
+      <div className="gem-map-tiles-layer">
+        {tiles.map((t) => (
+          <img
+            key={t.key}
+            src={t.url}
+            alt=""
+            width={TILE_SIZE}
+            height={TILE_SIZE}
+            draggable={false}
+            className="gem-map-tile"
+            style={{ left: t.left, top: t.top }}
+            onLoad={() => setTotalTiles((n) => n + 1)}
+            onError={() => {
+              setTotalTiles((n) => n + 1);
+              setFailedTiles((n) => n + 1);
+            }}
+          />
+        ))}
+      </div>
+
+      {routeScreenPts.length >= 2 && (
+        <svg
+          className="gem-map-route-svg"
+          width={size.width}
+          height={size.height}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          aria-hidden="true"
+        >
+          {isRoadLine && (
+            <polyline
+              points={routeScreenPts.map((p) => `${p.x},${p.y}`).join(" ")}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity="0.85"
+            />
+          )}
+          <polyline
+            points={routeScreenPts.map((p) => `${p.x},${p.y}`).join(" ")}
+            fill="none"
+            stroke="#1a73e8"
+            strokeWidth={isRoadLine ? "4" : "3.5"}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={isRoadLine ? undefined : "7 7"}
+            opacity="0.95"
+          />
+          <circle
+            cx={routeScreenPts[0]!.x}
+            cy={routeScreenPts[0]!.y}
+            r="6"
+            fill="#1a73e8"
+            stroke="#fff"
+            strokeWidth="2.5"
+          />
+        </svg>
+      )}
+
+      <div className="gem-map-pins-layer">
+        {validPlaces.map((pl) => {
+          const pt = project({ lat: pl.lat, lng: pl.lng });
+          const isActive = selectedId === pl.place_id;
+          return (
+            <button
+              key={pl.place_id}
+              type="button"
+              className={`gem-map-marker ${isActive ? "active" : ""}`}
+              style={{ left: pt.x, top: pt.y }}
+              title={pl.name}
+              aria-label={pl.name}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedId(isActive ? null : pl.place_id);
+              }}
+            >
+              <svg width="30" height="38" viewBox="0 0 30 38" aria-hidden="true">
+                <path
+                  d="M15 1C7.27 1 1 7.27 1 15c0 10.5 14 22 14 22s14-11.5 14-22C29 7.27 22.73 1 15 1z"
+                  fill="#ea4335"
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
+                <circle cx="15" cy="14.5" r="5" fill="#b31412" />
+              </svg>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="gem-map-head-pill">
+        <MapPin size={14} />
+        <span>{validPlaces.length === 1 ? validPlaces[0]!.name : `Места (${validPlaces.length || routePoints.length})`}</span>
+      </div>
+
+      {selectedPlace && (
+        <div className="gem-map-popup" onClick={(e) => e.stopPropagation()}>
+          <div className="gem-map-popup-head">
+            <strong>{selectedPlace.name}</strong>
+            <button
+              type="button"
+              className="gem-map-popup-close"
+              onClick={() => setSelectedId(null)}
+              aria-label="Закрыть подсказку"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          {typeof selectedPlace.rating === "number" && (
+            <div className="gem-maps-rating-row">
+              <span className="gem-maps-rating">
+                <Star size={11} fill="currentColor" stroke="none" />
+                <span>{selectedPlace.rating.toFixed(1)}</span>
+              </span>
+              {selectedPlace.review_count ? (
+                <span className="gem-maps-muted">
+                  ({selectedPlace.review_count.toLocaleString("ru-RU")})
+                </span>
+              ) : null}
+              {selectedPlace.category && (
+                <span className="gem-maps-muted">· {selectedPlace.category}</span>
+              )}
+            </div>
+          )}
+          {selectedPlace.address && (
+            <div className="gem-maps-muted">{selectedPlace.address}</div>
+          )}
+          {selectedPlace.maps_url && (
+            <a
+              href={selectedPlace.maps_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="gem-map-popup-link"
+            >
+              <span>Открыть в Google Картах</span>
+              <ExternalLink size={11} />
+            </a>
+          )}
+        </div>
+      )}
+
+      {allTilesFailed && (
+        <div className="gem-map-offline-pill">
+          Тайлы карты недоступны офлайн
+        </div>
+      )}
+
+      <div className="gem-map-controls">
+        <button
+          type="button"
+          className="gem-map-ctrl-btn"
+          onClick={resetView}
+          aria-label="Показать все точки"
+          title="Показать все точки"
+        >
+          <LocateFixed size={15} />
+        </button>
+        <div className="gem-map-zoom-group">
+          <button
+            type="button"
+            className="gem-map-ctrl-btn"
+            onClick={() => zoomBy(1)}
+            disabled={view.zoom >= MAX_MAP_ZOOM}
+            aria-label="Приблизить"
+            title="Приблизить"
+          >
+            <Plus size={16} />
+          </button>
+          <span className="gem-map-zoom-sep" />
+          <button
+            type="button"
+            className="gem-map-ctrl-btn"
+            onClick={() => zoomBy(-1)}
+            disabled={view.zoom <= MIN_MAP_ZOOM}
+            aria-label="Отдалить"
+            title="Отдалить"
+          >
+            <Minus size={16} />
+          </button>
+        </div>
+      </div>
+
+      <a
+        href="https://www.openstreetmap.org/copyright"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="gem-map-attribution"
+      >
+        © OpenStreetMap
+      </a>
+    </div>
+  );
+}
+
+function formatRouteStats(geom: MapRouteGeometry | null): string | null {
+  if (!geom || geom.distance_m <= 0) return null;
+  const km = (geom.distance_m / 1000).toFixed(1).replace(".", ",");
+  const mins = Math.max(1, Math.round(geom.duration_s / 60));
+  return `${km} км · ~${mins} мин`;
+}
+
+export function GeminiMapsSection({
+  places,
+  route,
+  client,
+}: {
+  places: MapsPlaceMeta[];
+  route: MapsRouteMeta | null;
+  client: ApiClient;
+}) {
+  const [resolvedRoute, setResolvedRoute] = useState<MapRouteGeometry | null>(null);
+  if (places.length === 0 && !route) return null;
+  const routeStats = formatRouteStats(resolvedRoute);
+  return (
+    <div className="gem-maps-section">
+      <GeminiMapsPreview
+        places={places}
+        route={route}
+        client={client}
+        onRouteResolved={setResolvedRoute}
+      />
+      {places.length > 0 && (
+        <div className="gem-maps-grid">
+          {places.map((pl) => (
+            <div key={pl.place_id} className="gem-maps-card">
+              <div className="gem-maps-card-head">
+                <span className="gem-maps-pin">
+                  <MapPin size={18} />
+                </span>
+                <div className="gem-maps-card-title-wrap">
+                  <div className="gem-maps-title">{pl.name}</div>
+                  <div className="gem-maps-rating-row">
+                    {typeof pl.rating === "number" && (
+                      <span className="gem-maps-rating">
+                        <Star size={12} fill="currentColor" stroke="none" />
+                        <span>{pl.rating.toFixed(1)}</span>
+                        {pl.review_count ? (
+                          <span className="gem-maps-muted">({pl.review_count.toLocaleString("ru-RU")})</span>
+                        ) : null}
+                      </span>
+                    )}
+                    {pl.category && <span className="gem-maps-muted">· {pl.category}</span>}
+                  </div>
+                </div>
+              </div>
+              {pl.address && <div className="gem-maps-detail">{pl.address}</div>}
+              {pl.hours && (
+                <div className="gem-maps-detail">
+                  <Clock size={12} />
+                  <span>{pl.hours}</span>
+                </div>
+              )}
+              {pl.phone && (
+                <div className="gem-maps-detail">
+                  <Phone size={12} />
+                  <span>{pl.phone}</span>
+                </div>
+              )}
+              {pl.maps_url && (
+                <div className="gem-maps-actions">
+                  <a
+                    href={pl.maps_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="gem-maps-btn"
+                  >
+                    <span>Открыть в Картах</span>
+                    <ExternalLink size={12} />
+                  </a>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {route && (
+        <a
+          href={route.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="gem-maps-route-card"
+        >
+          <span className="gem-maps-pin route">
+            <Navigation size={18} />
+          </span>
+          <div className="gem-maps-route-meta">
+            <div className="gem-maps-title">{route.title}</div>
+            {(route.summary || routeStats) && (
+              <div className="gem-maps-muted">
+                {[route.summary, routeStats].filter(Boolean).join(" · ")}
+              </div>
+            )}
+          </div>
+          <span className="gem-dr-open-btn gem-maps-route-btn">Маршрут</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
+/* ---------- 9. Gemini Google Drive File Chips (Docs / Sheets / Slides) ---------- */
+
+export function GeminiDriveFilesRow({ files }: { files: DriveFileMeta[] }) {
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  if (files.length === 0) return null;
+  const handleCopy = async (e: React.MouseEvent, url: string, idx: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedIdx(idx);
+      setTimeout(() => setCopiedIdx(null), 1400);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+  return (
+    <div className="gem-drive-row">
+      {files.map((f, idx) => {
+        const isSheet = f.kind === "spreadsheet";
+        const isDoc = f.kind === "document";
+        const isSlide = f.kind === "presentation";
+        const label = isSheet
+          ? "Google Таблицы"
+          : isDoc
+            ? "Google Документы"
+            : isSlide
+              ? "Google Презентации"
+              : "Google Диск";
+        const badgeCls = isSheet
+          ? "sheets"
+          : isDoc
+            ? "docs"
+            : isSlide
+              ? "slides"
+              : "drive";
+        return (
+          <a
+            key={`${f.url}_${idx}`}
+            href={f.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="gem-drive-chip"
+            title={f.title}
+          >
+            <span className={`gem-drive-icon ${badgeCls}`}>
+              {isSheet ? (
+                <FileSpreadsheet size={18} />
+              ) : isSlide ? (
+                <Presentation size={18} />
+              ) : (
+                <FileText size={18} />
+              )}
+            </span>
+            <span className="gem-drive-meta">
+              <span className="gem-drive-title">{f.title}</span>
+              <span className="gem-drive-sub">{label}</span>
+            </span>
+            <button
+              type="button"
+              className="gem-drive-copy-btn"
+              title="Копировать ссылку"
+              aria-label="Копировать ссылку"
+              onClick={(e) => void handleCopy(e, f.url, idx)}
+            >
+              {copiedIdx === idx ? <Check size={14} /> : <Copy size={14} />}
+            </button>
+            <span className="gem-drive-open">Открыть</span>
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- 10. Gemini Generated Video Player & Mini-App Fallback ---------- */
+
+export function GeminiVideoPlayerCard({
+  item,
+  attachment,
+  client,
+}: {
+  item: GeneratedVideoMeta;
+  attachment?: AttachmentRef;
+  client: ApiClient;
+}) {
+  const isLocal =
+    !!attachment &&
+    !!attachment.relative_path &&
+    !/^https?:\/\//i.test(attachment.relative_path) &&
+    (attachment.size_bytes > 0 || !!attachment.sha256);
+  const src = isLocal && attachment ? client.mediaUrl(attachment.relative_path) : "";
+  const downloadHref = src || item.download_url || "";
+
+  return (
+    <div className="gem-video-card">
+      {src ? (
+        <video
+          src={src}
+          controls
+          preload="metadata"
+          className="gem-video-el"
+        />
+      ) : (
+        <div className="gem-video-offline">Видео не загружено локально</div>
+      )}
+      <div className="gem-video-foot">
+        <span className="gem-video-title" title={item.title}>
+          {item.title}
+        </span>
+        {downloadHref && (
+          <a
+            href={downloadHref}
+            download={item.filename ?? `${item.title}.mp4`}
+            target={isLocal ? undefined : "_blank"}
+            rel={isLocal ? undefined : "noopener noreferrer"}
+            className="gem-maps-btn"
+          >
+            <Download size={13} />
+            <span>Скачать</span>
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function GeminiMiniAppFallbackCard({
+  title,
+  templateName,
+  sourceUrl,
+}: {
+  title: string;
+  templateName: string;
+  sourceUrl?: string | null;
+}) {
+  return (
+    <div className="gem-miniapp-fallback">
+      <span className="gem-dr-chip-icon">
+        <Code2 size={22} strokeWidth={1.7} />
+      </span>
+      <div className="gem-miniapp-meta">
+        <div className="gem-maps-title">{title}</div>
+        <div className="gem-maps-muted">
+          Интерактивный виджет Gemini ({templateName}) недоступен вне веб-клиента
+        </div>
+      </div>
+      {sourceUrl && (
+        <a
+          href={sourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="gem-dr-open-btn gem-maps-route-btn"
+        >
+          Открыть в Gemini
+        </a>
+      )}
+    </div>
   );
 }

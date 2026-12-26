@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Code2, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
+import { Code2, DownloadCloud, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { WidgetRef } from "../api/types";
 
@@ -9,16 +9,39 @@ export function WidgetFrame({
   widget,
   widgetUrl,
   client,
+  compact = false,
+  chatId,
+  onReharvested,
 }: {
   widget: WidgetRef;
   widgetUrl: string | undefined;
   client: ApiClient;
+  compact?: boolean;
+  chatId?: string;
+  onReharvested?: () => void;
 }) {
   const [heightIdx, setHeightIdx] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
   const [sourceHtml, setSourceHtml] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const [caching, setCaching] = useState(false);
+
+  const handleCacheVendors = async () => {
+    if (!chatId || caching) return;
+    setCaching(true);
+    try {
+      const res = await client.reharvestChatWidgets(chatId);
+      if (res.harvested > 0) {
+        onReharvested?.();
+        setReloadKey((k) => k + 1);
+      }
+    } catch {
+      // Non-fatal: widget remains viewable offline
+    } finally {
+      setCaching(false);
+    }
+  };
 
   const height = HEIGHT_PRESETS[heightIdx] ?? 360;
 
@@ -35,14 +58,14 @@ export function WidgetFrame({
 
   return (
     <>
-      <div className={`widget-card ${fullscreen ? "widget-fullscreen" : ""}`}>
+      <div className={`widget-card ${fullscreen ? "widget-fullscreen" : ""} ${compact ? "widget-compact" : ""}`}>
         <div className="widget-toolbar">
           <div className="widget-title">
             <span className="badge">{widget.kind.toUpperCase()}</span>
-            <span>{widget.title ?? widget.id}</span>
+            {!compact && <span>{widget.title ?? widget.id}</span>}
           </div>
           <div className="widget-actions">
-            {!fullscreen && (
+            {!fullscreen && !compact && (
               <button
                 type="button"
                 className="icon-btn-sm"
@@ -52,6 +75,17 @@ export function WidgetFrame({
                 title="Переключить высоту"
               >
                 {height}px
+              </button>
+            )}
+            {chatId && widget.vendor_hashes.length === 0 && (
+              <button
+                type="button"
+                className="icon-btn-sm"
+                disabled={caching}
+                onClick={() => void handleCacheVendors()}
+                title="Скачать и кешировать внешние скрипты/стили (Tailwind и др.) локально"
+              >
+                <DownloadCloud size={14} />
               </button>
             )}
             <button

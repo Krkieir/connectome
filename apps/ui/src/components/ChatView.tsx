@@ -27,7 +27,7 @@ import type {
   Provider,
   VerifiedCitation,
 } from "../api/types";
-import { extractElicitations } from "../utils/elicitations";
+import { extractElicitations, type InlineImageBlock } from "../utils/elicitations";
 import type { SourceCitation } from "../utils/markdown";
 import {
   BatchTagPreviewCard,
@@ -36,17 +36,102 @@ import {
 import { GeminiSparkle } from "./GeminiSparkle";
 import {
   GeminiAudioOverviewCard,
+  GeminiChecklistCard,
   GeminiDeepResearchChipCard,
   GeminiDeepResearchPlanCard,
+  GeminiDriveFilesRow,
+  GeminiImmersiveEntryCard,
+  GeminiMapsSection,
+  GeminiMiniAppFallbackCard,
+  GeminiVideoPlayerCard,
+  GeminiYoutubeCarousel,
   extractNodeAudioOverviews,
   extractNodeDeepResearchPlan,
   extractNodeDeepResearchReport,
 } from "./GeminiRichCards";
 import { MarkdownView } from "./MarkdownView";
 import { WidgetFrame } from "./WidgetFrame";
-import type { DeepResearchReportMeta, WidgetRef } from "../api/types";
+import type {
+  AudioOverviewMeta,
+  DeepResearchReportMeta,
+  DriveFileMeta,
+  GeneratedMusicMeta,
+  GeneratedVideoMeta,
+  ImmersiveCardMeta,
+  MapsPlaceMeta,
+  MapsRouteMeta,
+  WidgetRef,
+  YoutubeVideoMeta,
+} from "../api/types";
 
-const SYNTHETIC_IMAGE_RE = /^image_\d+\.jpg$/i;
+export type ActiveImmersivePanel =
+  | { kind: "report"; report: DeepResearchReportMeta; widgets: WidgetRef[] }
+  | { kind: "widget"; card: ImmersiveCardMeta; widget: WidgetRef };
+
+const SYNTHETIC_IMAGE_RE = /^image_\d+\.(?:jpg|jpeg|png|webp)$/i;
+
+function isHtmlDocumentMarkdown(md: string): boolean {
+  let s = md.trimStart();
+  const fenceMatch = /^```(?:html|htm)?\s*/i.exec(s);
+  if (fenceMatch) s = s.slice(fenceMatch[0].length).trimStart();
+  const lower = s.toLowerCase();
+  return lower.startsWith("<!doctype html") || lower.startsWith("<html");
+}
+
+function GeminiInlineImage({
+  image,
+  onOpenLightbox,
+}: {
+  image: InlineImageBlock;
+  onOpenLightbox: (url: string) => void;
+}) {
+  const [orientation, setOrientation] = useState<"portrait" | "landscape" | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    const label = image.caption ?? image.alt;
+    return label ? (
+      <p className="gem-inline-caption">🖼 {label}</p>
+    ) : null;
+  }
+
+  const cls = [
+    "gem-inline-figure",
+    image.kind === "generated"
+      ? "gem-inline-figure--generated"
+      : "gem-inline-figure--search",
+    orientation ? `is-${orientation}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <figure className={cls}>
+      <button
+        type="button"
+        className="gem-inline-img-btn"
+        onClick={() => onOpenLightbox(image.url)}
+        title={image.alt || image.caption || "Открыть изображение"}
+      >
+        <img
+          src={image.url}
+          alt={image.alt || image.caption || ""}
+          loading="lazy"
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setOrientation(naturalHeight > naturalWidth ? "portrait" : "landscape");
+            }
+          }}
+          onError={() => setFailed(true)}
+        />
+      </button>
+      {image.caption && (
+        <figcaption className="gem-inline-caption">{image.caption}</figcaption>
+      )}
+    </figure>
+  );
+}
 
 interface UnavailableAttachment {
   id?: string;
@@ -368,7 +453,7 @@ export function ChatView({
   onBatchTagApplied?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   activeReportId?: string | null;
-  onToggleReport?: (payload: { report: DeepResearchReportMeta; widgets: WidgetRef[] } | null) => void;
+  onToggleReport?: (payload: ActiveImmersivePanel | null) => void;
 }) {
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
@@ -758,7 +843,7 @@ export function ChatView({
               ? extractNodeDeepResearchPlan(meta)
               : null;
 
-          const { report: deepResearchReport, reportWidgetIds } =
+          const { report: rawDeepResearchReport, reportWidgetIds } =
             chat.provider === "gemini"
               ? extractNodeDeepResearchReport(
                   meta,
@@ -768,15 +853,105 @@ export function ChatView({
                 )
               : { report: null, reportWidgetIds: new Set<string>() };
 
-          const remainingAttachments = node.attachments.filter(
-            (att) =>
-              !inlineAttachmentIds.includes(att.id) &&
-              !audioHandledAttIds.has(att.id) &&
-              !(deepResearchReport && deepResearchReport.id === "dr_legacy"),
+          const rawImmersiveCards =
+            chat.provider === "gemini" && Array.isArray(meta?.immersive_cards)
+              ? (meta.immersive_cards as ImmersiveCardMeta[]).filter(
+                  (c) => c && typeof c.title === "string" && typeof c.id === "string",
+                )
+              : [];
+
+          // Defensively reclassify fenced/raw HTML Canvas apps accidentally stored in deep_research_report
+          const isMisclassifiedCanvas =
+            !!rawDeepResearchReport && isHtmlDocumentMarkdown(rawDeepResearchReport.content_md);
+          const deepResearchReport = isMisclassifiedCanvas ? null : rawDeepResearchReport;
+          const immersiveCards: ImmersiveCardMeta[] =
+            isMisclassifiedCanvas && rawDeepResearchReport && rawImmersiveCards.length === 0
+              ? [
+                  {
+                    id: rawDeepResearchReport.id,
+                    title: rawDeepResearchReport.title,
+                    kind: "code",
+                    timestamp: rawDeepResearchReport.timestamp ?? node.timestamp,
+                    widget_id:
+                      node.widgets.find((w) => w.id === rawDeepResearchReport.id)?.id ??
+                      node.widgets[0]?.id ??
+                      null,
+                  },
+                ]
+              : rawImmersiveCards;
+          const youtubeVideos =
+            chat.provider === "gemini" && Array.isArray(meta?.youtube_videos)
+              ? (meta.youtube_videos as YoutubeVideoMeta[]).filter(
+                  (v) => v && typeof v.url === "string" && typeof v.title === "string",
+                )
+              : [];
+          const mapsPlaces =
+            chat.provider === "gemini" && Array.isArray(meta?.maps_places)
+              ? (meta.maps_places as MapsPlaceMeta[]).filter(
+                  (p) => p && typeof p.name === "string",
+                )
+              : [];
+          const mapsRoute =
+            chat.provider === "gemini" &&
+            meta?.maps_route &&
+            typeof meta.maps_route === "object"
+              ? (meta.maps_route as MapsRouteMeta)
+              : null;
+          const driveFiles =
+            chat.provider === "gemini" && Array.isArray(meta?.drive_files)
+              ? (meta.drive_files as DriveFileMeta[]).filter(
+                  (f) => f && typeof f.url === "string" && typeof f.title === "string",
+                )
+              : [];
+
+          const immersiveWidgetIds = new Set<string>(
+            immersiveCards
+              .map((c) => c.widget_id)
+              .filter((id): id is string => typeof id === "string" && id.length > 0),
           );
 
+          const inlineIdSet = new Set(inlineAttachmentIds);
+          const inlineFilenames = new Set(
+            node.attachments
+              .filter((a) => inlineIdSet.has(a.id) && a.filename)
+              .map((a) => a.filename),
+          );
+          const hasInlineImageTags = /<Image\b/i.test(node.content_md);
+
+          const remainingAttachments = node.attachments.filter((att) => {
+            if (inlineIdSet.has(att.id) || audioHandledAttIds.has(att.id)) {
+              return false;
+            }
+            if (deepResearchReport && deepResearchReport.id === "dr_legacy") {
+              return false;
+            }
+            // Hide duplicate signed-URL watermarked_img_* copies already rendered inline
+            if (
+              att.filename.startsWith("watermarked_img_") &&
+              inlineFilenames.has(att.filename)
+            ) {
+              return false;
+            }
+            // Hide unused image-search candidate thumbnails when the turn already renders inline <Image> tags
+            if (
+              hasInlineImageTags &&
+              (att.id.startsWith("image_agent_tag_") || att.id.startsWith("lmdx_image/"))
+            ) {
+              return false;
+            }
+            // Hide leaked cand[30] history thumbnails on Canvas/document immersive nodes
+            if (
+              immersiveCards.length > 0 &&
+              !hasInlineImageTags &&
+              SYNTHETIC_IMAGE_RE.test(att.filename)
+            ) {
+              return false;
+            }
+            return true;
+          });
+
           const remainingWidgets = node.widgets.filter(
-            (w) => !reportWidgetIds.has(w.id),
+            (w) => !reportWidgetIds.has(w.id) && !immersiveWidgetIds.has(w.id),
           );
 
           const isSourcesOpen = Boolean(expandedSources[node.id]);
@@ -922,6 +1097,28 @@ export function ChatView({
                         </div>
                       );
                     }
+                    if (seg.type === "checklist") {
+                      return <GeminiChecklistCard key={sIdx} data={seg.data} />;
+                    }
+                    if (seg.type === "mini_app_fallback") {
+                      return (
+                        <GeminiMiniAppFallbackCard
+                          key={sIdx}
+                          title={seg.data.title}
+                          templateName={seg.data.templateName}
+                          sourceUrl={chat.source_url}
+                        />
+                      );
+                    }
+                    if (seg.type === "image") {
+                      return (
+                        <GeminiInlineImage
+                          key={sIdx}
+                          image={seg.image}
+                          onOpenLightbox={setLightboxUrl}
+                        />
+                      );
+                    }
                     return (
                       <div
                         key={sIdx}
@@ -951,11 +1148,87 @@ export function ChatView({
                         onToggleReport?.(
                           activeReportId === deepResearchReport.id
                             ? null
-                            : { report: deepResearchReport, widgets: node.widgets },
+                            : { kind: "report", report: deepResearchReport, widgets: node.widgets },
                         )
                       }
                     />
                   )}
+
+                  {immersiveCards.map((card) => {
+                    const matchedWidget = card.widget_id
+                      ? node.widgets.find((w) => w.id === card.widget_id)
+                      : node.widgets[0];
+                    if (!matchedWidget) return null;
+                    return (
+                      <GeminiImmersiveEntryCard
+                        key={card.id}
+                        card={card}
+                        active={activeReportId === card.id}
+                        widgetUrl={widgetUrls[matchedWidget.sha256]}
+                        onOpen={() =>
+                          onToggleReport?.(
+                            activeReportId === card.id
+                              ? null
+                              : { kind: "widget", card, widget: matchedWidget },
+                          )
+                        }
+                      />
+                    );
+                  })}
+
+                  {driveFiles.length > 0 && (
+                    <GeminiDriveFilesRow files={driveFiles} />
+                  )}
+
+                  {youtubeVideos.length > 0 && (
+                    <GeminiYoutubeCarousel videos={youtubeVideos} />
+                  )}
+
+                  {(mapsPlaces.length > 0 || mapsRoute) && (
+                    <GeminiMapsSection places={mapsPlaces} route={mapsRoute} client={client} />
+                  )}
+
+                  {Array.isArray(meta?.generated_music) &&
+                    (meta.generated_music as GeneratedMusicMeta[]).map((m, mIdx) => {
+                      const matchedAtt = m.attachment_id
+                        ? node.attachments.find((a) => a.id === m.attachment_id)
+                        : undefined;
+                      const ov: AudioOverviewMeta = {
+                        title: m.title,
+                        subtitle: m.subtitle ?? "Музыка, сгенерированная Gemini",
+                        filename: m.filename ?? null,
+                        mime_type: m.mime_type ?? null,
+                        duration_secs: null,
+                        attachment_id: m.attachment_id ?? null,
+                        download_url: m.download_url ?? null,
+                        stream_url: null,
+                      };
+                      return (
+                        <GeminiAudioOverviewCard
+                          key={`${node.id}_music_${mIdx}`}
+                          item={ov}
+                          attachment={matchedAtt}
+                          client={client}
+                          sourceUrl={chat.source_url}
+                          onMenuOpenChange={onMenuOpenChange}
+                        />
+                      );
+                    })}
+
+                  {Array.isArray(meta?.generated_videos) &&
+                    (meta.generated_videos as GeneratedVideoMeta[]).map((v, vIdx) => {
+                      const matchedAtt = v.attachment_id
+                        ? node.attachments.find((a) => a.id === v.attachment_id)
+                        : undefined;
+                      return (
+                        <GeminiVideoPlayerCard
+                          key={`${node.id}_vid_${vIdx}`}
+                          item={v}
+                          attachment={matchedAtt}
+                          client={client}
+                        />
+                      );
+                    })}
 
                   {audioOverviews.length > 0 && (
                     <div className="gem-audio-stack">
@@ -1049,6 +1322,7 @@ export function ChatView({
                           widget={w}
                           widgetUrl={widgetUrls[w.sha256]}
                           client={client}
+                          chatId={chat.id}
                         />
                       ))}
                     </div>
