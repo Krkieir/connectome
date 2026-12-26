@@ -3,7 +3,10 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
-use axum::http::header::{ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use axum::http::header::{
+    ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE,
+    CONTENT_TYPE, ORIGIN, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::http::{Method, Request, StatusCode};
 use chrono::Utc;
 use connectome_core::{
@@ -74,6 +77,9 @@ async fn server_rest_auth_cors_media_sse_and_spa() {
         .expect("write chat");
     fs::write(archive_dir.join("assets/media/sample.png"), b"\x89PNG\r\n\x1a\n")
         .expect("write media");
+    let fake_mp3 = b"ID3\x04\x00\x00\x00\x00\x00\x00ABCDEF";
+    fs::write(archive_dir.join("assets/media/sample.mp3"), fake_mp3)
+        .expect("write mp3 media");
 
     let state = init_app_state(ServerInitOptions {
         archive_dir: Some(archive_dir.clone()),
@@ -192,6 +198,48 @@ async fn server_rest_auth_cors_media_sse_and_spa() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), "image/png");
+
+    // 5b. Audio streaming with audio/mpeg MIME and HTTP Range / 206 support
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/media/sample.mp3?token=test-secret-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), "audio/mpeg");
+    assert_eq!(resp.headers().get(ACCEPT_RANGES).unwrap(), "bytes");
+    assert_eq!(
+        resp.headers().get(CONTENT_LENGTH).unwrap(),
+        &fake_mp3.len().to_string()
+    );
+    assert_eq!(
+        resp.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/media/sample.mp3?token=test-secret-token")
+                .header(RANGE, "bytes=2-5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(resp.headers().get(CONTENT_TYPE).unwrap(), "audio/mpeg");
+    assert_eq!(resp.headers().get(ACCEPT_RANGES).unwrap(), "bytes");
+    assert_eq!(resp.headers().get(CONTENT_RANGE).unwrap(), "bytes 2-5/16");
+    assert_eq!(resp.headers().get(CONTENT_LENGTH).unwrap(), "4");
+    let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+    assert_eq!(&body[..], &fake_mp3[2..=5]);
 
     // 6. SSE /api/v1/events
     let resp = app

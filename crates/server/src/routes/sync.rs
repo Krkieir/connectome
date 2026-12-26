@@ -1086,6 +1086,10 @@ async fn sync_myactivity_for_account(
                     )
                     .await;
 
+                    if let Ok(harvester) = connectome_widgets::VendorHarvester::with_defaults() {
+                        let _ = harvester.harvest_chat_widgets(&store_c, &mut full_doc).await;
+                    }
+
                     let mut meta = full_doc.metadata.as_object().cloned().unwrap_or_default();
                     meta.insert(
                         "account_id".to_string(),

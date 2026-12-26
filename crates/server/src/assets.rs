@@ -68,6 +68,14 @@ pub fn mime_for_path(path: &str) -> &'static str {
         "ttf" => "font/ttf",
         "ico" => "image/x-icon",
         "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wav" => "audio/wav",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
         _ => "application/octet-stream",
     }
 }

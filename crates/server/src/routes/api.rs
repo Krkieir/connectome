@@ -5,8 +5,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::header::{
+    ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, RANGE, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -16,7 +19,10 @@ use connectome_index::{
     SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph, list_media_items,
     rebuild_graph_edges, search_archive, sync_from_archive,
 };
-use connectome_widgets::{WIDGET_CSP, WidgetServer};
+use connectome_widgets::{
+    MapRouteGeometry, VendorHarvester, WIDGET_CSP, WidgetServer, fetch_and_cache_osm_tile,
+    fetch_osrm_route, parse_lat_lng_pair,
+};
 use futures_util::stream::Stream;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -484,6 +490,7 @@ pub async fn list_media_route(State(state): State<AppState>) -> ApiResult<Vec<Me
 pub async fn serve_media(
     State(state): State<AppState>,
     Path(rel_or_sha): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     let store = {
         let rt = state.runtime.read().await;
@@ -534,12 +541,73 @@ pub async fn serve_media(
     };
 
     let mime = mime_for_path(&path.to_string_lossy());
+    let total = bytes.len();
+
+    if let Some(range_hdr) = headers.get(RANGE).and_then(|v| v.to_str().ok())
+        && let Some((start, end)) = parse_byte_range(range_hdr, total)
+    {
+        let slice = bytes[start..=end].to_vec();
+        let slice_len = slice.len();
+        let mut resp = Response::new(axum::body::Body::from(slice));
+        *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(val) = HeaderValue::from_str(mime) {
+            resp.headers_mut().insert(CONTENT_TYPE, val);
+        }
+        resp.headers_mut()
+            .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+        if let Ok(val) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+            resp.headers_mut().insert(CONTENT_RANGE, val);
+        }
+        if let Ok(val) = HeaderValue::from_str(&slice_len.to_string()) {
+            resp.headers_mut().insert(CONTENT_LENGTH, val);
+        }
+        resp.headers_mut()
+            .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        return resp;
+    }
+
     let mut resp = Response::new(axum::body::Body::from(bytes));
     *resp.status_mut() = StatusCode::OK;
     if let Ok(val) = HeaderValue::from_str(mime) {
         resp.headers_mut().insert(CONTENT_TYPE, val);
     }
+    resp.headers_mut()
+        .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(val) = HeaderValue::from_str(&total.to_string()) {
+        resp.headers_mut().insert(CONTENT_LENGTH, val);
+    }
+    resp.headers_mut()
+        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     resp
+}
+
+fn parse_byte_range(header: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let (start_s, end_s) = spec.split(',').next()?.trim().split_once('-')?;
+    if start_s.is_empty() {
+        let suffix: usize = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: usize = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total - 1
+    } else {
+        end_s.parse::<usize>().ok()?.min(total - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
 }
 
 pub async fn proxy_widget(
@@ -576,6 +644,50 @@ pub async fn proxy_widget(
     );
     resp.headers_mut()
         .insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(WIDGET_CSP));
+    resp
+}
+
+pub async fn proxy_vendor(
+    State(state): State<AppState>,
+    Path(file): Path<String>,
+) -> Response {
+    let Some((sha256, ext)) = file.rsplit_once('.') else {
+        return (StatusCode::NOT_FOUND, "Vendor asset not found").into_response();
+    };
+    let target_url = {
+        let rt = state.runtime.read().await;
+        match &rt.widget_server {
+            Some(ws) => ws.vendor_url(sha256, ext),
+            None => {
+                return api_err(StatusCode::SERVICE_UNAVAILABLE, "WidgetServer not running")
+                    .into_response();
+            }
+        }
+    };
+
+    let upstream = match state.http_client.get(&target_url).send().await {
+        Ok(r) => r,
+        Err(e) => return api_err(StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
+    };
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let content_type = upstream
+        .headers()
+        .get(CONTENT_TYPE)
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream"));
+    let body = match upstream.bytes().await {
+        Ok(b) => b,
+        Err(e) => return api_err(StatusCode::BAD_GATEWAY, e.to_string()).into_response(),
+    };
+
+    let mut resp = Response::new(axum::body::Body::from(body));
+    *resp.status_mut() = status;
+    resp.headers_mut().insert(CONTENT_TYPE, content_type);
+    resp.headers_mut()
+        .insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(WIDGET_CSP));
+    resp.headers_mut()
+        .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     resp
 }
 
@@ -695,6 +807,93 @@ pub async fn export_chat(
         resp.headers_mut().insert(CONTENT_DISPOSITION, cd);
     }
     Ok(resp)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReharvestWidgetsResponse {
+    pub harvested: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MapRouteQuery {
+    pub from: String,
+    pub to: String,
+}
+
+pub async fn reharvest_chat_widgets(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<ReharvestWidgetsResponse> {
+    let store = {
+        let rt = state.runtime.read().await;
+        match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "Archive directory not configured",
+                ));
+            }
+        }
+    };
+
+    let mut doc = store
+        .read_chat(&id)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "Chat not found"))?;
+
+    let harvester = VendorHarvester::with_defaults()
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let harvested = harvester.harvest_chat_widgets(&store, &mut doc).await;
+
+    if harvested > 0 {
+        let _ = doc.refresh_content_hash();
+        store
+            .write_chat(&doc)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let db = state.runtime.read().await.db.clone();
+        let store_c = store.clone();
+        let _ = tokio::task::spawn_blocking(move || sync_from_archive(&db, &store_c)).await;
+    }
+
+    Ok(Json(ReharvestWidgetsResponse { harvested }))
+}
+
+pub async fn serve_map_tile(
+    State(state): State<AppState>,
+    Path((z, x, y)): Path<(u32, u32, String)>,
+) -> Response {
+    let Ok(y_num) = y.trim_end_matches(".png").parse::<u32>() else {
+        return (StatusCode::BAD_REQUEST, "Invalid tile y").into_response();
+    };
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    match fetch_and_cache_osm_tile(&cache_dir, z, x, y_num).await {
+        Ok(bytes) => {
+            let mut resp = Response::new(axum::body::Body::from(bytes));
+            *resp.status_mut() = StatusCode::OK;
+            resp.headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("image/png"));
+            resp.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=604800"),
+            );
+            resp.headers_mut()
+                .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            resp
+        }
+        Err(_) => (StatusCode::BAD_GATEWAY, "Tile unavailable").into_response(),
+    }
+}
+
+pub async fn get_map_route_route(
+    Query(q): Query<MapRouteQuery>,
+) -> ApiResult<Option<MapRouteGeometry>> {
+    let from = parse_lat_lng_pair(&q.from)
+        .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Invalid 'from' coordinate"))?;
+    let to = parse_lat_lng_pair(&q.to)
+        .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Invalid 'to' coordinate"))?;
+    let route = fetch_osrm_route(from, to).await.unwrap_or(None);
+    Ok(Json(route))
 }
 
 pub async fn sse_events(

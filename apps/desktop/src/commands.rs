@@ -1910,6 +1910,10 @@ async fn sync_desktop_myactivity_for_account(
                     )
                     .await;
 
+                    if let Ok(harvester) = VendorHarvester::with_defaults() {
+                        let _ = harvester.harvest_chat_widgets(&store_c, &mut full_doc).await;
+                    }
+
                     let mut meta = full_doc.metadata.as_object().cloned().unwrap_or_default();
                     meta.insert(
                         "account_id".to_string(),
@@ -3774,4 +3778,99 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
     }
 
     Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReharvestWidgetsResult {
+    pub harvested: usize,
+}
+
+#[tauri::command]
+pub async fn reharvest_chat_widgets(
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> Result<ReharvestWidgetsResult, String> {
+    let (store, db) = {
+        let rt = state.runtime.read().await;
+        let s = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory not configured".to_string())?;
+        (s, rt.db.clone())
+    };
+
+    let mut doc = store
+        .read_chat(&chat_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Chat not found".to_string())?;
+    let harvester = VendorHarvester::with_defaults().map_err(|e| e.to_string())?;
+    let harvested = harvester.harvest_chat_widgets(&store, &mut doc).await;
+
+    if harvested > 0 {
+        let _ = doc.refresh_content_hash();
+        store.write_chat(&doc).map_err(|e| e.to_string())?;
+        let store_c = store.clone();
+        let _ = tokio::task::spawn_blocking(move || sync_from_archive(&db, &store_c)).await;
+    }
+
+    Ok(ReharvestWidgetsResult { harvested })
+}
+
+#[tauri::command]
+pub async fn get_map_route(
+    from: String,
+    to: String,
+) -> Result<Option<connectome_widgets::MapRouteGeometry>, String> {
+    let from_pt = connectome_widgets::parse_lat_lng_pair(&from)
+        .ok_or_else(|| "Invalid 'from' coordinate".to_string())?;
+    let to_pt = connectome_widgets::parse_lat_lng_pair(&to)
+        .ok_or_else(|| "Invalid 'to' coordinate".to_string())?;
+    Ok(connectome_widgets::fetch_osrm_route(from_pt, to_pt)
+        .await
+        .unwrap_or(None))
+}
+
+#[tauri::command]
+pub async fn get_map_tile_data_url(
+    state: State<'_, AppState>,
+    z: u32,
+    x: u32,
+    y: u32,
+) -> Result<String, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let bytes = connectome_widgets::fetch_and_cache_osm_tile(&cache_dir, z, x, y).await?;
+    Ok(format!("data:image/png;base64,{}", encode_base64(&bytes)))
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut chunks = input.chunks_exact(3);
+    for chunk in &mut chunks {
+        let n = ((chunk[0] as u32) << 16) | ((chunk[1] as u32) << 8) | (chunk[2] as u32);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+    }
+    let rem = chunks.remainder();
+    match rem.len() {
+        1 => {
+            let n = (rem[0] as u32) << 16;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push('=');
+            out.push('=');
+        }
+        2 => {
+            let n = ((rem[0] as u32) << 16) | ((rem[1] as u32) << 8);
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+            out.push('=');
+        }
+        _ => {}
+    }
+    out
 }

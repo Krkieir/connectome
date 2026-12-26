@@ -81,9 +81,31 @@ fn main() {
                     .unwrap_or_default();
             };
 
+            let mime = guess_media_mime(&decoded);
+            let total = bytes.len();
+            if let Some(range_hdr) = request
+                .headers()
+                .get("range")
+                .and_then(|v| v.to_str().ok())
+                && let Some((start, end)) = parse_byte_range(range_hdr, total)
+            {
+                let slice = bytes[start..=end].to_vec();
+                return Response::builder()
+                    .status(206)
+                    .header("Content-Type", mime)
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Range", format!("bytes {start}-{end}/{total}"))
+                    .header("Content-Length", slice.len().to_string())
+                    .header("X-Content-Type-Options", "nosniff")
+                    .body(slice)
+                    .unwrap_or_default();
+            }
+
             Response::builder()
                 .status(200)
-                .header("Content-Type", guess_media_mime(&decoded))
+                .header("Content-Type", mime)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Length", total.to_string())
                 .header("X-Content-Type-Options", "nosniff")
                 .body(bytes)
                 .unwrap_or_default()
@@ -190,6 +212,9 @@ fn main() {
             commands::ai_continue_chat,
             commands::ai_embedding_status,
             commands::ai_rebuild_embeddings,
+            commands::reharvest_chat_widgets,
+            commands::get_map_route,
+            commands::get_map_tile_data_url,
             projects_commands::list_projects_cmd,
             projects_commands::get_project_cmd,
             projects_commands::list_project_chats_cmd,
@@ -213,6 +238,35 @@ fn main() {
         });
 }
 
+fn parse_byte_range(header: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?;
+    let (start_s, end_s) = spec.split(',').next()?.trim().split_once('-')?;
+    if start_s.is_empty() {
+        let suffix: usize = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+    let start: usize = start_s.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        total - 1
+    } else {
+        end_s.parse::<usize>().ok()?.min(total - 1)
+    };
+    if end < start {
+        return None;
+    }
+    Some((start, end))
+}
+
 fn guess_media_mime(path: &str) -> &'static str {
     let ext = path
         .rsplit('.')
@@ -226,6 +280,12 @@ fn guess_media_mime(path: &str) -> &'static str {
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
         "pdf" => "application/pdf",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wav" => "audio/wav",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
         _ => "application/octet-stream",
