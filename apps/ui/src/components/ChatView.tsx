@@ -803,6 +803,30 @@ export function ChatView({
           const toolCalls = Array.isArray(meta?.tool_calls)
             ? (meta.tool_calls as ToolCallMeta[])
             : [];
+          const usageMeta =
+            meta?.usage && typeof meta.usage === "object"
+              ? (meta.usage as Record<string, unknown>)
+              : null;
+          const thinkingTokens =
+            typeof usageMeta?.thinking_tokens === "number" ? usageMeta.thinking_tokens : 0;
+          const durationSecs =
+            typeof meta?.duration_seconds === "number" ? meta.duration_seconds : null;
+          const responseMetaParts: string[] = [];
+          if (durationSecs && durationSecs > 0) {
+            responseMetaParts.push(`${durationSecs.toFixed(1)} с`);
+          }
+          if (usageMeta) {
+            const totalTok =
+              typeof usageMeta.total_tokens === "number"
+                ? usageMeta.total_tokens
+                : (typeof usageMeta.input_tokens === "number" ? usageMeta.input_tokens : 0) +
+                  (typeof usageMeta.output_tokens === "number" ? usageMeta.output_tokens : 0);
+            if (totalTok > 0) responseMetaParts.push(`${totalTok.toLocaleString("ru-RU")} ток.`);
+            if (thinkingTokens > 0) {
+              responseMetaParts.push(`мысли ${thinkingTokens.toLocaleString("ru-RU")} ток.`);
+            }
+          }
+          const responseMetaLine = responseMetaParts.length > 0 ? responseMetaParts.join(" · ") : null;
           const relatedQueries = Array.isArray(meta?.related_queries)
             ? (meta.related_queries as unknown[]).filter(
                 (q): q is string => typeof q === "string" && q.trim().length > 0,
@@ -966,7 +990,7 @@ export function ChatView({
                 </div>
 
                 <div className="gem-model-body">
-                  {node.thinking && node.thinking.trim().length > 0 && (
+                  {node.thinking && node.thinking.trim().length > 0 ? (
                     <div className="gem-thinking-wrap">
                       <button
                         type="button"
@@ -995,7 +1019,17 @@ export function ChatView({
                         </div>
                       )}
                     </div>
-                  )}
+                  ) : thinkingTokens > 0 ? (
+                    <div className="gem-thinking-wrap">
+                      <span
+                        className="gem-thinking-pill gem-thinking-tokens-only"
+                        title="CLI не передаёт текст рассуждений в stream-json, только число thinking-токенов"
+                      >
+                        <Sparkles size={13} />
+                        <span>Размышлял · {thinkingTokens.toLocaleString("ru-RU")} ток.</span>
+                      </span>
+                    </div>
+                  ) : null}
 
                   {toolCalls.length > 0 && (
                     <div className="gem-tool-calls-row">
@@ -1445,6 +1479,10 @@ export function ChatView({
                         />
                       </div>
                     )}
+
+                  {responseMetaLine && (
+                    <div className="gem-response-meta">{responseMetaLine}</div>
+                  )}
 
                   <div className="gem-model-actions">
                     <button

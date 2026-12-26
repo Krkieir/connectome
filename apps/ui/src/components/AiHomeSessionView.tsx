@@ -1,16 +1,52 @@
-import { Loader2 } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Loader2, Sparkles, Wrench } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { BatchTagCandidate, VerifiedCitation } from "../api/types";
 import { BatchTagPreviewCard } from "./BatchTagPreviewCard";
 import { GeminiSparkle } from "./GeminiSparkle";
 import { MarkdownView } from "./MarkdownView";
 
+export interface CliToolCallMeta {
+  name?: string;
+  args?: Record<string, unknown>;
+  ok?: boolean;
+  result_preview?: string;
+}
+
+export interface CliUsageMeta {
+  input_tokens?: number;
+  output_tokens?: number;
+  thinking_tokens?: number;
+  cache_read_tokens?: number;
+  total_tokens?: number;
+}
+
 export interface AiSessionTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
+  thinking?: string | null;
+  thinkingElapsedSecs?: number | null;
+  toolCalls?: CliToolCallMeta[];
+  usage?: CliUsageMeta | null;
+  durationSecs?: number | null;
   citations?: VerifiedCitation[];
   model?: string;
+}
+
+function formatMetaSummary(usage?: CliUsageMeta | null, durationSecs?: number | null): string | null {
+  const parts: string[] = [];
+  if (typeof durationSecs === "number" && durationSecs > 0) {
+    parts.push(`${durationSecs.toFixed(1)} с`);
+  }
+  if (usage) {
+    const total = usage.total_tokens ?? ((usage.input_tokens ?? 0) + (usage.output_tokens ?? 0));
+    if (total > 0) parts.push(`${total.toLocaleString("ru-RU")} ток.`);
+    if (typeof usage.thinking_tokens === "number" && usage.thinking_tokens > 0) {
+      parts.push(`мысли ${usage.thinking_tokens.toLocaleString("ru-RU")} ток.`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 interface AiHomeSessionViewProps {
@@ -36,6 +72,7 @@ export function AiHomeSessionView({
   onBatchTagApplied,
   onOpenChat,
 }: AiHomeSessionViewProps) {
+  const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   return (
     <div className="gem-chat-scroll">
       <div className="gem-chat-column">
@@ -46,13 +83,81 @@ export function AiHomeSessionView({
                 <MarkdownView content={turn.content} />
               </div>
             </div>
-          ) : (
+          ) : (() => {
+            const isThinkingOpen = Boolean(expandedThinking[turn.id]);
+            const hasThinkingText = Boolean(turn.thinking && turn.thinking.trim().length > 0);
+            const thinkingTokens = turn.usage?.thinking_tokens ?? 0;
+            const thinkingLabel =
+              typeof turn.thinkingElapsedSecs === "number" && turn.thinkingElapsedSecs > 0
+                ? `Рассуждения · ${turn.thinkingElapsedSecs.toFixed(1)} с`
+                : "Показать рассуждения";
+            const metaLine = formatMetaSummary(turn.usage, turn.durationSecs);
+            return (
             <div key={turn.id} className="gem-turn-model">
               <div className="gem-model-row">
                 <div className="gem-model-avatar">
                   <GeminiSparkle size={22} />
                 </div>
                 <div className="gem-model-body">
+                  {hasThinkingText ? (
+                    <div className="gem-thinking-wrap">
+                      <button
+                        type="button"
+                        className={`gem-thinking-pill ${isThinkingOpen ? "open" : ""}`}
+                        onClick={() =>
+                          setExpandedThinking((prev) => ({
+                            ...prev,
+                            [turn.id]: !isThinkingOpen,
+                          }))
+                        }
+                      >
+                        <Sparkles size={13} />
+                        <span>{thinkingLabel}</span>
+                        <ChevronDown
+                          size={14}
+                          className={`gem-thinking-chevron ${isThinkingOpen ? "open" : ""}`}
+                        />
+                      </button>
+                      {isThinkingOpen && (
+                        <div className="gem-thinking-content">
+                          <MarkdownView content={turn.thinking ?? ""} />
+                        </div>
+                      )}
+                    </div>
+                  ) : thinkingTokens > 0 ? (
+                    <div className="gem-thinking-wrap">
+                      <span
+                        className="gem-thinking-pill gem-thinking-tokens-only"
+                        title="CLI не передаёт текст рассуждений в stream-json, только число thinking-токенов"
+                      >
+                        <Sparkles size={13} />
+                        <span>Размышлял · {thinkingTokens.toLocaleString("ru-RU")} ток.</span>
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {turn.toolCalls && turn.toolCalls.length > 0 && (
+                    <div className="gem-tool-calls-row">
+                      {turn.toolCalls.map((tc, idx) => (
+                        <span
+                          key={`${tc.name ?? "tool"}_${idx}`}
+                          className={`gem-tool-call-badge${tc.ok === false ? " error" : ""}`}
+                          title={
+                            [
+                              tc.args ? JSON.stringify(tc.args, null, 2).slice(0, 400) : "",
+                              tc.result_preview ? `→ ${tc.result_preview}` : "",
+                            ]
+                              .filter(Boolean)
+                              .join("\n") || tc.name
+                          }
+                        >
+                          <Wrench size={11} />
+                          <span>{tc.name ?? "tool"}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {turn.content ? (
                     <MarkdownView content={turn.content} />
                   ) : (
@@ -63,6 +168,8 @@ export function AiHomeSessionView({
                       </span>
                     </div>
                   )}
+
+                  {metaLine && <div className="gem-response-meta">{metaLine}</div>}
 
                   {turn.citations && turn.citations.length > 0 && (
                     <div className="ai-citations-wrap">
@@ -87,7 +194,8 @@ export function AiHomeSessionView({
                 </div>
               </div>
             </div>
-          ),
+            );
+          })(),
         )}
 
         {batchTag && (

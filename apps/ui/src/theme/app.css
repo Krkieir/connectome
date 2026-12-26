@@ -1084,6 +1084,43 @@ input[type="range"]::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
+.ct-home-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+  padding: 3px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gem-sys-color--surface-container) 90%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.ct-home-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
+}
+
+.ct-home-modes button:hover {
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-home-modes button.active {
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
 .ct-home-field {
   display: flex;
   align-items: center;

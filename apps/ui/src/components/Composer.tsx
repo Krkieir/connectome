@@ -1,5 +1,5 @@
-import type { ReactNode, RefObject } from "react";
-import { ArrowUp, Loader2, Mic, MicOff, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { ArrowUp, Layers, Loader2, Mic, MicOff, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
@@ -24,6 +24,10 @@ export interface AiOptions {
   cliModel: string;
   /** Let the CLI agent use external MCP tools. Off by default: archived chats are untrusted. */
   cliMcp: boolean;
+  /** Offer Connectome archive read tools universally via stdin/stdout for any CLI version. */
+  cliArchive: boolean;
+  /** Also allow archive write tools (tags, notes, links, projects). Off by default. */
+  cliAllowWrite: boolean;
   scopeTag: string;
   onlyUser: boolean;
   targetTag: string;
@@ -34,6 +38,8 @@ export const DEFAULT_AI_OPTIONS: AiOptions = {
   agent: null,
   cliModel: "",
   cliMcp: false,
+  cliArchive: true,
+  cliAllowWrite: false,
   scopeTag: "",
   onlyUser: false,
   targetTag: "",
@@ -55,6 +61,7 @@ function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boole
   if (agent) {
     const parts = [agent.label];
     if (options.cliModel) parts.push(options.cliModel);
+    if (options.cliArchive) parts.push(options.cliAllowWrite ? "архив+правка" : "архив");
     if (options.cliMcp && agent.supports_mcp) parts.push("MCP");
     return parts.join(", ");
   }
@@ -119,7 +126,12 @@ function AiOptionsMenu({
             <Select
               value={options.agent ?? ""}
               onChange={(value) =>
-                set({ agent: choices.find((c) => c.id === value)?.id ?? null, cliModel: "", cliMcp: false })
+                set({
+                  agent: choices.find((c) => c.id === value)?.id ?? null,
+                  cliModel: "",
+                  cliMcp: false,
+                  cliAllowWrite: false,
+                })
               }
             >
               {options.agent === null && (
@@ -159,6 +171,39 @@ function AiOptionsMenu({
                 ))}
               </Select>
             </label>
+          )}
+          {agent && (
+            <>
+              <label
+                className="checkbox-inline"
+                title="Универсальный поиск и чтение чатов, тегов и проектов Connectome через текстовый протокол (работает с любой версией CLI)"
+              >
+                <input
+                  type="checkbox"
+                  checked={options.cliArchive}
+                  onChange={(e) =>
+                    set({
+                      cliArchive: e.target.checked,
+                      cliAllowWrite: e.target.checked ? options.cliAllowWrite : false,
+                    })
+                  }
+                />
+                <span>Доступ к архиву</span>
+              </label>
+              {options.cliArchive && (
+                <label
+                  className="checkbox-inline"
+                  title="Разрешить агенту добавлять теги, заметки, связи и объединять чаты в проекты Connectome"
+                >
+                  <input
+                    type="checkbox"
+                    checked={options.cliAllowWrite}
+                    onChange={(e) => set({ cliAllowWrite: e.target.checked })}
+                  />
+                  <span>Менять теги и проекты</span>
+                </label>
+              )}
+            </>
           )}
           {agent?.supports_mcp && (
             <label
@@ -329,39 +374,205 @@ function Dock({
   );
 }
 
-/** On the home page: a doorway to the search that Ctrl+K opens. Under the Gemini page: the recess
- *  below its input. The page covers the field above with Google's own input. With `rowOnly` there
- *  is no such input to join (a sign-in page, the original look). */
+type HomeBarMode = "ask" | "search";
+
+const HOME_MODE_KEY = "connectome_home_mode";
+
+function loadHomeMode(): HomeBarMode {
+  try {
+    return window.localStorage.getItem(HOME_MODE_KEY) === "search" ? "search" : "ask";
+  } catch {
+    return "ask";
+  }
+}
+
+function saveHomeMode(mode: HomeBarMode): void {
+  try {
+    window.localStorage.setItem(HOME_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/** On the home page: separate modes for asking the AI directly (or starting a synthesis/tag pass)
+ *  and opening the full search palette (also Ctrl+K). Under the Gemini page: the recess below its
+ *  input. The page covers the field above with Google's own input. With `rowOnly` there is no such
+ *  input to join (a sign-in page, the original look). */
 export function HomeBar({
   onOpen,
+  onAsk,
   rowOnly = false,
   ...dock
-}: DockProps & { onOpen: (text: string) => void; rowOnly?: boolean }) {
-  const dictation = useDictation({ onEnd: onOpen, onError: dock.onNotice });
+}: DockProps & {
+  onOpen: (text: string) => void;
+  onAsk: (text: string, onStarted: () => void) => void;
+  rowOnly?: boolean;
+}) {
+  const [homeMode, setHomeMode] = useState<HomeBarMode>(loadHomeMode);
+  const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const cliAgent = findCliAgent(dock.options, dock.cliView);
+  const hasModel = !cliAgent && Boolean(modelOf(dock.options.agent));
+  const isConnectome = dock.backend === "connectome";
+  const askActive = isConnectome && homeMode === "ask";
+
+  const dictation = useDictation({
+    onText: askActive ? setDraft : undefined,
+    onEnd: !askActive && isConnectome ? onOpen : undefined,
+    onError: dock.onNotice,
+  });
+
+  const chooseMode = (next: HomeBarMode, aiMode?: AiMode) => {
+    setHomeMode(next);
+    saveHomeMode(next);
+    if (aiMode && aiMode !== dock.options.mode) {
+      dock.onOptionsChange({ ...dock.options, mode: aiMode });
+    }
+    if (next === "ask") {
+      window.setTimeout(() => inputRef.current?.focus(), 0);
+    }
+  };
+
+  const dockForMenu: DockProps = {
+    ...dock,
+    onOptionsChange: (next) => {
+      dock.onOptionsChange(next);
+      if (homeMode === "search" && (next.mode !== dock.options.mode || next.agent !== dock.options.agent)) {
+        setHomeMode("ask");
+        saveHomeMode("ask");
+      }
+    },
+  };
+
+  const submit = () => {
+    const text = draft.trim();
+    if (!text) return;
+    onAsk(text, () => setDraft(""));
+  };
+
+  const placeholder = dictation.listening
+    ? "Слушаю…"
+    : cliAgent
+      ? `Сообщение для ${cliAgent.label}…`
+      : dock.options.mode === "synthesize"
+        ? "О чём сделать подробный разбор по архиву…"
+        : dock.options.mode === "batch_tag"
+          ? "Для какой темы подобрать чаты под тег…"
+          : "Спросить AI по архиву…";
+
+  const isSimpleAsk =
+    homeMode === "ask" && (!hasModel || dock.options.mode === "auto" || dock.options.mode === "rag");
+
   return (
-    <Dock {...dock}>
+    <Dock {...dockForMenu}>
       <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
-        {!rowOnly && (
-          <div className="gem-composer-capsule">
+        {!rowOnly && isConnectome && (
+          <div className="ct-home-modes" role="group" aria-label="Режим строки на главной">
             <button
               type="button"
-              className={`ct-home-field ${dock.backend === "gemini" ? "ct-for-gemini" : ""}`}
-              disabled={dock.backend === "gemini"}
-              onClick={() => onOpen("")}
+              className={isSimpleAsk ? "active" : ""}
+              aria-pressed={isSimpleAsk}
+              onClick={() =>
+                chooseMode(
+                  "ask",
+                  hasModel && (dock.options.mode === "synthesize" || dock.options.mode === "batch_tag")
+                    ? "auto"
+                    : undefined,
+                )
+              }
             >
-              {dock.backend === "connectome" ? <Search size={17} /> : <Plus size={18} />}
-              <span>
-                {dictation.listening
-                  ? "Слушаю…"
-                  : dock.backend === "gemini"
-                    ? "Спросите Gemini…"
-                    : "Найти чат или спросить архив…"}
-              </span>
+              <Sparkles size={14} />
+              <span>Спросить AI</span>
             </button>
-            <MicButton {...dictation} disabled={dock.backend === "gemini"} />
+            {hasModel && (
+              <>
+                <button
+                  type="button"
+                  className={homeMode === "ask" && dock.options.mode === "synthesize" ? "active" : ""}
+                  aria-pressed={homeMode === "ask" && dock.options.mode === "synthesize"}
+                  onClick={() => chooseMode("ask", "synthesize")}
+                  title="Подробный разбор по множеству чатов"
+                >
+                  <Layers size={14} />
+                  <span>Разбор</span>
+                </button>
+                <button
+                  type="button"
+                  className={homeMode === "ask" && dock.options.mode === "batch_tag" ? "active" : ""}
+                  aria-pressed={homeMode === "ask" && dock.options.mode === "batch_tag"}
+                  onClick={() => chooseMode("ask", "batch_tag")}
+                  title="Подобрать чаты по теме для тега"
+                >
+                  <Tag size={14} />
+                  <span>Теги</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={homeMode === "search" ? "active" : ""}
+              aria-pressed={homeMode === "search"}
+              onClick={() => chooseMode("search")}
+              title="Открывает поиск по чатам (Ctrl+K)"
+            >
+              <Search size={14} />
+              <span>Поиск</span>
+            </button>
           </div>
         )}
-        <BackendTray {...dock} inChat={false} />
+        {!rowOnly && (
+          <div className="gem-composer-capsule">
+            {askActive ? (
+              <>
+                <textarea
+                  ref={inputRef}
+                  className="gem-composer-textarea"
+                  rows={1}
+                  value={draft}
+                  placeholder={placeholder}
+                  aria-label="Вопрос для AI"
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+                <MicButton {...dictation} />
+                <button
+                  type="button"
+                  className="gem-composer-send-btn"
+                  onClick={submit}
+                  disabled={!draft.trim()}
+                  title="Отправить"
+                >
+                  <ArrowUp size={17} />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={`ct-home-field ${!isConnectome ? "ct-for-gemini" : ""}`}
+                  disabled={!isConnectome}
+                  onClick={() => onOpen("")}
+                >
+                  {isConnectome ? <Search size={17} /> : <Plus size={18} />}
+                  <span>
+                    {dictation.listening
+                      ? "Слушаю…"
+                      : !isConnectome
+                        ? "Спросите Gemini…"
+                        : "Найти чат в архиве… (Ctrl+K)"}
+                  </span>
+                </button>
+                <MicButton {...dictation} disabled={!isConnectome} />
+              </>
+            )}
+          </div>
+        )}
+        <BackendTray {...dockForMenu} inChat={false} />
       </div>
     </Dock>
   );

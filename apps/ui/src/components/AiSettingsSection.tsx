@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, Database, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { AiConfig, AiProviderKind, AiProviderProfile, EmbeddingStatus } from "../api/types";
+import type {
+  AiConfig,
+  AiProviderKind,
+  AiProviderProfile,
+  CliAgentsConfig,
+  EmbeddingStatus,
+} from "../api/types";
 import { modelId, modelOf } from "./agents";
 import { Menu, MenuItem } from "./Menu";
 import { Select } from "./Select";
@@ -45,6 +51,30 @@ function modelCount(n: number): string {
   if (ones >= 2 && ones <= 4 && (tens < 12 || tens > 14)) return `${n} модели`;
   return `${n} моделей`;
 }
+
+const DEFAULT_CLI_CONFIG: CliAgentsConfig = {
+  max_tool_rounds: 30,
+  max_calls_per_round: 16,
+  max_tool_result_chars: 20000,
+  max_tool_trace_chars: 96000,
+  max_history_chars: 120000,
+  timeout_secs: 900,
+  stop_on_repeat: true,
+  effort: null,
+  custom_instructions: "",
+  default_use_archive: true,
+  default_allow_write: false,
+};
+
+const EFFORT_OPTIONS = [
+  { value: "", label: "По умолчанию" },
+  { value: "none", label: "Без размышлений (none)" },
+  { value: "low", label: "Низкий (low)" },
+  { value: "medium", label: "Средний (medium)" },
+  { value: "high", label: "Высокий (high)" },
+  { value: "xhigh", label: "Очень высокий (xhigh)" },
+  { value: "max", label: "Максимум (max)" },
+];
 
 export function AiSettingsSection({
   client,
@@ -385,6 +415,220 @@ export function AiSettingsSection({
           </label>
         </section>
       )}
+
+      {(() => {
+        const cli = { ...DEFAULT_CLI_CONFIG, ...(config.cli_agents ?? {}) };
+        const updateCli = (patch: Partial<CliAgentsConfig>) =>
+          update((prev) => ({
+            ...prev,
+            cli_agents: { ...DEFAULT_CLI_CONFIG, ...(prev.cli_agents ?? {}), ...patch },
+          }));
+        const numChange = (
+          key: keyof CliAgentsConfig,
+          raw: string,
+          min: number,
+          max: number,
+        ) => {
+          const n = Number(raw);
+          if (!Number.isFinite(n)) return;
+          updateCli({ [key]: Math.min(max, Math.max(min, Math.round(n))) } as Partial<CliAgentsConfig>);
+        };
+        return (
+          <section className="ct-setting">
+            <div className="ct-setting-head">
+              <h3>Расширенные настройки CLI-агентов</h3>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => update((prev) => ({ ...prev, cli_agents: { ...DEFAULT_CLI_CONFIG } }))}
+              >
+                <span>Сбросить</span>
+              </button>
+            </div>
+            <p>
+              Действуют для локальных CLI (Antigravity, Codex, Claude Code, OpenCode) и сохраняются в{" "}
+              <code>ai_config.json</code>.
+            </p>
+            <div className="ct-setting-rows">
+              <label className="ct-setting-row">
+                <span>
+                  Уровень рассуждений (effort)
+                  <small>Передаётся в Antigravity CLI как --effort</small>
+                </span>
+                <Select
+                  className="gem-input"
+                  aria-label="Уровень рассуждений"
+                  value={cli.effort ?? ""}
+                  onChange={(value) => updateCli({ effort: value || null })}
+                >
+                  {EFFORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Максимум раундов инструментов
+                  <small>0 — без фиксированного лимита (только таймаут и детектор повторов)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={0}
+                  max={500}
+                  value={cli.max_tool_rounds}
+                  onChange={(e) => numChange("max_tool_rounds", e.target.value, 0, 500)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Детектор зацикливания
+                  <small>Останавливает цикл, если агент повторил одинаковый вызов дважды подряд</small>
+                </span>
+                <span className="ct-switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={cli.stop_on_repeat}
+                    onChange={(e) => updateCli({ stop_on_repeat: e.target.checked })}
+                  />
+                </span>
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Вызовов инструментов за один раунд
+                  <small>Ограничение на пакетный массив вызовов (1–64)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={1}
+                  max={64}
+                  value={cli.max_calls_per_round}
+                  onChange={(e) => numChange("max_calls_per_round", e.target.value, 1, 64)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Таймаут ответа (сек.)
+                  <small>Общее время на весь ход со всеми раундами (30–3600)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={30}
+                  max={3600}
+                  value={cli.timeout_secs}
+                  onChange={(e) => numChange("timeout_secs", e.target.value, 30, 3600)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Обрезка результата инструмента (симв.)
+                  <small>Лимит на один ответ инструмента (1 000–200 000)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={1000}
+                  max={200000}
+                  step={1000}
+                  value={cli.max_tool_result_chars}
+                  onChange={(e) => numChange("max_tool_result_chars", e.target.value, 1000, 200000)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Память результатов инструментов (симв.)
+                  <small>Старые результаты вытесняются при превышении (10 000–400 000)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={10000}
+                  max={400000}
+                  step={5000}
+                  value={cli.max_tool_trace_chars}
+                  onChange={(e) => numChange("max_tool_trace_chars", e.target.value, 10000, 400000)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  Объём истории диалога (симв.)
+                  <small>Сколько последних сообщений передаётся в промпт (10 000–400 000)</small>
+                </span>
+                <input
+                  type="number"
+                  className="gem-input"
+                  min={10000}
+                  max={400000}
+                  step={5000}
+                  value={cli.max_history_chars}
+                  onChange={(e) => numChange("max_history_chars", e.target.value, 10000, 400000)}
+                />
+              </label>
+
+              <label className="ct-setting-row">
+                <span>
+                  По умолчанию: доступ к архиву
+                  <small>Включать чтение чатов/проектов для CLI-агентов</small>
+                </span>
+                <span className="ct-switch">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    checked={cli.default_use_archive}
+                    onChange={(e) =>
+                      updateCli({
+                        default_use_archive: e.target.checked,
+                        default_allow_write: e.target.checked ? cli.default_allow_write : false,
+                      })
+                    }
+                  />
+                </span>
+              </label>
+
+              {cli.default_use_archive && (
+                <label className="ct-setting-row">
+                  <span>
+                    По умолчанию: менять теги и проекты
+                    <small>Осторожно: архивные чаты считаются недоверенными данными</small>
+                  </span>
+                  <span className="ct-switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={cli.default_allow_write}
+                      onChange={(e) => updateCli({ default_allow_write: e.target.checked })}
+                    />
+                  </span>
+                </label>
+              )}
+
+              <label className="field-group" style={{ marginTop: 8 }}>
+                <span>Дополнительные инструкции для CLI-агентов</span>
+                <textarea
+                  className="gem-input"
+                  rows={3}
+                  maxLength={4000}
+                  placeholder="Например: Отвечай по-русски. Перед созданием проекта покажи список найденных чатов."
+                  value={cli.custom_instructions}
+                  onChange={(e) => updateCli({ custom_instructions: e.target.value })}
+                />
+              </label>
+            </div>
+          </section>
+        );
+      })()}
     </>
   );
 }

@@ -276,8 +276,20 @@ export function App() {
     setCliView(await client.getCliAgents());
   }, [client]);
 
+  const cliDefaultsApplied = useRef(false);
   const refreshAiConfig = useCallback(async () => {
-    setAiConfig(await client.getAiConfig());
+    const cfg = await client.getAiConfig();
+    setAiConfig(cfg);
+    if (!cliDefaultsApplied.current && cfg.cli_agents) {
+      cliDefaultsApplied.current = true;
+      setAiOptions((prev) => ({
+        ...prev,
+        cliArchive: cfg.cli_agents?.default_use_archive ?? prev.cliArchive,
+        cliAllowWrite:
+          (cfg.cli_agents?.default_use_archive ?? prev.cliArchive) &&
+          Boolean(cfg.cli_agents?.default_allow_write),
+      }));
+    }
   }, [client]);
 
   useEffect(() => {
@@ -602,14 +614,23 @@ export function App() {
       let answeredIn: string;
       let copied = false;
       if (cliAgent) {
-        const res = await client.cliAgentChat({
-          agent: cliAgent.id,
-          message: text,
-          model: aiOptions.cliModel || null,
-          use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
-          chat_id: chat.id,
-          target_node_id: currentBranchLeafId,
-        });
+        const res = await client.cliAgentChat(
+          {
+            agent: cliAgent.id,
+            message: text,
+            model: aiOptions.cliModel || null,
+            use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
+            use_archive: aiOptions.cliArchive,
+            allow_write: aiOptions.cliArchive && aiOptions.cliAllowWrite,
+            chat_id: chat.id,
+            target_node_id: currentBranchLeafId,
+          },
+          undefined,
+          (status) => notify(status),
+        );
+        if (aiOptions.cliArchive && aiOptions.cliAllowWrite) {
+          void refreshLists();
+        }
         answeredIn = res.chat_id;
         copied = Boolean(res.forked_from);
       } else if (chat.provider === "connectome" && !forked) {
@@ -656,7 +677,7 @@ export function App() {
   };
 
   /** `fresh` starts a new conversation about the archive instead of continuing the open one. */
-  const askArchive = async (question: string, fresh: boolean) => {
+  const askArchive = async (question: string, fresh: boolean, onStarted?: () => void) => {
     const text = question.trim();
     if (!text) return;
     if (backend === "gemini") {
@@ -695,6 +716,7 @@ export function App() {
       }
       setActiveAiSessionId(sessionId);
       setComposerText("");
+      onStarted?.();
     };
 
     if (isBatchTag) {
@@ -769,11 +791,38 @@ export function App() {
             message: text,
             model: aiOptions.cliModel || null,
             use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
+            use_archive: aiOptions.cliArchive,
+            allow_write: aiOptions.cliArchive && aiOptions.cliAllowWrite,
             chat_id: sessionChatId,
           },
           onDelta,
+          (status) => updateAiSession(sessionId, (s) => ({ ...s, statusText: status })),
         );
-        updateAnswer((t) => ({ ...t, content: res.assistant_content, model: res.model }));
+        const meta = res.metadata ?? null;
+        const toolCalls = Array.isArray(meta?.tool_calls)
+          ? (meta.tool_calls as AiSessionTurn["toolCalls"])
+          : undefined;
+        const usage =
+          meta?.usage && typeof meta.usage === "object"
+            ? (meta.usage as AiSessionTurn["usage"])
+            : null;
+        const durationSecs =
+          typeof meta?.duration_seconds === "number" ? meta.duration_seconds : null;
+        const thinkingElapsedSecs =
+          typeof meta?.thinking_elapsed_secs === "number" ? meta.thinking_elapsed_secs : null;
+        updateAnswer((t) => ({
+          ...t,
+          content: res.assistant_content,
+          model: res.model,
+          thinking: res.thinking ?? null,
+          thinkingElapsedSecs,
+          toolCalls,
+          usage,
+          durationSecs,
+        }));
+        if (aiOptions.cliArchive && aiOptions.cliAllowWrite) {
+          void refreshLists();
+        }
         savedChatId = res.chat_id;
       } else if (aiOptions.mode === "auto") {
         const res = await client.aiAgent(
@@ -1672,6 +1721,7 @@ export function App() {
               {...dock}
               rowOnly={section === "gemini" && geminiRowOnly}
               onOpen={(text) => setPalette({ text, pick: false })}
+              onAsk={(text, onStarted) => void askArchive(text, true, onStarted)}
             />
           )}
           {section === "gemini" && (

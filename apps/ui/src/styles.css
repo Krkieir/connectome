@@ -3886,7 +3886,19 @@ html, body, #root {
   color: var(--gem-sys-color--on-surface-low);
 }
 
+.gem-thinking-tokens-only {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.gem-response-meta {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--gem-sys-color--on-surface-low);
+}
+
 .cli-agent-bar {
+  pointer-events: auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
