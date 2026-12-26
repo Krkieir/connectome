@@ -939,11 +939,13 @@ export function ChatView({
             ) {
               return false;
             }
-            // Hide leaked cand[30] history thumbnails on Canvas/document immersive nodes
+            // Hide leaked cand[30] / image-search candidate thumbnails on Canvas/document immersive nodes
             if (
               immersiveCards.length > 0 &&
               !hasInlineImageTags &&
-              SYNTHETIC_IMAGE_RE.test(att.filename)
+              (SYNTHETIC_IMAGE_RE.test(att.filename) ||
+                att.id.startsWith("image_agent_tag_") ||
+                att.id.startsWith("lmdx_image/"))
             ) {
               return false;
             }
