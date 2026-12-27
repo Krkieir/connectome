@@ -30,6 +30,7 @@ use crate::pipelines::{ContinueChatResponse, append_exchange};
 use crate::tools::{ToolContext, execute_shared_tool, shared_tool_definitions};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+const MODELS_PROBE_TIMEOUT: Duration = Duration::from_secs(35);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const AI_CONFIG_FILE: &str = "ai_config.json";
 const STDERR_TAIL_LINES: usize = 8;
@@ -524,6 +525,15 @@ async fn probe_with_env(
     args: &[&str],
     env: &[(&'static str, PathBuf)],
 ) -> Option<(bool, String)> {
+    probe_with_env_timeout(program, args, env, PROBE_TIMEOUT).await
+}
+
+async fn probe_with_env_timeout(
+    program: &Path,
+    args: &[&str],
+    env: &[(&'static str, PathBuf)],
+    timeout: Duration,
+) -> Option<(bool, String)> {
     #[cfg(target_os = "android")]
     let mut cmd = {
         let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
@@ -542,7 +552,7 @@ async fn probe_with_env(
         }
         c
     };
-    let output = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    let output = tokio::time::timeout(timeout, cmd.output()).await.ok()?.ok()?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     Some((output.status.success(), text))
 }
@@ -775,17 +785,19 @@ async fn agent_status(agent: CliAgent, cache_dir: &Path, cfg: &CliAgentsConfig) 
     status.models = match agent {
         CliAgent::ClaudeCode => ["opus", "sonnet", "haiku"].map(String::from).to_vec(),
         CliAgent::Antigravity if status.logged_in => {
-            probe_with_env(&program, &["models"], &active_env)
+            probe_with_env_timeout(&program, &["models"], &active_env, MODELS_PROBE_TIMEOUT)
                 .await
                 .filter(|(ok, _)| *ok)
                 .map(|(_, out)| parse_model_list(&out))
                 .unwrap_or_default()
         }
-        CliAgent::OpenCode => probe_with_env(&program, &["models"], &active_env)
-            .await
-            .filter(|(ok, _)| *ok)
-            .map(|(_, out)| parse_opencode_models(&out))
-            .unwrap_or_default(),
+        CliAgent::OpenCode => {
+            probe_with_env_timeout(&program, &["models"], &active_env, MODELS_PROBE_TIMEOUT)
+                .await
+                .filter(|(ok, _)| *ok)
+                .map(|(_, out)| parse_opencode_models(&out))
+                .unwrap_or_default()
+        }
         CliAgent::Antigravity | CliAgent::Codex => Vec::new(),
     };
     status
@@ -793,7 +805,8 @@ async fn agent_status(agent: CliAgent, cache_dir: &Path, cfg: &CliAgentsConfig) 
 
 /// `slug   Display name` per line; headings have no slug and are skipped.
 fn parse_model_list(out: &str) -> Vec<String> {
-    out.lines()
+    strip_ansi(out)
+        .lines()
         .filter_map(|line| line.split_whitespace().next())
         .filter(|slug| slug.contains('-') && valid_model(slug))
         .map(str::to_string)
@@ -804,7 +817,8 @@ fn parse_model_list(out: &str) -> Vec<String> {
 fn parse_opencode_models(out: &str) -> Vec<String> {
     let mut free = Vec::new();
     let mut other = Vec::new();
-    for slug in out
+    let clean = strip_ansi(out);
+    for slug in clean
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .filter(|slug| slug.contains('/') && valid_model(slug))
@@ -823,11 +837,7 @@ fn parse_opencode_models(out: &str) -> Vec<String> {
 
 /// The model comes from the client and becomes an argument: it must not look like a flag.
 fn valid_model(model: &str) -> bool {
-    model.len() <= 100
-        && model.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && model
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c))
+    crate::config::is_valid_cli_model_name(model)
 }
 
 pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsView {
@@ -1146,7 +1156,18 @@ where
     F: FnMut(&str) + Send,
     S: FnMut(&str) + Send,
 {
-    let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    let model = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .or_else(|| {
+            cfg.default_models
+                .get(req.agent.as_str())
+                .map(String::as_str)
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+        });
     if let Some(bad) = model.filter(|m| !valid_model(m)) {
         return Err(AiError::Agent(format!("Недопустимое имя модели: {bad}")));
     }

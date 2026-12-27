@@ -106,6 +106,9 @@ pub struct CliAgentsConfig {
     /// Active account profile id per CLI agent id. Absent means the system default account.
     #[serde(default)]
     pub active_accounts: BTreeMap<String, String>,
+    /// Optional default model slug per CLI agent id used when a chat request omits `model`.
+    #[serde(default)]
+    pub default_models: BTreeMap<String, String>,
 }
 
 fn default_max_tool_rounds() -> usize { 30 }
@@ -124,6 +127,18 @@ pub fn is_valid_cli_account_id(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn is_valid_cli_model_name(model: &str) -> bool {
+    model.len() <= 100
+        && model.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c))
+}
+
+fn is_valid_agent_key(key: &str) -> bool {
+    matches!(key, "antigravity" | "codex" | "claude_code" | "opencode")
 }
 
 fn is_multi_account_agent_key(key: &str) -> bool {
@@ -146,6 +161,7 @@ impl Default for CliAgentsConfig {
             default_allow_write: false,
             accounts: BTreeMap::new(),
             active_accounts: BTreeMap::new(),
+            default_models: BTreeMap::new(),
         }
     }
 }
@@ -196,6 +212,10 @@ impl CliAgentsConfig {
                     .accounts
                     .get(k)
                     .is_some_and(|list| list.iter().any(|a| &a.id == id))
+        });
+        self.default_models.retain(|k, model| {
+            *model = model.trim().to_string();
+            is_valid_agent_key(k) && is_valid_cli_model_name(model)
         });
     }
 }
