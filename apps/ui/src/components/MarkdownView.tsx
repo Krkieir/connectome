@@ -45,12 +45,22 @@ function loadMermaid(): Promise<MermaidApi> {
   return mermaidPromise;
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
-const REHYPE_PLUGINS = [
-  rehypeTableBr,
-  rehypeKatex,
-  [rehypeHighlight, { ignoreMissing: true }] as [typeof rehypeHighlight, { ignoreMissing: boolean }],
-];
+const REMARK_GFM = [remarkGfm];
+const REMARK_GFM_MATH = [remarkGfm, remarkMath];
+
+type RehypeHighlightEntry = [typeof rehypeHighlight, { ignoreMissing: boolean }];
+const REHYPE_HL: RehypeHighlightEntry = [rehypeHighlight, { ignoreMissing: true }];
+
+const REHYPE_NONE: never[] = [];
+const REHYPE_BR = [rehypeTableBr];
+const REHYPE_KATEX = [rehypeKatex];
+const REHYPE_HL_ONLY = [REHYPE_HL];
+const REHYPE_BR_KATEX = [rehypeTableBr, rehypeKatex];
+const REHYPE_BR_HL = [rehypeTableBr, REHYPE_HL];
+const REHYPE_KATEX_HL = [rehypeKatex, REHYPE_HL];
+const REHYPE_ALL = [rehypeTableBr, rehypeKatex, REHYPE_HL];
+
+const BR_RE_FAST = /<br\s*\/?>/i;
 
 interface HastNode {
   type: string;
@@ -638,11 +648,32 @@ export const MarkdownView = memo(function MarkdownView({
     [provider, onOpenChat, renderCitationGroup],
   );
 
+  const remarkPlugins = useMemo(
+    () =>
+      normalized.includes("$") || normalized.includes("\\(") || normalized.includes("\\[")
+        ? REMARK_GFM_MATH
+        : REMARK_GFM,
+    [normalized],
+  );
+  const rehypePlugins = useMemo(() => {
+    const hasBr = normalized.includes("|") && BR_RE_FAST.test(normalized);
+    const hasMath = remarkPlugins === REMARK_GFM_MATH;
+    const hasCode = normalized.includes("```") || normalized.includes("~~~");
+    if (hasBr && hasMath && hasCode) return REHYPE_ALL;
+    if (hasBr && hasMath) return REHYPE_BR_KATEX;
+    if (hasBr && hasCode) return REHYPE_BR_HL;
+    if (hasMath && hasCode) return REHYPE_KATEX_HL;
+    if (hasBr) return REHYPE_BR;
+    if (hasMath) return REHYPE_KATEX;
+    if (hasCode) return REHYPE_HL_ONLY;
+    return REHYPE_NONE;
+  }, [normalized, remarkPlugins]);
+
   return (
     <div className="markdown-body">
       <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
         urlTransform={safeUrlTransform}
         components={components}
       >

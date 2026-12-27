@@ -2171,3 +2171,34 @@ input[type="range"]::-webkit-slider-thumb {
   justify-content: flex-end;
   gap: 8px;
 }
+
+/* ---------- Ускорение рендера чатов ---------- */
+
+.gem-turn {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}
+
+.gem-load-earlier-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 12px;
+}
+
+.gem-load-earlier-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container-low);
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.gem-load-earlier-btn:hover {
+  background: var(--hover-bg);
+  color: var(--gem-sys-color--on-surface);
+}

@@ -184,6 +184,20 @@ export function App() {
   const [exportThinking, setExportThinking] = useState(true);
   const [exportImages, setExportImages] = useState(true);
   const openSeq = useRef(0);
+  const selectedChatIdRef = useRef<string | null>(null);
+  const chatCacheRef = useRef<Map<string, GetChatResponse>>(new Map());
+  const CHAT_CACHE_LIMIT = 12;
+
+  const cacheChat = useCallback((id: string, data: GetChatResponse) => {
+    const cache = chatCacheRef.current;
+    cache.delete(id);
+    cache.set(id, data);
+    while (cache.size > CHAT_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }, []);
 
   // AI
   const [composerText, setComposerText] = useState("");
@@ -204,8 +218,16 @@ export function App() {
   }, [activeChatData?.chat.id]);
 
   useEffect(() => {
+    chatCacheRef.current.clear();
+  }, [config?.archive_dir]);
+
+  useEffect(() => {
     chatsRef.current = chats;
   }, [chats]);
+
+  useEffect(() => {
+    selectedChatIdRef.current = selectedChatId;
+  }, [selectedChatId]);
 
   // Embedded Gemini
   const [geminiRequest, setGeminiRequest] = useState<GeminiPaneRequest>({});
@@ -332,21 +354,27 @@ export function App() {
 
     keep(
       client.onArchiveUpdated((evt) => {
+        const cache = chatCacheRef.current;
+        for (const id of evt.removed_chat_ids) cache.delete(id);
+        for (const id of evt.updated_chat_ids) cache.delete(id);
+        for (const id of evt.updated_annotation_chat_ids) cache.delete(id);
         void refreshLists();
         setRefreshSignal((n) => n + 1);
-        if (!selectedChatId) return;
-        if (evt.removed_chat_ids.includes(selectedChatId)) {
+        const curId = selectedChatIdRef.current;
+        if (!curId) return;
+        if (evt.removed_chat_ids.includes(curId)) {
           setSelectedChatId(null);
           setActiveChatData(null);
         } else if (
-          evt.updated_chat_ids.includes(selectedChatId) ||
-          evt.updated_annotation_chat_ids.includes(selectedChatId)
+          evt.updated_chat_ids.includes(curId) ||
+          evt.updated_annotation_chat_ids.includes(curId)
         ) {
           client
-            .getChat(selectedChatId)
-            .then((data) =>
-              setActiveChatData((prev) => (prev?.chat.id === data.chat.id ? data : prev)),
-            )
+            .getChat(curId)
+            .then((data) => {
+              cacheChat(data.chat.id, data);
+              setActiveChatData((prev) => (prev?.chat.id === data.chat.id ? data : prev));
+            })
             .catch(() => {});
         }
       }),
@@ -375,7 +403,7 @@ export function App() {
       disposed = true;
       offs.forEach((off) => off());
     };
-  }, [client, refreshLists, refreshSources, selectedChatId]);
+  }, [client, refreshLists, refreshSources, cacheChat]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -517,9 +545,7 @@ export function App() {
       const seq = ++openSeq.current;
       setMobileSidebarOpen(false);
       const targetId = live?.savedChatId ?? chatId;
-      try {
-        const data = await client.getChat(targetId);
-        if (seq !== openSeq.current) return;
+      const applyOpened = (data: GetChatResponse) => {
         if (live) removeAiSession(live.id);
         setSelectedChatId(targetId);
         setActiveChatData((prev) => {
@@ -532,11 +558,24 @@ export function App() {
         setActiveAiSessionId(null);
         pruneSavedSessions(null);
         setErrorMsg(null);
+      };
+      const cached = chatCacheRef.current.get(targetId);
+      if (cached) {
+        // Move to most-recently-used and show instantly with zero IPC wait.
+        cacheChat(targetId, cached);
+        applyOpened(cached);
+        return;
+      }
+      try {
+        const data = await client.getChat(targetId);
+        if (seq !== openSeq.current) return;
+        cacheChat(targetId, data);
+        applyOpened(data);
       } catch (err) {
         if (seq === openSeq.current) setErrorMsg(errorText(err));
       }
     },
-    [client, pruneSavedSessions, removeAiSession],
+    [client, pruneSavedSessions, removeAiSession, cacheChat],
   );
 
   const openArchive = useCallback(
@@ -1181,12 +1220,14 @@ export function App() {
   const handleAnnotationSaved = useCallback(
     (ann: ChatAnnotation) => {
       // The last edit of a chat may be saved after another one is opened.
+      const cached = chatCacheRef.current.get(ann.chat_id);
+      if (cached) cacheChat(ann.chat_id, { ...cached, annotation: ann });
       setActiveChatData((prev) =>
         prev?.chat.id === ann.chat_id ? { ...prev, annotation: ann } : prev,
       );
       void refreshLists();
     },
-    [refreshLists],
+    [refreshLists, cacheChat],
   );
 
   const handleFixtureImported = useCallback(
@@ -1819,7 +1860,9 @@ export function App() {
                   chatId={shownChat.chat.id}
                   onReharvested={() => {
                     const targetId = shownChat.chat.id;
+                    chatCacheRef.current.delete(targetId);
                     void client.getChat(targetId).then((res) => {
+                      cacheChat(res.chat.id, res);
                       setActiveChatData(res);
                       setActiveReport((prev) =>
                         prev && prev.kind === "report"
@@ -1875,7 +1918,9 @@ export function App() {
                   onReharvested={() => {
                     const targetId = shownChat.chat.id;
                     const widgetId = activeReport.widget.id;
+                    chatCacheRef.current.delete(targetId);
                     void client.getChat(targetId).then((res) => {
+                      cacheChat(res.chat.id, res);
                       setActiveChatData(res);
                       const updated = Object.values(res.chat.nodes)
                         .flatMap((n) => n.widgets)

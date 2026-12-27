@@ -68,6 +68,17 @@ export type ActiveImmersivePanel =
   | { kind: "report"; report: DeepResearchReportMeta; widgets: WidgetRef[] }
   | { kind: "widget"; card: ImmersiveCardMeta; widget: WidgetRef };
 
+const CHAT_WINDOW_INITIAL_MOBILE = 16;
+const CHAT_WINDOW_INITIAL_DESKTOP = 24;
+const CHAT_WINDOW_STEP = 20;
+
+function initialChatWindow(): number {
+  if (typeof window !== "undefined" && window.innerWidth <= 640) {
+    return CHAT_WINDOW_INITIAL_MOBILE;
+  }
+  return CHAT_WINDOW_INITIAL_DESKTOP;
+}
+
 const SYNTHETIC_IMAGE_RE = /^image_\d+\.(?:jpg|jpeg|png|webp)$/i;
 
 function isHtmlDocumentMarkdown(md: string): boolean {
@@ -465,22 +476,58 @@ export function ChatView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [windowSize, setWindowSize] = useState<number>(initialChatWindow);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setBranchChoices({});
-    setExpandedThinking({});
-    setExpandedToolNodes({});
-    setExpandedSources({});
-    setExpandedUserMsgs({});
-  }, [chat.id]);
+  const prependAnchorRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [chat.id]);
+
+  // Keep scroll position stable when older messages are prepended above the viewport.
+  useLayoutEffect(() => {
+    const prevHeight = prependAnchorRef.current;
+    if (prevHeight === null) return;
+    prependAnchorRef.current = null;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop += el.scrollHeight - prevHeight;
+  }, [windowSize]);
+
+  const parsedNodeCache = useMemo(
+    () =>
+      new WeakMap<
+        MessageNode,
+        {
+          meta: Record<string, unknown> | null;
+          unavailableAtts: UnavailableAttachment[];
+          internalCitations: VerifiedCitation[];
+          webCitations: SourceCitation[];
+          thinkingLabel: string;
+          thinkingTokens: number;
+          toolCalls: ToolCallMeta[];
+          responseMetaLine: string | null;
+          relatedQueries: string[];
+          batchTagMeta: BatchTagMetadataPayload | undefined;
+          segments: ReturnType<typeof extractElicitations>["segments"];
+          elicitationGroups: ReturnType<typeof extractElicitations>["groups"];
+          audioOverviews: ReturnType<typeof extractNodeAudioOverviews>["items"];
+          deepResearchPlan: ReturnType<typeof extractNodeDeepResearchPlan>;
+          deepResearchReport: ReturnType<typeof extractNodeDeepResearchReport>["report"];
+          immersiveCards: ImmersiveCardMeta[];
+          youtubeVideos: YoutubeVideoMeta[];
+          mapsPlaces: MapsPlaceMeta[];
+          mapsRoute: MapsRouteMeta | null;
+          driveFiles: DriveFileMeta[];
+          remainingAttachments: AttachmentRef[];
+          remainingWidgets: WidgetRef[];
+        }
+      >(),
+    [client, chat.provider],
+  );
 
   const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
 
@@ -570,18 +617,257 @@ export function ChatView({
     }
   };
 
+  const hiddenCount = Math.max(0, steps.length - windowSize);
+  const visibleSteps = hiddenCount > 0 ? steps.slice(hiddenCount) : steps;
+
+  const loadEarlier = () => {
+    if (hiddenCount <= 0) return;
+    const el = scrollRef.current;
+    if (el) prependAnchorRef.current = el.scrollHeight;
+    setWindowSize((prev) => prev + CHAT_WINDOW_STEP);
+  };
+
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (hiddenCount <= 0 || prependAnchorRef.current !== null) return;
+    if (e.currentTarget.scrollTop < 260) {
+      prependAnchorRef.current = e.currentTarget.scrollHeight;
+      setWindowSize((prev) => prev + CHAT_WINDOW_STEP);
+    }
+  };
+
   return (
-    <div ref={scrollRef} className="gem-chat-scroll">
+    <div ref={scrollRef} className="gem-chat-scroll" onScroll={handleScroll}>
       <div className="gem-chat-column">
-        {steps.map(({ node, siblingsCount, siblingIndex, parentKey }) => {
+        {hiddenCount > 0 && (
+          <div className="gem-load-earlier-wrap">
+            <button
+              type="button"
+              className="gem-load-earlier-btn"
+              onClick={loadEarlier}
+            >
+              Показать более ранние сообщения (ещё {hiddenCount})
+            </button>
+          </div>
+        )}
+        {visibleSteps.map(({ node, siblingsCount, siblingIndex, parentKey }) => {
           const isThinkingOpen = Boolean(expandedThinking[node.id]);
-          const meta =
-            typeof node.metadata === "object" && node.metadata !== null
-              ? (node.metadata as Record<string, unknown>)
-              : null;
-          const unavailableAtts = Array.isArray(meta?.unavailable_attachments)
-            ? (meta.unavailable_attachments as UnavailableAttachment[])
-            : [];
+          let cached = parsedNodeCache.get(node);
+          if (!cached) {
+            const meta =
+              typeof node.metadata === "object" && node.metadata !== null
+                ? (node.metadata as Record<string, unknown>)
+                : null;
+            const unavailableAtts = Array.isArray(meta?.unavailable_attachments)
+              ? (meta.unavailable_attachments as UnavailableAttachment[])
+              : [];
+            const rawCitations = Array.isArray(meta?.citations)
+              ? (meta.citations as Array<Record<string, unknown>>)
+              : [];
+            const internalCitations = rawCitations.filter(
+              (c) => typeof c.chat_id === "string" && c.chat_id.length > 0,
+            ) as unknown as VerifiedCitation[];
+            const webCitations: SourceCitation[] = rawCitations
+              .filter((c) => typeof c.url === "string" && (c.url as string).trim().length > 0)
+              .map((c) => ({
+                url: String(c.url),
+                title: typeof c.title === "string" ? c.title : null,
+                name: typeof c.name === "string" ? c.name : null,
+                snippet: typeof c.snippet === "string" ? c.snippet : null,
+                cite_index: typeof c.cite_index === "number" ? c.cite_index : null,
+                site_name: typeof c.site_name === "string" ? c.site_name : null,
+              }));
+            const thinkingElapsed =
+              typeof meta?.thinking_elapsed_secs === "number"
+                ? meta.thinking_elapsed_secs
+                : null;
+            const thinkingLabel =
+              thinkingElapsed && thinkingElapsed > 0
+                ? `Рассуждения · ${formatDuration(thinkingElapsed)}`
+                : "Показать рассуждения";
+            const toolCalls = Array.isArray(meta?.tool_calls)
+              ? (meta.tool_calls as ToolCallMeta[])
+              : [];
+            const usageMeta =
+              meta?.usage && typeof meta.usage === "object"
+                ? (meta.usage as Record<string, unknown>)
+                : null;
+            const thinkingTokens =
+              typeof usageMeta?.thinking_tokens === "number" ? usageMeta.thinking_tokens : 0;
+            const durationSecs =
+              typeof meta?.duration_seconds === "number" ? meta.duration_seconds : null;
+            const responseMetaParts: string[] = [];
+            if (durationSecs && durationSecs > 0) {
+              responseMetaParts.push(`${durationSecs.toFixed(1)} с`);
+            }
+            if (usageMeta) {
+              const totalTok =
+                typeof usageMeta.total_tokens === "number"
+                  ? usageMeta.total_tokens
+                  : (typeof usageMeta.input_tokens === "number" ? usageMeta.input_tokens : 0) +
+                    (typeof usageMeta.output_tokens === "number" ? usageMeta.output_tokens : 0);
+              if (totalTok > 0) responseMetaParts.push(`${totalTok.toLocaleString("ru-RU")} ток.`);
+              if (thinkingTokens > 0) {
+                responseMetaParts.push(`мысли ${thinkingTokens.toLocaleString("ru-RU")} ток.`);
+              }
+            }
+            const responseMetaLine =
+              responseMetaParts.length > 0 ? responseMetaParts.join(" · ") : null;
+            const relatedQueries = Array.isArray(meta?.related_queries)
+              ? (meta.related_queries as unknown[]).filter(
+                  (q): q is string => typeof q === "string" && q.trim().length > 0,
+                )
+              : [];
+            const batchTagMeta = meta?.batch_tag as BatchTagMetadataPayload | undefined;
+
+            const isModel = node.role === "assistant";
+            const isGemini = isModel && chat.provider === "gemini";
+            const {
+              segments,
+              groups: elicitationGroups,
+              inlineAttachmentIds,
+            } = isGemini
+              ? extractElicitations(
+                  node.content_md,
+                  node.attachments,
+                  (rel) => client.mediaUrl(rel),
+                )
+              : {
+                  segments:
+                    isModel && node.content_md.trim()
+                      ? [{ type: "markdown" as const, content: node.content_md }]
+                      : [],
+                  groups: [],
+                  inlineAttachmentIds: [] as string[],
+                };
+            const {
+              items: audioOverviews,
+              handledAttachmentIds: audioHandledAttIds,
+            } = isGemini
+              ? extractNodeAudioOverviews(meta, node.content_md, node.attachments)
+              : { items: [], handledAttachmentIds: new Set<string>() };
+            const deepResearchPlan = isGemini ? extractNodeDeepResearchPlan(meta) : null;
+            const { report: rawDeepResearchReport, reportWidgetIds } = isGemini
+              ? extractNodeDeepResearchReport(
+                  meta,
+                  node.content_md,
+                  node.timestamp,
+                  node.widgets,
+                )
+              : { report: null, reportWidgetIds: new Set<string>() };
+            const rawImmersiveCards =
+              isGemini && Array.isArray(meta?.immersive_cards)
+                ? (meta.immersive_cards as ImmersiveCardMeta[]).filter(
+                    (c) => c && typeof c.title === "string" && typeof c.id === "string",
+                  )
+                : [];
+            const isMisclassifiedCanvas =
+              !!rawDeepResearchReport && isHtmlDocumentMarkdown(rawDeepResearchReport.content_md);
+            const deepResearchReport = isMisclassifiedCanvas ? null : rawDeepResearchReport;
+            const immersiveCards: ImmersiveCardMeta[] =
+              isMisclassifiedCanvas && rawDeepResearchReport && rawImmersiveCards.length === 0
+                ? [
+                    {
+                      id: rawDeepResearchReport.id,
+                      title: rawDeepResearchReport.title,
+                      kind: "code",
+                      timestamp: rawDeepResearchReport.timestamp ?? node.timestamp,
+                      widget_id:
+                        node.widgets.find((w) => w.id === rawDeepResearchReport.id)?.id ??
+                        node.widgets[0]?.id ??
+                        null,
+                    },
+                  ]
+                : rawImmersiveCards;
+            const youtubeVideos =
+              isGemini && Array.isArray(meta?.youtube_videos)
+                ? (meta.youtube_videos as YoutubeVideoMeta[]).filter(
+                    (v) => v && typeof v.url === "string" && typeof v.title === "string",
+                  )
+                : [];
+            const mapsPlaces =
+              isGemini && Array.isArray(meta?.maps_places)
+                ? (meta.maps_places as MapsPlaceMeta[]).filter(
+                    (p) => p && typeof p.name === "string",
+                  )
+                : [];
+            const mapsRoute =
+              isGemini && meta?.maps_route && typeof meta.maps_route === "object"
+                ? (meta.maps_route as MapsRouteMeta)
+                : null;
+            const driveFiles =
+              isGemini && Array.isArray(meta?.drive_files)
+                ? (meta.drive_files as DriveFileMeta[]).filter(
+                    (f) => f && typeof f.url === "string" && typeof f.title === "string",
+                  )
+                : [];
+            const immersiveWidgetIds = new Set<string>(
+              immersiveCards
+                .map((c) => c.widget_id)
+                .filter((id): id is string => typeof id === "string" && id.length > 0),
+            );
+            const inlineIdSet = new Set(inlineAttachmentIds);
+            const inlineFilenames = new Set(
+              node.attachments
+                .filter((a) => inlineIdSet.has(a.id) && a.filename)
+                .map((a) => a.filename),
+            );
+            const hasInlineImageTags = isGemini && /<Image\b/i.test(node.content_md);
+            const remainingAttachments = node.attachments.filter((att) => {
+              if (inlineIdSet.has(att.id) || audioHandledAttIds.has(att.id)) return false;
+              if (deepResearchReport && deepResearchReport.id === "dr_legacy") return false;
+              if (
+                att.filename.startsWith("watermarked_img_") &&
+                inlineFilenames.has(att.filename)
+              ) {
+                return false;
+              }
+              if (
+                hasInlineImageTags &&
+                (att.id.startsWith("image_agent_tag_") || att.id.startsWith("lmdx_image/"))
+              ) {
+                return false;
+              }
+              if (
+                immersiveCards.length > 0 &&
+                !hasInlineImageTags &&
+                (SYNTHETIC_IMAGE_RE.test(att.filename) ||
+                  att.id.startsWith("image_agent_tag_") ||
+                  att.id.startsWith("lmdx_image/"))
+              ) {
+                return false;
+              }
+              return true;
+            });
+            const remainingWidgets = node.widgets.filter(
+              (w) => !reportWidgetIds.has(w.id) && !immersiveWidgetIds.has(w.id),
+            );
+            cached = {
+              meta,
+              unavailableAtts,
+              internalCitations,
+              webCitations,
+              thinkingLabel,
+              thinkingTokens,
+              toolCalls,
+              responseMetaLine,
+              relatedQueries,
+              batchTagMeta,
+              segments,
+              elicitationGroups,
+              audioOverviews,
+              deepResearchPlan,
+              deepResearchReport,
+              immersiveCards,
+              youtubeVideos,
+              mapsPlaces,
+              mapsRoute,
+              driveFiles,
+              remainingAttachments,
+              remainingWidgets,
+            };
+            parsedNodeCache.set(node, cached);
+          }
+          const { meta, unavailableAtts } = cached;
 
           if (node.role === "user") {
             const isLongPrompt =
@@ -776,211 +1062,28 @@ export function ChatView({
             );
           }
 
-          const rawCitations = Array.isArray(meta?.citations)
-            ? (meta.citations as Array<Record<string, unknown>>)
-            : [];
-          const internalCitations = rawCitations.filter(
-            (c) => typeof c.chat_id === "string" && c.chat_id.length > 0,
-          ) as unknown as VerifiedCitation[];
-          const webCitations: SourceCitation[] = rawCitations
-            .filter((c) => typeof c.url === "string" && (c.url as string).trim().length > 0)
-            .map((c) => ({
-              url: String(c.url),
-              title: typeof c.title === "string" ? c.title : null,
-              name: typeof c.name === "string" ? c.name : null,
-              snippet: typeof c.snippet === "string" ? c.snippet : null,
-              cite_index: typeof c.cite_index === "number" ? c.cite_index : null,
-              site_name: typeof c.site_name === "string" ? c.site_name : null,
-            }));
-
-          const thinkingElapsed =
-            typeof meta?.thinking_elapsed_secs === "number"
-              ? meta.thinking_elapsed_secs
-              : null;
-          const thinkingLabel =
-            thinkingElapsed && thinkingElapsed > 0
-              ? `Рассуждения · ${formatDuration(thinkingElapsed)}`
-              : "Показать рассуждения";
-
-          const toolCalls = Array.isArray(meta?.tool_calls)
-            ? (meta.tool_calls as ToolCallMeta[])
-            : [];
-          const usageMeta =
-            meta?.usage && typeof meta.usage === "object"
-              ? (meta.usage as Record<string, unknown>)
-              : null;
-          const thinkingTokens =
-            typeof usageMeta?.thinking_tokens === "number" ? usageMeta.thinking_tokens : 0;
-          const durationSecs =
-            typeof meta?.duration_seconds === "number" ? meta.duration_seconds : null;
-          const responseMetaParts: string[] = [];
-          if (durationSecs && durationSecs > 0) {
-            responseMetaParts.push(`${durationSecs.toFixed(1)} с`);
-          }
-          if (usageMeta) {
-            const totalTok =
-              typeof usageMeta.total_tokens === "number"
-                ? usageMeta.total_tokens
-                : (typeof usageMeta.input_tokens === "number" ? usageMeta.input_tokens : 0) +
-                  (typeof usageMeta.output_tokens === "number" ? usageMeta.output_tokens : 0);
-            if (totalTok > 0) responseMetaParts.push(`${totalTok.toLocaleString("ru-RU")} ток.`);
-            if (thinkingTokens > 0) {
-              responseMetaParts.push(`мысли ${thinkingTokens.toLocaleString("ru-RU")} ток.`);
-            }
-          }
-          const responseMetaLine = responseMetaParts.length > 0 ? responseMetaParts.join(" · ") : null;
-          const relatedQueries = Array.isArray(meta?.related_queries)
-            ? (meta.related_queries as unknown[]).filter(
-                (q): q is string => typeof q === "string" && q.trim().length > 0,
-              )
-            : [];
-          const batchTagMeta = meta?.batch_tag as
-            | BatchTagMetadataPayload
-            | undefined;
-
           const {
+            internalCitations,
+            webCitations,
+            thinkingLabel,
+            thinkingTokens,
+            toolCalls,
+            responseMetaLine,
+            relatedQueries,
+            batchTagMeta,
             segments,
-            groups: elicitationGroups,
-            inlineAttachmentIds,
-          } =
-            chat.provider === "gemini"
-              ? extractElicitations(
-                  node.content_md,
-                  node.attachments,
-                  (rel) => client.mediaUrl(rel),
-                )
-              : {
-                  segments: node.content_md.trim()
-                    ? [{ type: "markdown" as const, content: node.content_md }]
-                    : [],
-                  groups: [],
-                  inlineAttachmentIds: [] as string[],
-                };
-          const {
-            items: audioOverviews,
-            handledAttachmentIds: audioHandledAttIds,
-          } =
-            chat.provider === "gemini"
-              ? extractNodeAudioOverviews(meta, node.content_md, node.attachments)
-              : { items: [], handledAttachmentIds: new Set<string>() };
-
-          const deepResearchPlan =
-            chat.provider === "gemini"
-              ? extractNodeDeepResearchPlan(meta)
-              : null;
-
-          const { report: rawDeepResearchReport, reportWidgetIds } =
-            chat.provider === "gemini"
-              ? extractNodeDeepResearchReport(
-                  meta,
-                  node.content_md,
-                  node.timestamp,
-                  node.widgets,
-                )
-              : { report: null, reportWidgetIds: new Set<string>() };
-
-          const rawImmersiveCards =
-            chat.provider === "gemini" && Array.isArray(meta?.immersive_cards)
-              ? (meta.immersive_cards as ImmersiveCardMeta[]).filter(
-                  (c) => c && typeof c.title === "string" && typeof c.id === "string",
-                )
-              : [];
-
-          // Defensively reclassify fenced/raw HTML Canvas apps accidentally stored in deep_research_report
-          const isMisclassifiedCanvas =
-            !!rawDeepResearchReport && isHtmlDocumentMarkdown(rawDeepResearchReport.content_md);
-          const deepResearchReport = isMisclassifiedCanvas ? null : rawDeepResearchReport;
-          const immersiveCards: ImmersiveCardMeta[] =
-            isMisclassifiedCanvas && rawDeepResearchReport && rawImmersiveCards.length === 0
-              ? [
-                  {
-                    id: rawDeepResearchReport.id,
-                    title: rawDeepResearchReport.title,
-                    kind: "code",
-                    timestamp: rawDeepResearchReport.timestamp ?? node.timestamp,
-                    widget_id:
-                      node.widgets.find((w) => w.id === rawDeepResearchReport.id)?.id ??
-                      node.widgets[0]?.id ??
-                      null,
-                  },
-                ]
-              : rawImmersiveCards;
-          const youtubeVideos =
-            chat.provider === "gemini" && Array.isArray(meta?.youtube_videos)
-              ? (meta.youtube_videos as YoutubeVideoMeta[]).filter(
-                  (v) => v && typeof v.url === "string" && typeof v.title === "string",
-                )
-              : [];
-          const mapsPlaces =
-            chat.provider === "gemini" && Array.isArray(meta?.maps_places)
-              ? (meta.maps_places as MapsPlaceMeta[]).filter(
-                  (p) => p && typeof p.name === "string",
-                )
-              : [];
-          const mapsRoute =
-            chat.provider === "gemini" &&
-            meta?.maps_route &&
-            typeof meta.maps_route === "object"
-              ? (meta.maps_route as MapsRouteMeta)
-              : null;
-          const driveFiles =
-            chat.provider === "gemini" && Array.isArray(meta?.drive_files)
-              ? (meta.drive_files as DriveFileMeta[]).filter(
-                  (f) => f && typeof f.url === "string" && typeof f.title === "string",
-                )
-              : [];
-
-          const immersiveWidgetIds = new Set<string>(
-            immersiveCards
-              .map((c) => c.widget_id)
-              .filter((id): id is string => typeof id === "string" && id.length > 0),
-          );
-
-          const inlineIdSet = new Set(inlineAttachmentIds);
-          const inlineFilenames = new Set(
-            node.attachments
-              .filter((a) => inlineIdSet.has(a.id) && a.filename)
-              .map((a) => a.filename),
-          );
-          const hasInlineImageTags = /<Image\b/i.test(node.content_md);
-
-          const remainingAttachments = node.attachments.filter((att) => {
-            if (inlineIdSet.has(att.id) || audioHandledAttIds.has(att.id)) {
-              return false;
-            }
-            if (deepResearchReport && deepResearchReport.id === "dr_legacy") {
-              return false;
-            }
-            // Hide duplicate signed-URL watermarked_img_* copies already rendered inline
-            if (
-              att.filename.startsWith("watermarked_img_") &&
-              inlineFilenames.has(att.filename)
-            ) {
-              return false;
-            }
-            // Hide unused image-search candidate thumbnails when the turn already renders inline <Image> tags
-            if (
-              hasInlineImageTags &&
-              (att.id.startsWith("image_agent_tag_") || att.id.startsWith("lmdx_image/"))
-            ) {
-              return false;
-            }
-            // Hide leaked cand[30] / image-search candidate thumbnails on Canvas/document immersive nodes
-            if (
-              immersiveCards.length > 0 &&
-              !hasInlineImageTags &&
-              (SYNTHETIC_IMAGE_RE.test(att.filename) ||
-                att.id.startsWith("image_agent_tag_") ||
-                att.id.startsWith("lmdx_image/"))
-            ) {
-              return false;
-            }
-            return true;
-          });
-
-          const remainingWidgets = node.widgets.filter(
-            (w) => !reportWidgetIds.has(w.id) && !immersiveWidgetIds.has(w.id),
-          );
+            elicitationGroups,
+            audioOverviews,
+            deepResearchPlan,
+            deepResearchReport,
+            immersiveCards,
+            youtubeVideos,
+            mapsPlaces,
+            mapsRoute,
+            driveFiles,
+            remainingAttachments,
+            remainingWidgets,
+          } = cached;
 
           const isSourcesOpen = Boolean(expandedSources[node.id]);
 
