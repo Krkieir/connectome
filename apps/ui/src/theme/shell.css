@@ -920,9 +920,10 @@ button.gem-hm-cell:hover {
   .gem-sidenav {
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(300px, 86vw);
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    width: min(320px, 84vw);
+    border-radius: 0 28px 28px 0;
+    padding-top: calc(10px + env(safe-area-inset-top));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
     overscroll-behavior: contain;
     z-index: 60;
     transform: translateX(-100%);
@@ -930,6 +931,19 @@ button.gem-hm-cell:hover {
 
   .gem-sidenav.mobile-open {
     transform: none;
+    box-shadow: 0 12px 44px rgba(0, 0, 0, 0.46);
+  }
+
+  .gem-sidenav .gem-nav-item {
+    height: 48px;
+    padding: 0 16px;
+    border-radius: 9999px;
+    font-size: 15px;
+  }
+
+  .gem-sidenav .gem-search-trigger {
+    height: 44px;
+    border-radius: 9999px;
   }
 
   .gem-main-shell {
@@ -964,6 +978,156 @@ button.gem-hm-cell:hover {
 
   .ct-gemini-pane {
     --ct-below: 8px;
+  }
+
+  /* Gemini mobile layout: full-width responses, avatar stacked above text */
+  .gem-topbar {
+    gap: 6px;
+  }
+
+  .gem-topbar .gem-icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+  }
+
+  .gem-chat-scroll {
+    padding: 8px 16px calc(138px + env(safe-area-inset-bottom));
+  }
+
+  .gem-workspace > .gem-chat-scroll {
+    padding-top: 12px;
+  }
+
+  .gem-chat-column {
+    gap: 20px;
+  }
+
+  .gem-user-bubble {
+    max-width: 88%;
+    padding: 10px 14px;
+    border-radius: 20px 20px 6px 20px;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .gem-model-row {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gem-model-avatar {
+    width: 24px;
+    height: 24px;
+    margin-top: 0;
+  }
+
+  .gem-model-body {
+    width: 100%;
+  }
+
+  .gem-model-body .markdown-body {
+    font-size: 15.5px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .gem-model-body .markdown-body pre,
+  .gem-model-body .code-wrapper,
+  .gem-model-body .code-block {
+    max-width: 100%;
+    overflow-x: auto;
+    font-size: 12.5px;
+    border-radius: 16px;
+  }
+
+  .gem-model-body .gem-table-card,
+  .gem-model-body .gem-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    border-radius: 16px;
+  }
+
+  .gem-model-actions {
+    gap: 2px;
+    margin-top: 4px;
+  }
+
+  .gem-model-actions .gem-action-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+  }
+
+  .gem-thinking-pill {
+    min-height: 36px;
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+
+  /* Native Gemini Android app floating pill composer (keeps .ct-tray height intact!) */
+  .gem-composer-capsule {
+    min-height: 52px;
+    padding: 6px 6px 6px 16px;
+    border-radius: 26px 26px 18px 18px;
+    background: var(--gem-sys-color--surface-container-high);
+    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 8%, transparent);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24);
+  }
+
+  .ct-tray {
+    border-radius: 0 0 22px 22px;
+    padding-inline: 8px;
+  }
+
+  .ct-composer.ct-row-only .ct-tray {
+    border-radius: 9999px;
+  }
+
+  .gem-composer-textarea {
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
+  .gem-composer-circle-btn,
+  .gem-composer-send-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+  }
+
+  .gem-search-modal-backdrop {
+    padding: calc(10px + env(safe-area-inset-top)) 10px 10px;
+  }
+
+  .gem-search-modal {
+    max-height: 82dvh;
+    border-radius: 28px;
+  }
+
+  /* Native Android Material 3 bottom sheets with subtle drag handle */
+  .gem-modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .gem-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    overflow-y: auto;
+    border-radius: 28px 28px 0 0;
+    padding: 12px 18px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .gem-modal::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto 12px;
+    border-radius: 9999px;
+    background: var(--gem-sys-color--outline-variant);
   }
 
   .gem-stats-root {
