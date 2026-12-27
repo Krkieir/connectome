@@ -476,15 +476,21 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.gem-composer-actions-left,
 .gem-composer-actions-right {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+
+.gem-composer-actions-right {
   flex-shrink: 0;
 }
 
 .ct-composer-pills,
 .ct-composer-mode-btn,
+.ct-composer-model-wrap,
 .ct-composer-spacer {
   display: none;
 }
@@ -1238,8 +1244,72 @@ button.gem-hm-cell:hover {
   }
 
   .ct-composer-mode-btn,
+  .ct-composer-model-wrap,
   .ct-composer-spacer {
     display: inline-flex;
+    min-width: 0;
+  }
+
+  .gem-composer-actions-left {
+    flex: 1;
+    gap: 2px;
+  }
+
+  .ct-composer-model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--gem-sys-color--on-surface-variant);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
+  }
+
+  .ct-composer-model-pill:hover,
+  .ct-composer-model-pill.active {
+    background: var(--hover-bg);
+    color: var(--gem-sys-color--on-surface-strong);
+  }
+
+  .ct-composer-model-pill > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ct-composer-model-pill > svg {
+    flex-shrink: 0;
+  }
+
+  .ct-composer-model-pill .ct-pill-chev {
+    opacity: 0.65;
+  }
+
+  .ct-composer-model-wrap .ct-menu {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ct-composer-model-wrap .ct-menu-popover {
+    bottom: calc(100% + 12px);
+    max-width: min(320px, calc(100vw - 24px));
+    border-radius: 20px;
+  }
+
+  .ct-model-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
+    gap: 2px;
   }
 
   .ct-composer:not(.ct-row-only):has(textarea:focus) .gem-composer-capsule {

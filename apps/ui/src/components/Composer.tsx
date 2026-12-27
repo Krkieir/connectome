@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, ChevronDown, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Cpu, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag, Terminal } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
@@ -323,9 +323,64 @@ const BACKENDS: { id: Backend; label: string; hint: string }[] = [
   { id: "gemini", label: "Gemini", hint: GEMINI_LIMIT_DETAILS },
 ];
 
-/** Floating Antigravity-style pill bubbles above the mobile composer (environment + model). */
-function ComposerPills({ inChat, ...dock }: DockProps & { inChat: boolean }) {
+interface ProviderGroup {
+  key: string;
+  label: string;
+  hint?: string;
+  kind: "api" | "cli";
+  models: AgentChoice[];
+  cliAgent?: CliAgentStatus;
+}
+
+function buildProviderGroups(choices: AgentChoice[], cliView: CliAgentsView | null): ProviderGroup[] {
+  const apiMap = new Map<string, ProviderGroup>();
+  const groups: ProviderGroup[] = [];
+
+  for (const c of choices) {
+    const m = modelOf(c.id);
+    if (m) {
+      const key = `api:${m.profile_id}`;
+      let group = apiMap.get(key);
+      if (!group) {
+        group = {
+          key,
+          label: c.hint || m.profile_id,
+          kind: "api",
+          models: [],
+        };
+        apiMap.set(key, group);
+        groups.push(group);
+      }
+      group.models.push(c);
+    } else {
+      const cli = cliView?.agents.find((a) => a.id === c.id);
+      groups.push({
+        key: `cli:${c.id}`,
+        label: cli?.label ?? c.label,
+        hint: c.hint,
+        kind: "cli",
+        models: [c],
+        cliAgent: cli,
+      });
+    }
+  }
+
+  return groups;
+}
+
+function activeProviderGroup(options: AiOptions, groups: ProviderGroup[]): ProviderGroup | null {
+  const m = modelOf(options.agent);
+  if (m) return groups.find((g) => g.key === `api:${m.profile_id}`) ?? null;
+  if (options.agent) return groups.find((g) => g.key === `cli:${options.agent}`) ?? null;
+  return null;
+}
+
+/** Floating Antigravity-style pill bubbles above the mobile composer (backend + provider). */
+function ComposerPills({ ...dock }: DockProps) {
   const activeBackend = BACKENDS.find((b) => b.id === dock.backend) ?? BACKENDS[0];
+  const groups = buildProviderGroups(dock.choices, dock.cliView);
+  const current = activeProviderGroup(dock.options, groups);
+
   return (
     <div className="ct-composer-pills">
       <Menu
@@ -360,6 +415,7 @@ function ComposerPills({ inChat, ...dock }: DockProps & { inChat: boolean }) {
                 <span>{b.label}</span>
                 <small>{b.hint}</small>
               </span>
+              {dock.backend === b.id && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
             </button>
           ))
         }
@@ -370,18 +426,282 @@ function ComposerPills({ inChat, ...dock }: DockProps & { inChat: boolean }) {
           <span>{GEMINI_LIMIT}</span>
         </span>
       ) : (
-        <AiOptionsMenu
-          options={dock.options}
-          onChange={dock.onOptionsChange}
-          choices={dock.choices}
-          onAddModel={dock.onAddModel}
-          cliView={dock.cliView}
-          tags={dock.tags}
-          inChat={inChat}
+        <Menu
+          up
+          align="right"
+          title="Провайдер"
           buttonClassName="ct-composer-pill"
-          showChevron
-        />
+          trigger={
+            <>
+              {current?.kind === "cli" ? <Terminal size={14} /> : <Cpu size={14} />}
+              <span>{current?.label ?? "Провайдер"}</span>
+              <ChevronDown size={14} className="ct-pill-chev" />
+            </>
+          }
+        >
+          {(close) => (
+            <>
+              {groups.map((g) => {
+                const isActive = current?.key === g.key;
+                const countHint =
+                  g.kind === "api"
+                    ? `${g.models.length} мод.`
+                    : g.hint;
+                return (
+                  <button
+                    key={g.key}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isActive}
+                    className={`ct-menu-item ${isActive ? "checked" : ""}`}
+                    onClick={() => {
+                      const first = g.models[0];
+                      if (first) {
+                        dock.onOptionsChange({
+                          ...dock.options,
+                          agent: first.id,
+                          cliModel: "",
+                          cliMcp: false,
+                          cliAllowWrite: false,
+                        });
+                      }
+                      close();
+                    }}
+                  >
+                    {g.kind === "cli" ? <Terminal size={15} /> : <Cpu size={15} />}
+                    <span className="ct-menu-item-text">
+                      <span>{g.label}</span>
+                      {countHint && <small>{countHint}</small>}
+                    </span>
+                    {isActive && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+              {!groups.some((g) => g.kind === "api") && (
+                <button
+                  type="button"
+                  className="ct-menu-item"
+                  onClick={() => {
+                    close();
+                    dock.onAddModel();
+                  }}
+                >
+                  <Plus size={15} />
+                  <span className="ct-menu-item-text">
+                    <span>Добавить провайдера</span>
+                  </span>
+                </button>
+              )}
+            </>
+          )}
+        </Menu>
       )}
+    </div>
+  );
+}
+
+/** Inline model picker placed inside the composer bottom bar, like Antigravity's "Helium High". */
+function ModelPill({
+  options,
+  onChange,
+  choices,
+  onAddModel,
+  cliView,
+  tags,
+  inChat = false,
+}: AiOptionsMenuProps) {
+  const groups = buildProviderGroups(choices, cliView);
+  const current = activeProviderGroup(options, groups);
+  const cli = findCliAgent(options, cliView);
+  const apiModel = modelOf(options.agent)?.model;
+  const label = cli ? options.cliModel || "По умолчанию" : apiModel || "Выбрать модель";
+  const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
+
+  return (
+    <div className="ct-composer-model-wrap">
+      <Menu
+        up
+        align="left"
+        role="dialog"
+        title="Выбрать модель"
+        buttonClassName="ct-composer-model-pill"
+        trigger={
+          <>
+            <Sparkles size={13} />
+            <span>{label}</span>
+            <ChevronDown size={13} className="ct-pill-chev" />
+          </>
+        }
+      >
+        {(close) => (
+          <div className="ct-options">
+            {current?.kind === "api" && (
+              <div className="ct-model-list">
+                {current.models.map((c) => {
+                  const mName = modelOf(c.id)?.model ?? c.label;
+                  const active = options.agent === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`ct-menu-item ${active ? "checked" : ""}`}
+                      onClick={() => {
+                        set({ agent: c.id });
+                        close();
+                      }}
+                    >
+                      <span className="ct-menu-item-text">
+                        <span>{mName}</span>
+                      </span>
+                      {active && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {cli && (
+              <>
+                {cli.models.length > 0 && (
+                  <div className="ct-model-list">
+                    <button
+                      type="button"
+                      className={`ct-menu-item ${options.cliModel === "" ? "checked" : ""}`}
+                      onClick={() => {
+                        set({ cliModel: "" });
+                        close();
+                      }}
+                    >
+                      <span className="ct-menu-item-text">
+                        <span>По умолчанию</span>
+                      </span>
+                      {options.cliModel === "" && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
+                    </button>
+                    {cli.models.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`ct-menu-item ${options.cliModel === m ? "checked" : ""}`}
+                        onClick={() => {
+                          set({ cliModel: m });
+                          close();
+                        }}
+                      >
+                        <span className="ct-menu-item-text">
+                          <span>{m}</span>
+                        </span>
+                        {options.cliModel === m && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <label className="field-group">
+                  <span>Своя модель</span>
+                  <input
+                    value={options.cliModel}
+                    placeholder="Введите имя модели"
+                    maxLength={100}
+                    onChange={(e) => set({ cliModel: e.target.value.replace(/\s+/g, "") })}
+                  />
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={options.cliArchive}
+                    onChange={(e) =>
+                      set({
+                        cliArchive: e.target.checked,
+                        cliAllowWrite: e.target.checked ? options.cliAllowWrite : false,
+                      })
+                    }
+                  />
+                  <span>Доступ к архиву</span>
+                </label>
+                {options.cliArchive && (
+                  <label className="checkbox-inline">
+                    <input
+                      type="checkbox"
+                      checked={options.cliAllowWrite}
+                      onChange={(e) => set({ cliAllowWrite: e.target.checked })}
+                    />
+                    <span>Менять теги и проекты</span>
+                  </label>
+                )}
+                {cli.supports_mcp && (
+                  <label className="checkbox-inline">
+                    <input
+                      type="checkbox"
+                      checked={options.cliMcp}
+                      onChange={(e) => set({ cliMcp: e.target.checked })}
+                    />
+                    <span>Инструменты MCP</span>
+                  </label>
+                )}
+              </>
+            )}
+
+            {!current && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  close();
+                  onAddModel();
+                }}
+              >
+                <Plus size={15} />
+                <span>Добавить свою модель</span>
+              </button>
+            )}
+
+            {!inChat && apiModel && (
+              <>
+                {options.mode === "batch_tag" ? (
+                  <label className="field-group">
+                    <span>Какой тег поставить</span>
+                    <input
+                      value={options.targetTag}
+                      placeholder="например, рефлексия"
+                      onChange={(e) => set({ targetTag: e.target.value.replace(/^#/, "") })}
+                    />
+                  </label>
+                ) : (
+                  <>
+                    {tags.length > 0 && (
+                      <label className="field-group">
+                        <span>Где искать</span>
+                        <Select
+                          value={options.scopeTag}
+                          onChange={(value) => set({ scopeTag: value })}
+                        >
+                          <option value="">Во всём архиве</option>
+                          {tags.map((t) => (
+                            <option key={t.tag} value={t.tag}>
+                              #{t.tag} ({t.count})
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    )}
+                    {options.mode !== "synthesize" && (
+                      <label className="checkbox-inline">
+                        <input
+                          type="checkbox"
+                          checked={options.onlyUser}
+                          onChange={(e) => set({ onlyUser: e.target.checked })}
+                        />
+                        <span>Только по моим сообщениям</span>
+                      </label>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </Menu>
     </div>
   );
 }
@@ -547,7 +867,7 @@ export function HomeBar({
   return (
     <Dock {...dockForMenu}>
       <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
-        {!rowOnly && <ComposerPills {...dockForMenu} inChat={false} />}
+        {!rowOnly && <ComposerPills {...dockForMenu} />}
         {!rowOnly && isConnectome && (
           <div className="ct-home-modes" role="group" aria-label="Режим строки на главной">
             <button
@@ -622,90 +942,101 @@ export function HomeBar({
                   }}
                 />
                 <div className="gem-composer-actions">
-                  <Menu
-                    up
-                    align="left"
-                    title="Режим"
-                    buttonClassName="gem-composer-circle-btn ct-composer-mode-btn"
-                    trigger={
-                      dock.options.mode === "synthesize" ? (
-                        <Layers size={17} />
-                      ) : dock.options.mode === "batch_tag" ? (
-                        <Tag size={17} />
-                      ) : (
-                        <Plus size={19} />
-                      )
-                    }
-                  >
-                    {(close) => (
-                      <>
-                        <button
-                          type="button"
-                          className={`ct-menu-item ${isSimpleAsk ? "checked" : ""}`}
-                          onClick={() => {
-                            chooseMode(
-                              "ask",
-                              hasModel && (dock.options.mode === "synthesize" || dock.options.mode === "batch_tag")
-                                ? "auto"
-                                : undefined,
-                            );
-                            close();
-                          }}
-                        >
-                          <Sparkles size={15} />
-                          <span className="ct-menu-item-text">
-                            <span>Спросить AI</span>
-                          </span>
-                        </button>
-                        {hasModel && (
-                          <>
-                            <button
-                              type="button"
-                              className={`ct-menu-item ${dock.options.mode === "synthesize" ? "checked" : ""}`}
-                              onClick={() => {
-                                chooseMode("ask", "synthesize");
-                                close();
-                              }}
-                            >
-                              <Layers size={15} />
-                              <span className="ct-menu-item-text">
-                                <span>Разбор</span>
-                                <small>Подробный разбор по множеству чатов</small>
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className={`ct-menu-item ${dock.options.mode === "batch_tag" ? "checked" : ""}`}
-                              onClick={() => {
-                                chooseMode("ask", "batch_tag");
-                                close();
-                              }}
-                            >
-                              <Tag size={15} />
-                              <span className="ct-menu-item-text">
-                                <span>Теги</span>
-                                <small>Подобрать чаты по теме для тега</small>
-                              </span>
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          className="ct-menu-item"
-                          onClick={() => {
-                            chooseMode("search");
-                            close();
-                          }}
-                        >
-                          <Search size={15} />
-                          <span className="ct-menu-item-text">
-                            <span>Поиск</span>
-                            <small>Открыть поиск по чатам</small>
-                          </span>
-                        </button>
-                      </>
-                    )}
-                  </Menu>
+                  <div className="gem-composer-actions-left">
+                    <Menu
+                      up
+                      align="left"
+                      title="Режим"
+                      buttonClassName="gem-composer-circle-btn ct-composer-mode-btn"
+                      trigger={
+                        dock.options.mode === "synthesize" ? (
+                          <Layers size={17} />
+                        ) : dock.options.mode === "batch_tag" ? (
+                          <Tag size={17} />
+                        ) : (
+                          <Plus size={19} />
+                        )
+                      }
+                    >
+                      {(close) => (
+                        <>
+                          <button
+                            type="button"
+                            className={`ct-menu-item ${isSimpleAsk ? "checked" : ""}`}
+                            onClick={() => {
+                              chooseMode(
+                                "ask",
+                                hasModel && (dock.options.mode === "synthesize" || dock.options.mode === "batch_tag")
+                                  ? "auto"
+                                  : undefined,
+                              );
+                              close();
+                            }}
+                          >
+                            <Sparkles size={15} />
+                            <span className="ct-menu-item-text">
+                              <span>Спросить AI</span>
+                            </span>
+                          </button>
+                          {hasModel && (
+                            <>
+                              <button
+                                type="button"
+                                className={`ct-menu-item ${dock.options.mode === "synthesize" ? "checked" : ""}`}
+                                onClick={() => {
+                                  chooseMode("ask", "synthesize");
+                                  close();
+                                }}
+                              >
+                                <Layers size={15} />
+                                <span className="ct-menu-item-text">
+                                  <span>Разбор</span>
+                                  <small>Подробный разбор по множеству чатов</small>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className={`ct-menu-item ${dock.options.mode === "batch_tag" ? "checked" : ""}`}
+                                onClick={() => {
+                                  chooseMode("ask", "batch_tag");
+                                  close();
+                                }}
+                              >
+                                <Tag size={15} />
+                                <span className="ct-menu-item-text">
+                                  <span>Теги</span>
+                                  <small>Подобрать чаты по теме для тега</small>
+                                </span>
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="ct-menu-item"
+                            onClick={() => {
+                              chooseMode("search");
+                              close();
+                            }}
+                          >
+                            <Search size={15} />
+                            <span className="ct-menu-item-text">
+                              <span>Поиск</span>
+                              <small>Открыть поиск по чатам</small>
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </Menu>
+                    <ModelPill
+                      options={dockForMenu.options}
+                      onChange={dockForMenu.onOptionsChange}
+                      choices={dockForMenu.choices}
+                      onAddModel={dockForMenu.onAddModel}
+                      cliView={dockForMenu.cliView}
+                      tags={dockForMenu.tags}
+                      inChat={false}
+                    />
+                  </div>
                   <div className="gem-composer-actions-right">
                     <MicButton {...dictation} />
                     <button
@@ -785,7 +1116,7 @@ export function Composer({
   return (
     <Dock {...dock}>
       <div className="ct-composer">
-        <ComposerPills {...dock} inChat={inChat} />
+        <ComposerPills {...dock} />
         <div className="gem-composer-capsule is-ask">
           <textarea
             ref={inputRef}
@@ -803,7 +1134,19 @@ export function Composer({
             }}
           />
           <div className="gem-composer-actions">
-            <span className="ct-composer-spacer" />
+            <div className="gem-composer-actions-left">
+              {dock.backend === "connectome" && (
+                <ModelPill
+                  options={dock.options}
+                  onChange={dock.onOptionsChange}
+                  choices={dock.choices}
+                  onAddModel={dock.onAddModel}
+                  cliView={dock.cliView}
+                  tags={dock.tags}
+                  inChat={inChat}
+                />
+              )}
+            </div>
             <div className="gem-composer-actions-right">
               <MicButton {...dictation} />
               <button
