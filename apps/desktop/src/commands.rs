@@ -2407,6 +2407,7 @@ pub async fn login_cli_agent(
         let env: std::collections::BTreeMap<String, String> = env_pairs.into_iter().collect();
         let need_bootstrap = !connectome_ai::is_bionic_ready();
         let need_base = !connectome_ai::is_node_ready();
+        connectome_ai::fixup_installed_scripts();
         let _ = crate::android_linux::open_terminal(
             &app,
             crate::android_linux::TerminalRequest {

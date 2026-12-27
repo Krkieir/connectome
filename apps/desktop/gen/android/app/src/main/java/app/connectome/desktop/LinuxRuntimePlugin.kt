@@ -31,6 +31,8 @@ internal object BionicRuntimePaths {
   const val BOOTSTRAP_SHA256 = "92cdf1e22687cf116b5d8faac6748c47afc3ebd29ec3d7e8c7502a107aa46554"
   const val TERMUX_PREFIX = "/data/data/com.termux/files/usr"
   const val TERMUX_HOME = "/data/data/com.termux/files/home"
+  const val TERMUX_PREFIX_USER0 = "/data/user/0/com.termux/files/usr"
+  const val TERMUX_HOME_USER0 = "/data/user/0/com.termux/files/home"
   const val BIONIC_MARKER = ".connectome-bionic-v1"
   const val NODE_MARKER = ".connectome-node-v1"
 
@@ -267,7 +269,9 @@ internal object BionicRuntimePaths {
   private fun rewriteSymlinkTarget(target: String, prefixStr: String, homeStr: String): String {
     return when {
       target.startsWith(TERMUX_PREFIX) -> prefixStr + target.removePrefix(TERMUX_PREFIX)
+      target.startsWith(TERMUX_PREFIX_USER0) -> prefixStr + target.removePrefix(TERMUX_PREFIX_USER0)
       target.startsWith(TERMUX_HOME) -> homeStr + target.removePrefix(TERMUX_HOME)
+      target.startsWith(TERMUX_HOME_USER0) -> homeStr + target.removePrefix(TERMUX_HOME_USER0)
       else -> target
     }
   }
@@ -297,7 +301,7 @@ internal object BionicRuntimePaths {
         f.listFiles()?.forEach { stack.addLast(it) }
         continue
       }
-      if (!f.isFile || f.length() == 0L || f.length() > 2L * 1024 * 1024) continue
+      if (!f.isFile || f.length() == 0L || f.length() > 64L * 1024 * 1024) continue
       try {
         val bytes = f.readBytes()
         if (bytes.size >= 4 &&
@@ -319,8 +323,16 @@ internal object BionicRuntimePaths {
         if (hasNul) continue
         val text = String(bytes, StandardCharsets.UTF_8)
         var updated = text
-        if (updated.contains(TERMUX_PREFIX) || updated.contains(TERMUX_HOME)) {
-          updated = updated.replace(TERMUX_PREFIX, prefixStr).replace(TERMUX_HOME, homeStr)
+        if (updated.contains(TERMUX_PREFIX) ||
+          updated.contains(TERMUX_HOME) ||
+          updated.contains(TERMUX_PREFIX_USER0) ||
+          updated.contains(TERMUX_HOME_USER0)
+        ) {
+          updated = updated
+            .replace(TERMUX_PREFIX, prefixStr)
+            .replace(TERMUX_PREFIX_USER0, prefixStr)
+            .replace(TERMUX_HOME, homeStr)
+            .replace(TERMUX_HOME_USER0, homeStr)
         }
         updated = rewriteShebang(updated, prefixStr)
         if (updated !== text && updated != text) {

@@ -128,9 +128,10 @@ where
         let log_extract = Arc::clone(&log);
         let extracted_count = tokio::task::spawn_blocking(move || -> Result<usize, String> {
             let mut count = 0usize;
+            let mut extracted_files = Vec::new();
             let total = downloaded.len();
             for (pkg, deb_path) in downloaded {
-                let res = (|| -> Result<(), String> {
+                let res = (|| -> Result<Vec<PathBuf>, String> {
                     let deb_bytes = fs::read(&deb_path)
                         .map_err(|e| format!("Чтение {}: {e}", pkg.name))?;
                     let data_tar = extract_deb_data_tar(&deb_bytes)
@@ -146,19 +147,14 @@ where
                     .map_err(|e| format!("Распаковка {}: {e}", pkg.name))
                 })();
                 let _ = fs::remove_file(&deb_path);
-                res?;
+                let paths = res?;
+                extracted_files.extend(paths);
                 count += 1;
                 if count == 1 || count == total || count % 8 == 0 || pkg.size >= 5 * 1024 * 1024 {
                     log_extract(format!("Распакован: {} ({})", pkg.name, pkg.version));
                 }
             }
-            let targets = [
-                prefix_dir.join("bin"),
-                prefix_dir.join("libexec"),
-                prefix_dir.join("etc"),
-                prefix_dir.join("lib/node_modules"),
-            ];
-            let rewritten = rewrite_prefix_paths(&targets, &prefix_dir, &home_dir);
+            let rewritten = rewrite_prefix_paths(&extracted_files, &prefix_dir, &home_dir);
             log_extract(format!("Обновлено путей в скриптах/симлинках: {rewritten}"));
             Ok(count)
         })
@@ -517,13 +513,14 @@ fn gunzip_to_string(data: &[u8]) -> Result<String, String> {
 
 /// Safely extracts a Termux `data.tar.*` payload directly into `prefix_dir`,
 /// decompressing large `.xz` archives through a temp file to keep RAM low on mobile.
+/// Returns the list of extracted file/symlink paths for targeted prefix rewriting.
 pub fn extract_data_tar_streaming(
     compressed: &[u8],
     compression: TarCompression,
     prefix_dir: &Path,
     home_dir: &Path,
     tmp_dir: &Path,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     match compression {
         TarCompression::None => extract_tar_reader(Cursor::new(compressed), prefix_dir, home_dir),
         TarCompression::Gzip => {
@@ -537,7 +534,7 @@ pub fn extract_data_tar_streaming(
         TarCompression::Xz => {
             let _ = fs::create_dir_all(tmp_dir);
             let tar_path = tmp_dir.join("connectome-data.tar");
-            let res = (|| -> Result<(), String> {
+            let res = (|| -> Result<Vec<PathBuf>, String> {
                 {
                     let out_file =
                         File::create(&tar_path).map_err(|e| format!("create data.tar: {e}"))?;
@@ -565,18 +562,19 @@ pub fn extract_data_tar(
     home_dir: &Path,
 ) -> Result<(), String> {
     let tmp = std::env::temp_dir();
-    extract_data_tar_streaming(compressed, compression, prefix_dir, home_dir, &tmp)
+    extract_data_tar_streaming(compressed, compression, prefix_dir, home_dir, &tmp).map(|_| ())
 }
 
 fn extract_tar_reader<R: Read>(
     reader: R,
     prefix_dir: &Path,
     home_dir: &Path,
-) -> Result<(), String> {
+) -> Result<Vec<PathBuf>, String> {
     let prefix_str = prefix_dir.to_string_lossy().into_owned();
     let home_str = home_dir.to_string_lossy().into_owned();
     let mut archive = Archive::new(reader);
     let entries = archive.entries().map_err(|e| format!("tar entries: {e}"))?;
+    let mut extracted = Vec::new();
 
     for entry_res in entries {
         let mut entry = entry_res.map_err(|e| format!("tar entry: {e}"))?;
@@ -641,6 +639,7 @@ fn extract_tar_reader<R: Read>(
                 }
                 #[cfg(not(unix))]
                 let _ = mode;
+                extracted.push(dest);
             }
             EntryType::Link => {
                 if let Some(parent) = dest.parent() {
@@ -663,7 +662,7 @@ fn extract_tar_reader<R: Read>(
         }
     }
 
-    Ok(())
+    Ok(extracted)
 }
 
 fn strip_termux_prefix(path: &Path) -> Option<PathBuf> {

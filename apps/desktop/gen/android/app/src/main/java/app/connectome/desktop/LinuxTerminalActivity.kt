@@ -340,7 +340,9 @@ class LinuxTerminalActivity : AppCompatActivity() {
     BionicRuntimePaths.rewriteTextPrefixes(
       listOf(
         File(prefix, "bin"),
+        File(prefix, "libexec"),
         File(prefix, "lib/node_modules"),
+        File(prefix, "lib/opencode"),
         File(home, ".local/bin"),
         File(home, ".npm-global/bin"),
         File(home, ".opencode/bin"),

@@ -16,6 +16,9 @@ pub const BIONIC_MARKER: &str = ".connectome-bionic-v1";
 pub const NODE_MARKER: &str = ".connectome-node-v1";
 pub const TERMUX_PREFIX: &str = "/data/data/com.termux/files/usr";
 const TERMUX_HOME: &str = "/data/data/com.termux/files/home";
+const TERMUX_PREFIX_USER0: &str = "/data/user/0/com.termux/files/usr";
+const TERMUX_HOME_USER0: &str = "/data/user/0/com.termux/files/home";
+const MAX_REWRITE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct BionicRuntime {
@@ -337,10 +340,16 @@ pub fn rewrite_prefix_in_bytes(buf: &[u8], prefix_str: &str, home_str: &str) -> 
     }
     let text = std::str::from_utf8(buf).ok()?;
     let mut changed = false;
-    let mut out = if text.contains(TERMUX_PREFIX) || text.contains(TERMUX_HOME) {
+    let mut out = if text.contains(TERMUX_PREFIX)
+        || text.contains(TERMUX_HOME)
+        || text.contains(TERMUX_PREFIX_USER0)
+        || text.contains(TERMUX_HOME_USER0)
+    {
         changed = true;
         text.replace(TERMUX_PREFIX, prefix_str)
+            .replace(TERMUX_PREFIX_USER0, prefix_str)
             .replace(TERMUX_HOME, home_str)
+            .replace(TERMUX_HOME_USER0, home_str)
     } else {
         text.to_string()
     };
@@ -394,17 +403,23 @@ fn rewrite_shebang_line(text: &str, prefix_str: &str) -> Option<String> {
 
 /// Rewrites symlink targets pointing inside Termux's hardcoded prefix.
 pub fn rewrite_symlink_target(target: &str, prefix_str: &str, home_str: &str) -> Option<String> {
-    if let Some(rest) = target.strip_prefix(TERMUX_PREFIX) {
+    if let Some(rest) = target
+        .strip_prefix(TERMUX_PREFIX)
+        .or_else(|| target.strip_prefix(TERMUX_PREFIX_USER0))
+    {
         return Some(format!("{prefix_str}{rest}"));
     }
-    if let Some(rest) = target.strip_prefix(TERMUX_HOME) {
+    if let Some(rest) = target
+        .strip_prefix(TERMUX_HOME)
+        .or_else(|| target.strip_prefix(TERMUX_HOME_USER0))
+    {
         return Some(format!("{home_str}{rest}"));
     }
     None
 }
 
 /// Walks `targets` in parallel and rewrites Termux prefixes/shebangs in text files
-/// and absolute symlinks. Skips ELF binaries and files larger than 2 MiB.
+/// and absolute symlinks. Skips ELF binaries and files larger than 64 MiB.
 pub fn rewrite_prefix_paths(targets: &[PathBuf], prefix_dir: &Path, home_dir: &Path) -> usize {
     let prefix_str = prefix_dir.to_string_lossy().into_owned();
     let home_str = home_dir.to_string_lossy().into_owned();
@@ -460,7 +475,7 @@ fn rewrite_single_entry(path: &Path, prefix_str: &str, home_str: &str) -> usize 
         }
         return 0;
     }
-    if !meta.file_type().is_file() || meta.len() > 2 * 1024 * 1024 {
+    if !meta.file_type().is_file() || meta.len() > MAX_REWRITE_BYTES {
         return 0;
     }
     let Ok(bytes) = fs::read(path) else {
@@ -483,7 +498,9 @@ pub fn fixup_installed_scripts() {
     };
     let targets = [
         rt.prefix_dir.join("bin"),
+        rt.prefix_dir.join("libexec"),
         rt.prefix_dir.join("lib/node_modules"),
+        rt.prefix_dir.join("lib/opencode"),
         rt.home_dir.join(".local/bin"),
         rt.home_dir.join(".npm-global/bin"),
         rt.home_dir.join(".opencode/bin"),
@@ -497,16 +514,17 @@ mod tests {
 
     #[test]
     fn rewrites_termux_prefix_and_shebang_in_scripts() {
-        let input = b"#!/usr/bin/env node\nconst p = '/data/data/com.termux/files/usr/lib';\n";
+        let input = b"#!/usr/bin/env node\nconst p = '/data/data/com.termux/files/usr/lib/opencode/chunk.js';\nconst q = '/data/user/0/com.termux/files/usr/share';\n";
         let out = rewrite_prefix_in_bytes(
             input,
-            "/data/data/app.connectome.desktop/files/usr",
-            "/data/data/app.connectome.desktop/files/home",
+            "/data/user/0/app.connectome.desktop/files/usr",
+            "/data/user/0/app.connectome.desktop/files/home",
         )
         .expect("should rewrite");
         let text = String::from_utf8(out).expect("utf8");
-        assert!(text.starts_with("#!/data/data/app.connectome.desktop/files/usr/bin/node\n"));
-        assert!(text.contains("/data/data/app.connectome.desktop/files/usr/lib"));
+        assert!(text.starts_with("#!/data/user/0/app.connectome.desktop/files/usr/bin/node\n"));
+        assert!(text.contains("/data/user/0/app.connectome.desktop/files/usr/lib/opencode/chunk.js"));
+        assert!(text.contains("/data/user/0/app.connectome.desktop/files/usr/share"));
     }
 
     #[test]

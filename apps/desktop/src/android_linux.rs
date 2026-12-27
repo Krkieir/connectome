@@ -137,6 +137,7 @@ pub async fn open_terminal<R: Runtime>(
             })
             .await?;
         }
+        connectome_ai::fixup_installed_scripts();
         Ok::<(), String>(())
     }
     .await;
