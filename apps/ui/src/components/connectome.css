@@ -226,7 +226,7 @@
 
 @media (max-width: 640px) {
   .ct-page {
-    padding: 0 16px 202px;
+    padding: 0 16px calc(184px + env(safe-area-inset-bottom));
   }
 
   .ct-recent {

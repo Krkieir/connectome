@@ -476,6 +476,19 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.gem-composer-actions-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ct-composer-pills,
+.ct-composer-mode-btn,
+.ct-composer-spacer {
+  display: none;
+}
+
 .gem-composer-circle-btn,
 .gem-composer-send-btn {
   display: inline-flex;
@@ -1120,48 +1133,117 @@ button.gem-hm-cell:hover {
     font-size: 13px;
   }
 
-  /* Antigravity Mobile–inspired unified OLED composer card (full-width prompt + controls + fused tray) */
+  /* Exact Antigravity Mobile layout: floating pill bubbles above a compact unified OLED card */
   .ct-composer {
     max-width: 696px;
   }
 
+  .ct-composer:not(.ct-row-only) .ct-home-modes,
+  .ct-composer:not(.ct-row-only) .ct-tray {
+    display: none;
+  }
+
+  .ct-composer:not(.ct-row-only) .ct-composer-pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding-inline: 2px;
+  }
+
+  .ct-composer-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
+    border-radius: 9999px;
+    background: var(--gem-sys-color--surface-container-high);
+    color: var(--gem-sys-color--on-surface);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
+  }
+
+  .ct-composer-pill:hover,
+  .ct-composer-pill.active {
+    background: var(--gem-sys-color--surface-container-highest);
+    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 18%, transparent);
+  }
+
+  .ct-composer-pill.is-static {
+    color: var(--gem-sys-color--on-surface-low);
+    cursor: default;
+  }
+
+  .ct-composer-pill > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ct-composer-pill > svg {
+    flex-shrink: 0;
+  }
+
+  .ct-composer-pill .ct-pill-chev {
+    opacity: 0.65;
+  }
+
+  .ct-composer-pills .ct-menu {
+    min-width: 0;
+    max-width: 56%;
+  }
+
+  .ct-composer-pills .ct-menu-popover {
+    bottom: calc(100% + 8px);
+    max-width: min(320px, calc(100vw - 24px));
+    border-radius: 20px;
+  }
+
   .ct-composer:not(.ct-row-only) .gem-composer-capsule {
-    min-height: 54px;
-    padding: 10px 10px 8px 16px;
-    border-radius: 26px 26px 0 0;
+    min-height: 52px;
+    padding: 8px 8px 8px 16px;
+    border-radius: 26px;
     background: var(--gem-sys-color--surface-container);
     border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
-    border-bottom: none;
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
   }
 
   .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask {
     flex-direction: column;
     align-items: stretch;
-    gap: 8px;
-    padding: 14px 12px 10px 16px;
+    gap: 2px;
+    padding: 12px 10px 8px 16px;
   }
 
   .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-textarea {
     width: 100%;
-    min-height: 36px;
-    padding: 2px 0;
+    min-height: 28px;
+    max-height: 128px;
+    padding: 0;
   }
 
   .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-actions {
-    justify-content: flex-end;
-    gap: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 4px;
+    margin-left: -6px;
   }
 
-  .ct-composer:not(.ct-row-only) .ct-tray {
-    height: auto;
-    min-height: 44px;
-    margin-top: 0;
-    padding: 8px 10px 10px;
-    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
-    border-top: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 6%, transparent);
-    border-radius: 0 0 26px 26px;
-    background: var(--gem-sys-color--surface-container-low);
+  .ct-composer-mode-btn,
+  .ct-composer-spacer {
+    display: inline-flex;
+  }
+
+  .ct-composer:not(.ct-row-only):has(textarea:focus) .gem-composer-capsule {
+    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 22%, transparent);
   }
 
   .ct-composer.ct-row-only .ct-tray {
@@ -1170,18 +1252,20 @@ button.gem-hm-cell:hover {
 
   .gem-composer-textarea {
     font-size: 16px;
-    line-height: 1.45;
+    line-height: 1.4;
   }
 
   .gem-composer-circle-btn,
   .gem-composer-send-btn {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
     border-radius: 9999px;
   }
 
   .gem-composer-send-btn:disabled {
-    opacity: 0.35;
+    opacity: 0.3;
+    background: var(--gem-sys-color--surface-container-highest);
+    color: var(--gem-sys-color--on-surface-variant);
   }
 
   .gem-search-modal-backdrop {

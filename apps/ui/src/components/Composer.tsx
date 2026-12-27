@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Layers, Loader2, Mic, MicOff, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
+import { ArrowUp, ChevronDown, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
@@ -100,7 +100,9 @@ function AiOptionsMenu({
   cliView,
   tags,
   inChat = false,
-}: AiOptionsMenuProps) {
+  buttonClassName = "ct-options-btn",
+  showChevron = false,
+}: AiOptionsMenuProps & { buttonClassName?: string; showChevron?: boolean }) {
   const agent = findCliAgent(options, cliView);
   const text = summary(options, agent, inChat);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
@@ -111,11 +113,12 @@ function AiOptionsMenu({
       align="right"
       role="dialog"
       title="Как отвечать"
-      buttonClassName="ct-options-btn"
+      buttonClassName={buttonClassName}
       trigger={
         <>
           <SlidersHorizontal size={14} />
           <span>{text}</span>
+          {showChevron && <ChevronDown size={14} className="ct-pill-chev" />}
         </>
       }
     >
@@ -320,6 +323,69 @@ const BACKENDS: { id: Backend; label: string; hint: string }[] = [
   { id: "gemini", label: "Gemini", hint: GEMINI_LIMIT_DETAILS },
 ];
 
+/** Floating Antigravity-style pill bubbles above the mobile composer (environment + model). */
+function ComposerPills({ inChat, ...dock }: DockProps & { inChat: boolean }) {
+  const activeBackend = BACKENDS.find((b) => b.id === dock.backend) ?? BACKENDS[0];
+  return (
+    <div className="ct-composer-pills">
+      <Menu
+        up
+        align="left"
+        title="Где вести чат"
+        buttonClassName="ct-composer-pill"
+        trigger={
+          <>
+            {dock.backend === "gemini" ? <Sparkles size={14} /> : <Monitor size={14} />}
+            <span>{activeBackend.label}</span>
+            <ChevronDown size={14} className="ct-pill-chev" />
+          </>
+        }
+      >
+        {(close) =>
+          BACKENDS.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={dock.backend === b.id}
+              className={`ct-menu-item ${dock.backend === b.id ? "checked" : ""}`}
+              disabled={dock.switching}
+              onClick={() => {
+                if (dock.backend !== b.id) dock.onBackendChange(b.id);
+                close();
+              }}
+            >
+              {b.id === "gemini" ? <Sparkles size={15} /> : <Monitor size={15} />}
+              <span className="ct-menu-item-text">
+                <span>{b.label}</span>
+                <small>{b.hint}</small>
+              </span>
+            </button>
+          ))
+        }
+      </Menu>
+
+      {dock.backend === "gemini" ? (
+        <span className="ct-composer-pill is-static" title={GEMINI_LIMIT_DETAILS}>
+          <span>{GEMINI_LIMIT}</span>
+        </span>
+      ) : (
+        <AiOptionsMenu
+          options={dock.options}
+          onChange={dock.onOptionsChange}
+          choices={dock.choices}
+          onAddModel={dock.onAddModel}
+          cliView={dock.cliView}
+          tags={dock.tags}
+          inChat={inChat}
+          buttonClassName="ct-composer-pill"
+          showChevron
+        />
+      )}
+    </div>
+  );
+}
+
 /** The recess under the input, in the same place on the home page, in a chat and in Gemini. */
 function BackendTray({ inChat, ...dock }: DockProps & { inChat: boolean }) {
   return (
@@ -481,6 +547,7 @@ export function HomeBar({
   return (
     <Dock {...dockForMenu}>
       <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
+        {!rowOnly && <ComposerPills {...dockForMenu} inChat={false} />}
         {!rowOnly && isConnectome && (
           <div className="ct-home-modes" role="group" aria-label="Режим строки на главной">
             <button
@@ -555,16 +622,102 @@ export function HomeBar({
                   }}
                 />
                 <div className="gem-composer-actions">
-                  <MicButton {...dictation} />
-                  <button
-                    type="button"
-                    className="gem-composer-send-btn"
-                    onClick={submit}
-                    disabled={!draft.trim()}
-                    title="Отправить"
+                  <Menu
+                    up
+                    align="left"
+                    title="Режим"
+                    buttonClassName="gem-composer-circle-btn ct-composer-mode-btn"
+                    trigger={
+                      dock.options.mode === "synthesize" ? (
+                        <Layers size={17} />
+                      ) : dock.options.mode === "batch_tag" ? (
+                        <Tag size={17} />
+                      ) : (
+                        <Plus size={19} />
+                      )
+                    }
                   >
-                    <ArrowUp size={18} />
-                  </button>
+                    {(close) => (
+                      <>
+                        <button
+                          type="button"
+                          className={`ct-menu-item ${isSimpleAsk ? "checked" : ""}`}
+                          onClick={() => {
+                            chooseMode(
+                              "ask",
+                              hasModel && (dock.options.mode === "synthesize" || dock.options.mode === "batch_tag")
+                                ? "auto"
+                                : undefined,
+                            );
+                            close();
+                          }}
+                        >
+                          <Sparkles size={15} />
+                          <span className="ct-menu-item-text">
+                            <span>Спросить AI</span>
+                          </span>
+                        </button>
+                        {hasModel && (
+                          <>
+                            <button
+                              type="button"
+                              className={`ct-menu-item ${dock.options.mode === "synthesize" ? "checked" : ""}`}
+                              onClick={() => {
+                                chooseMode("ask", "synthesize");
+                                close();
+                              }}
+                            >
+                              <Layers size={15} />
+                              <span className="ct-menu-item-text">
+                                <span>Разбор</span>
+                                <small>Подробный разбор по множеству чатов</small>
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`ct-menu-item ${dock.options.mode === "batch_tag" ? "checked" : ""}`}
+                              onClick={() => {
+                                chooseMode("ask", "batch_tag");
+                                close();
+                              }}
+                            >
+                              <Tag size={15} />
+                              <span className="ct-menu-item-text">
+                                <span>Теги</span>
+                                <small>Подобрать чаты по теме для тега</small>
+                              </span>
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="ct-menu-item"
+                          onClick={() => {
+                            chooseMode("search");
+                            close();
+                          }}
+                        >
+                          <Search size={15} />
+                          <span className="ct-menu-item-text">
+                            <span>Поиск</span>
+                            <small>Открыть поиск по чатам</small>
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </Menu>
+                  <div className="gem-composer-actions-right">
+                    <MicButton {...dictation} />
+                    <button
+                      type="button"
+                      className="gem-composer-send-btn"
+                      onClick={submit}
+                      disabled={!draft.trim()}
+                      title="Отправить"
+                    >
+                      <ArrowUp size={17} />
+                    </button>
+                  </div>
                 </div>
               </>
             ) : (
@@ -584,7 +737,19 @@ export function HomeBar({
                         : "Найти чат в архиве… (Ctrl+K)"}
                   </span>
                 </button>
-                <MicButton {...dictation} disabled={!isConnectome} />
+                <div className="gem-composer-actions-right">
+                  {isConnectome && (
+                    <button
+                      type="button"
+                      className="gem-composer-circle-btn ct-composer-mode-btn"
+                      onClick={() => chooseMode("ask")}
+                      title="Вернуться к вопросу AI"
+                    >
+                      <Sparkles size={16} />
+                    </button>
+                  )}
+                  <MicButton {...dictation} disabled={!isConnectome} />
+                </div>
               </>
             )}
           </div>
@@ -620,6 +785,7 @@ export function Composer({
   return (
     <Dock {...dock}>
       <div className="ct-composer">
+        <ComposerPills {...dock} inChat={inChat} />
         <div className="gem-composer-capsule is-ask">
           <textarea
             ref={inputRef}
@@ -637,16 +803,19 @@ export function Composer({
             }}
           />
           <div className="gem-composer-actions">
-            <MicButton {...dictation} />
-            <button
-              type="button"
-              className="gem-composer-send-btn"
-              onClick={onSubmit}
-              disabled={busy || !value.trim()}
-              title="Отправить"
-            >
-              {busy ? <Loader2 size={17} className="spin" /> : <ArrowUp size={18} />}
-            </button>
+            <span className="ct-composer-spacer" />
+            <div className="gem-composer-actions-right">
+              <MicButton {...dictation} />
+              <button
+                type="button"
+                className="gem-composer-send-btn"
+                onClick={onSubmit}
+                disabled={busy || !value.trim()}
+                title="Отправить"
+              >
+                {busy ? <Loader2 size={17} className="spin" /> : <ArrowUp size={17} />}
+              </button>
+            </div>
           </div>
         </div>
         <BackendTray {...dock} inChat={inChat} />
