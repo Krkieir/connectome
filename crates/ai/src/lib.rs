@@ -1,5 +1,7 @@
-#[cfg(target_os = "android")]
-pub mod android_proot;
+#[cfg(any(target_os = "android", test))]
+pub mod android_bionic;
+#[cfg(any(target_os = "android", test))]
+pub mod android_pkg;
 pub mod auto_process;
 pub mod cli_agents;
 pub mod client;
@@ -12,9 +14,12 @@ pub mod tools;
 pub mod wiki;
 
 #[cfg(target_os = "android")]
-pub use android_proot::{
-    ProotRuntime, init_proot_runtime, is_node_ready, is_rootfs_ready, proot_runtime,
+pub use android_bionic::{
+    BionicRuntime, bionic_runtime, fixup_installed_scripts, init_bionic_runtime, is_bionic_ready,
+    is_node_ready,
 };
+#[cfg(target_os = "android")]
+pub use android_pkg::install_base_packages;
 pub use auto_process::{AutoProcessReport, process_synced_chats};
 pub use cli_agents::{
     CliAccountStatus, CliAgent, CliAgentStatus, CliAgentsView, CliChatRequest, cli_agent_chat,

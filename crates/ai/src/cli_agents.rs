@@ -310,7 +310,7 @@ impl CliAgent {
     fn find(self) -> Option<PathBuf> {
         #[cfg(target_os = "android")]
         {
-            return crate::android_proot::find_in_rootfs(self.program()).map(PathBuf::from);
+            return crate::android_bionic::find_in_prefix(self.program());
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -522,7 +522,7 @@ async fn probe_with_env(
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
             .collect();
-        crate::android_proot::build_command(&program.to_string_lossy(), &a, &e, None).ok()?
+        crate::android_bionic::build_command(&program.to_string_lossy(), &a, &e, None).ok()?
     };
     #[cfg(not(target_os = "android"))]
     let mut cmd = {
@@ -677,7 +677,7 @@ async fn agent_status(agent: CliAgent, cache_dir: &Path, cfg: &CliAgentsConfig) 
         logged_in: false,
         identity: None,
         models: Vec::new(),
-        supports_mcp: agent.supports_mcp(),
+        supports_mcp: !cfg!(target_os = "android") && agent.supports_mcp(),
         supports_multi_account: agent.supports_multi_account(),
         active_account_id: active_id.clone(),
         accounts: Vec::new(),
@@ -823,7 +823,7 @@ fn valid_model(model: &str) -> bool {
 
 pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsView {
     #[cfg(target_os = "android")]
-    let ready = crate::android_proot::is_rootfs_ready();
+    let ready = crate::android_bionic::is_bionic_ready();
     #[cfg(target_os = "android")]
     if !ready {
         let agents = CliAgent::ALL
@@ -869,25 +869,25 @@ pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsVie
 pub async fn install_cli_agent(cache_dir: &Path, agent: CliAgent) -> Result<CliAgentStatus, AiError> {
     #[cfg(target_os = "android")]
     {
-        if !crate::android_proot::is_node_ready() {
+        if !crate::android_bionic::is_node_ready() {
             return Err(AiError::Agent(
-                "Сначала установите Ubuntu/Node через терминал установки CLI-агентов".to_string(),
+                "Сначала установите Termux/Node через терминал установки CLI-агентов".to_string(),
             ));
         }
         let Some(install_cmd) = agent.android_install_command() else {
             return Err(AiError::Agent(format!(
-                "Установите {} вручную внутри Ubuntu: {}",
+                "Установите {} вручную внутри Bionic-терминала: {}",
                 agent.label(),
                 agent.install_command()
             )));
         };
-        let args = vec!["-c".to_string(), install_cmd.to_string()];
-        let mut cmd = crate::android_proot::build_command("/bin/sh", &args, &[], None)
+        let mut cmd = crate::android_bionic::build_shell_command(install_cmd, &[], None)
             .map_err(AiError::Agent)?;
         let output = tokio::time::timeout(INSTALL_TIMEOUT, cmd.output())
             .await
             .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
-            .map_err(|e| AiError::Agent(format!("Не удалось запустить npm в proot: {e}")))?;
+            .map_err(|e| AiError::Agent(format!("Не удалось запустить npm: {e}")))?;
+        crate::android_bionic::fixup_installed_scripts();
         if agent.find().is_none() {
             let text = String::from_utf8_lossy(&output.stderr).into_owned();
             return Err(AiError::Agent(format!(
@@ -988,7 +988,7 @@ pub fn open_cli_agent_login(
     {
         let _ = (cache_dir, agent, account_id);
         return Err(AiError::Agent(
-            "Локальные CLI-агенты недоступны на Android".to_string(),
+            "Используйте терминал входа через приложение (login_cli_agent)".to_string(),
         ));
     }
     #[cfg(not(target_os = "android"))]
@@ -1032,7 +1032,7 @@ pub async fn logout_cli_agent(
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string_lossy().into_owned()))
             .collect();
-        crate::android_proot::build_command(&program.to_string_lossy(), &a, &e, None)
+        crate::android_bionic::build_command(&program.to_string_lossy(), &a, &e, None)
             .map_err(AiError::Agent)?
     };
     #[cfg(not(target_os = "android"))]
@@ -1097,7 +1097,7 @@ where
     #[cfg(target_os = "android")]
     if req.use_mcp {
         return Err(AiError::Agent(
-            "Внешний MCP-мост для Claude Code пока не поддерживается внутри proot; используйте инструменты архива или HTTP MCP".to_string(),
+            "Внешний MCP-мост для Claude Code пока не поддерживается на Android; используйте инструменты архива или HTTP MCP".to_string(),
         ));
     }
     let program = req
@@ -1175,7 +1175,7 @@ where
             cfg.timeout_secs
         ))
     };
-    let spawn_cmd = || {
+    let spawn_cmd = || -> Result<Command, AiError> {
         #[cfg(target_os = "android")]
         {
             let args = req.agent.chat_args(model, mcp_arg.as_deref(), cfg.effort.as_deref());
@@ -1191,9 +1191,9 @@ where
                     env.push((k.to_string(), v.to_string()));
                 }
             }
-            let cwd = crate::android_proot::guest_cwd(&workspace);
-            crate::android_proot::build_command(&program.to_string_lossy(), &args, &env, Some(&cwd))
-                .unwrap_or_else(|_| command(program))
+            let cwd = crate::android_bionic::guest_cwd(&workspace);
+            crate::android_bionic::build_command(&program.to_string_lossy(), &args, &env, Some(&cwd))
+                .map_err(AiError::Agent)
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -1209,7 +1209,7 @@ where
             if mcp_config.is_some() {
                 cmd.envs(CLAUDE_MCP_ENV);
             }
-            cmd
+            Ok(cmd)
         }
     };
 
@@ -1247,7 +1247,7 @@ where
                 cfg,
             );
             let mut sink = |_: &str| {};
-            let run = run_agent(req.agent, spawn_cmd(), &prompt, &mut sink);
+            let run = run_agent(req.agent, spawn_cmd()?, &prompt, &mut sink);
             let reply = tokio::time::timeout(remaining, run)
                 .await
                 .map_err(|_| timeout_msg())??;
@@ -1284,7 +1284,7 @@ where
                 let mut sink = |_: &str| {};
                 let wrap_reply = tokio::time::timeout(
                     remaining,
-                    run_agent(req.agent, spawn_cmd(), &wrap_prompt, &mut sink),
+                    run_agent(req.agent, spawn_cmd()?, &wrap_prompt, &mut sink),
                 )
                 .await
                 .map_err(|_| timeout_msg())??;
@@ -1332,7 +1332,7 @@ where
         (final_reply, tool_calls_log, thinking, stats)
     } else {
         let prompt = build_prompt(&history, &req.message, cfg.max_history_chars, &cfg.custom_instructions);
-        let run = run_agent(req.agent, spawn_cmd(), &prompt, &mut on_delta);
+        let run = run_agent(req.agent, spawn_cmd()?, &prompt, &mut on_delta);
         let reply = tokio::time::timeout(timeout, run)
             .await
             .map_err(|_| timeout_msg())??;

@@ -14,3 +14,21 @@ tracing.workspace = true
 tokio.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+flate2.workspace = true
+lzma-rs.workspace = true
+tar.workspace = true
+zstd.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+lzma-rs.workspace = true
+tar.workspace = true
+zstd.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rayon.workspace = true

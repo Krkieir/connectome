@@ -203,7 +203,7 @@ impl StdioConn {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             pairs.push((GATEWAY_CHILD_ENV.to_string(), "1".to_string()));
-            let mut c = crate::android_proot::build_command(command.trim(), args, &pairs, cwd)
+            let mut c = crate::android_bionic::build_command(command.trim(), args, &pairs, cwd)
                 .map_err(GatewayError::Spawn)?;
             c.stdin(std::process::Stdio::piped());
             c
