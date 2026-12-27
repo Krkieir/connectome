@@ -159,18 +159,33 @@ function AiOptionsMenu({
               <span>Добавить свою модель</span>
             </button>
           )}
-          {agent && agent.models.length > 0 && (
-            <label className="field-group">
+          {agent && (
+            <div className="field-group">
               <span>Модель</span>
-              <Select value={options.cliModel} onChange={(value) => set({ cliModel: value })}>
-                <option value="">По умолчанию</option>
-                {agent.models.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
-            </label>
+              {agent.models.length > 0 ? (
+                <Select value={options.cliModel} onChange={(value) => set({ cliModel: value })}>
+                  <option value="">По умолчанию</option>
+                  {options.cliModel && !agent.models.includes(options.cliModel) && (
+                    <option value={options.cliModel}>{options.cliModel}</option>
+                  )}
+                  {agent.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              ) : null}
+              <input
+                value={options.cliModel}
+                placeholder={
+                  agent.models.length > 0
+                    ? "Или введите имя модели вручную"
+                    : "По умолчанию (или введите имя модели)"
+                }
+                maxLength={100}
+                onChange={(e) => set({ cliModel: e.target.value.replace(/\s+/g, "") })}
+              />
+            </div>
           )}
           {agent && (
             <>

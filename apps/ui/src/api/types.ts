@@ -1012,6 +1012,7 @@ export interface CliAgentsConfig {
   default_allow_write: boolean;
   accounts?: Partial<Record<CliAgentId, CliAccountProfile[]>>;
   active_accounts?: Partial<Record<CliAgentId, string>>;
+  default_models?: Partial<Record<CliAgentId, string>>;
 }
 
 export interface AiConfig {

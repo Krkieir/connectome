@@ -62,6 +62,7 @@ export function CliAgentsSettingsSection({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newLabels, setNewLabels] = useState<Partial<Record<CliAgentId, string>>>({});
+  const [modelDrafts, setModelDrafts] = useState<Partial<Record<CliAgentId, string>>>({});
 
   const run = async (key: string, action: () => Promise<void>) => {
     setBusyKey(key);
@@ -79,6 +80,24 @@ export function CliAgentsSettingsSection({
   const handleRefresh = () =>
     run("refresh", async () => {
       await onRefreshCli();
+    });
+
+  const handleSelectModel = (agentId: CliAgentId, model: string) =>
+    run(`model:${agentId}`, async () => {
+      const trimmed = model.trim();
+      const nextModels = { ...(cliConfig.default_models ?? {}) };
+      if (!trimmed) {
+        delete nextModels[agentId];
+      } else {
+        nextModels[agentId] = trimmed;
+      }
+      await onSaveCliPatch({ default_models: nextModels });
+      setModelDrafts((prev) => ({ ...prev, [agentId]: "" }));
+      setNotice(
+        trimmed
+          ? `Модель по умолчанию обновлена: ${trimmed}`
+          : "Сброшено на модель по умолчанию CLI.",
+      );
     });
 
   const handleSelectAccount = (agentId: CliAgentId, accountId: string) =>
@@ -242,6 +261,71 @@ export function CliAgentsSettingsSection({
                       </div>
                     ) : (
                       <>
+                        {(() => {
+                          const savedModel = cliConfig.default_models?.[agent.id] ?? "";
+                          const draftModel = modelDrafts[agent.id] ?? "";
+                          const modelOptions =
+                            savedModel && !agent.models.includes(savedModel)
+                              ? [savedModel, ...agent.models]
+                              : agent.models;
+                          return (
+                            <>
+                              <label className="ct-setting-row">
+                                <span>
+                                  Модель по умолчанию
+                                  <small>
+                                    {agent.models.length > 0
+                                      ? `Найдено моделей: ${agent.models.length}`
+                                      : "Список не получен — можно ввести имя вручную"}
+                                  </small>
+                                </span>
+                                <Select
+                                  className="gem-input"
+                                  aria-label={`Модель ${agent.label}`}
+                                  value={savedModel}
+                                  disabled={busyKey !== null}
+                                  onChange={(value) => void handleSelectModel(agent.id, value)}
+                                >
+                                  <option value="">По умолчанию (CLI)</option>
+                                  {modelOptions.map((m) => (
+                                    <option key={m} value={m}>
+                                      {m}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </label>
+                              <div className="ct-model-add">
+                                <input
+                                  className="gem-input"
+                                  placeholder="Своё имя модели (например, opencode/deepseek-...)"
+                                  maxLength={100}
+                                  value={draftModel}
+                                  onChange={(e) =>
+                                    setModelDrafts((prev) => ({
+                                      ...prev,
+                                      [agent.id]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" && draftModel.trim()) {
+                                      e.preventDefault();
+                                      void handleSelectModel(agent.id, draftModel);
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  disabled={busyKey !== null || !draftModel.trim()}
+                                  onClick={() => void handleSelectModel(agent.id, draftModel)}
+                                >
+                                  <span>Задать</span>
+                                </button>
+                              </div>
+                            </>
+                          );
+                        })()}
+
                         {agent.supports_multi_account && (
                           <label className="ct-setting-row">
                             <span>
