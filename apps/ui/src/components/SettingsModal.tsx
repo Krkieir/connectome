@@ -16,6 +16,7 @@ import type { ApiClient } from "../api/client";
 import type { AiConfig, AppConfig, ChatDocument, CliAgentsView } from "../api/types";
 import type { ThemeMode } from "../utils/palette";
 import { AiSettingsSection } from "./AiSettingsSection";
+import { AppUpdateSection } from "./AppUpdate";
 import { CloudSyncSection } from "./CloudSyncSection";
 import { McpGatewaySection } from "./McpGatewaySection";
 
@@ -182,29 +183,32 @@ export function SettingsModal({
                   </div>
                 </div>
                 {canClose && (
-                  <div className="ct-setting ct-setting-row">
-                    <h3>Тема</h3>
-                    <div className="ct-segmented" role="group" aria-label="Тема">
-                      <button
-                        type="button"
-                        className={theme === "dark" ? "active" : ""}
-                        aria-pressed={theme === "dark"}
-                        onClick={(e) => onThemeChange("dark", e.currentTarget)}
-                      >
-                        <Moon size={15} />
-                        <span>Тёмная</span>
-                      </button>
-                      <button
-                        type="button"
-                        className={theme === "light" ? "active" : ""}
-                        aria-pressed={theme === "light"}
-                        onClick={(e) => onThemeChange("light", e.currentTarget)}
-                      >
-                        <Sun size={15} />
-                        <span>Светлая</span>
-                      </button>
+                  <>
+                    <div className="ct-setting ct-setting-row">
+                      <h3>Тема</h3>
+                      <div className="ct-segmented" role="group" aria-label="Тема">
+                        <button
+                          type="button"
+                          className={theme === "dark" ? "active" : ""}
+                          aria-pressed={theme === "dark"}
+                          onClick={(e) => onThemeChange("dark", e.currentTarget)}
+                        >
+                          <Moon size={15} />
+                          <span>Тёмная</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={theme === "light" ? "active" : ""}
+                          aria-pressed={theme === "light"}
+                          onClick={(e) => onThemeChange("light", e.currentTarget)}
+                        >
+                          <Sun size={15} />
+                          <span>Светлая</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                    <AppUpdateSection client={client} />
+                  </>
                 )}
               </>
             )}

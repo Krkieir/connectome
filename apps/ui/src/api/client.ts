@@ -18,6 +18,8 @@ import type {
   McpToolInfo,
   AiProviderProfile,
   AppConfig,
+  AppUpdateInfo,
+  AppUpdateProgress,
   ApplySynthesisReport,
   ApplySynthesisRequest,
   ArchiveStats,
@@ -268,6 +270,11 @@ export interface ApiClient {
   ): Promise<ProjectSynthesisPreview>;
   aiSynthesizeProjectsApply(req: ApplySynthesisRequest): Promise<ApplySynthesisReport>;
   aiRouteChatToProject(chatId: string): Promise<RouteChatResult>;
+  getAppVersion(): Promise<string | null>;
+  checkAppUpdate(): Promise<AppUpdateInfo>;
+  downloadAndInstallUpdate(apkUrl: string, apkSha256?: string | null): Promise<void>;
+  openReleaseUrl(url: string): Promise<void>;
+  onAppUpdateProgress(handler: (progress: AppUpdateProgress) => void): Promise<() => void>;
 }
 
 type AiStreamEvent =
@@ -1046,6 +1053,34 @@ export class TauriApiClient implements ApiClient {
 
   aiRouteChatToProject(chatId: string): Promise<RouteChatResult> {
     return invoke<RouteChatResult>("ai_route_chat_to_project_cmd", { chatId });
+  }
+
+  getAppVersion(): Promise<string | null> {
+    return invoke<string>("get_app_version");
+  }
+
+  checkAppUpdate(): Promise<AppUpdateInfo> {
+    return invoke<AppUpdateInfo>("check_app_update");
+  }
+
+  downloadAndInstallUpdate(apkUrl: string, apkSha256?: string | null): Promise<void> {
+    return invoke<void>("download_and_install_update", {
+      apkUrl,
+      apkSha256: apkSha256 ?? null,
+    });
+  }
+
+  openReleaseUrl(url: string): Promise<void> {
+    return invoke<void>("open_release_url", { url });
+  }
+
+  async onAppUpdateProgress(
+    handler: (progress: AppUpdateProgress) => void,
+  ): Promise<() => void> {
+    const unlisten = await listen<AppUpdateProgress>("app-update-progress", (e) => {
+      handler(e.payload);
+    });
+    return unlisten;
   }
 }
 
@@ -2084,6 +2119,39 @@ export class HttpApiClient implements ApiClient {
       `/api/v1/ai/projects/route/${encodeURIComponent(chatId)}`,
       { method: "POST" },
     );
+  }
+
+  async getAppVersion(): Promise<string | null> {
+    return null;
+  }
+
+  async checkAppUpdate(): Promise<AppUpdateInfo> {
+    return {
+      current_version: "",
+      latest_version: null,
+      update_available: false,
+      is_prerelease: false,
+      release_url: "https://github.com/Krkieir/connectome/releases",
+      release_notes: "",
+      apk_url: null,
+      apk_name: null,
+      apk_size_bytes: null,
+      apk_sha256: null,
+      can_install_apk: false,
+      supported: false,
+    };
+  }
+
+  downloadAndInstallUpdate(): Promise<void> {
+    return Promise.reject(new Error("Обновление из приложения доступно только на Android"));
+  }
+
+  async openReleaseUrl(url: string): Promise<void> {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  async onAppUpdateProgress(): Promise<() => void> {
+    return () => {};
   }
 }
 

@@ -67,6 +67,7 @@ import { ProjectDetailDrawer } from "./components/ProjectDetailDrawer";
 import { ProjectSynthesisPreviewModal } from "./components/ProjectSynthesisPreviewModal";
 import { SearchModal } from "./components/SearchModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { AppUpdatePrompt } from "./components/AppUpdate";
 import { Sidebar, type SourceStatus } from "./components/Sidebar";
 import { SourcesModal } from "./components/SourcesModal";
 import { clearSyncTimer, recordSyncProgress, SyncProgressPanel } from "./components/SyncProgressPanel";
@@ -159,6 +160,7 @@ export function App() {
   const [showSynthesis, setShowSynthesis] = useState(false);
   const [newProjectName, setNewProjectName] = useState<string | null>(null);
   const [authPromptOpen, setAuthPromptOpen] = useState(false);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState(() => getStoredApiToken());
   /** Menus that can hang over the workspace, which the native Gemini page would cover. */
   const [openMenus, setOpenMenus] = useState(0);
@@ -1401,6 +1403,7 @@ export function App() {
     newProjectName !== null ||
     editedProjectId !== null ||
     authPromptOpen ||
+    updatePromptOpen ||
     mobileSidebarOpen;
 
   const home = (
@@ -2081,6 +2084,7 @@ export function App() {
           </form>
         </SmallDialog>
       )}
+      <AppUpdatePrompt client={client} onOpenChange={setUpdatePromptOpen} />
     </div>
   );
 }

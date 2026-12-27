@@ -1664,3 +1664,24 @@ export interface StartCloudSyncResponse {
   started: boolean;
   snapshot: CloudSyncSnapshot;
 }
+
+export interface AppUpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  is_prerelease: boolean;
+  release_url: string;
+  release_notes: string;
+  apk_url: string | null;
+  apk_name: string | null;
+  apk_size_bytes: number | null;
+  apk_sha256: string | null;
+  can_install_apk: boolean;
+  supported: boolean;
+}
+
+export interface AppUpdateProgress {
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+}
