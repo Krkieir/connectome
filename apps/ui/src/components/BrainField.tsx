@@ -243,6 +243,17 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     let hovered = -1;
     let pointer: { x: number; y: number } | null = null;
     let drag: { x: number; y: number; moved: boolean } | null = null;
+    let scrubbing = false;
+    let longPressTimer: number | null = null;
+    let pressStart: { x: number; y: number } | null = null;
+
+    const clearLongPress = () => {
+      if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      pressStart = null;
+    };
 
     const sx = new Float32Array(count);
     const sy = new Float32Array(count);
@@ -306,12 +317,13 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     const updateHover = () => {
       if (!pointer && hovered === -1) return;
       let best = -1;
-      if (pointer && !drag?.moved) {
-        let bestScore = HIT_RADIUS;
+      const radius = scrubbing ? HIT_RADIUS * 1.45 : HIT_RADIUS;
+      if (pointer && (scrubbing || !drag?.moved)) {
+        let bestScore = radius;
         for (const i of chatNodes) {
           const dx = sx[i] - pointer.x;
           const dy = sy[i] - pointer.y;
-          if (Math.abs(dx) > HIT_RADIUS || Math.abs(dy) > HIT_RADIUS) continue;
+          if (Math.abs(dx) > radius || Math.abs(dy) > radius) continue;
           const score = Math.sqrt(dx * dx + dy * dy) + (1 - depth[i]) * 6;
           if (score < bestScore) {
             bestScore = score;
@@ -335,7 +347,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       }
       if (hovered >= 0) {
         const x = Math.min(Math.max(sx[hovered], 140), Math.max(140, width - 140));
-        label.style.transform = `translate3d(${x}px, ${sy[hovered] - 18}px, 0) translate(-50%, -100%)`;
+        const lift = scrubbing ? 42 : 18;
+        label.style.transform = `translate3d(${x}px, ${Math.max(44, sy[hovered] - lift)}px, 0) translate(-50%, -100%)`;
       }
     };
 
@@ -432,7 +445,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     };
 
     const step = (dt: number) => {
-      if (!drag) {
+      if (!drag && !scrubbing) {
         const cruise = pointer && hovered >= 0 ? 0 : 0.09;
         yawRef.current += (cruise + spin) * dt;
         spin *= Math.exp(-dt * 2.4);
@@ -487,19 +500,49 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     const redrawIfStill = () => {
       if (reduced) draw(performance.now());
     };
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onDown = (e: PointerEvent) => {
       const p = toLocal(e);
       pointer = p;
+      scrubbing = false;
+      clearLongPress();
       updateHover();
       drag = { ...p, moved: false };
       canvas.setPointerCapture(e.pointerId);
+      if (e.pointerType === "touch" || e.pointerType === "pen") {
+        pressStart = p;
+        longPressTimer = window.setTimeout(() => {
+          longPressTimer = null;
+          if (!drag || drag.moved) return;
+          scrubbing = true;
+          drag = null;
+          spin = 0;
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            // ignore unsupported vibration
+          }
+          updateHover();
+          redrawIfStill();
+        }, 280);
+      }
     };
     const onMove = (e: PointerEvent) => {
       const p = toLocal(e);
+      if (scrubbing) {
+        pointer = p;
+        updateHover();
+        redrawIfStill();
+        return;
+      }
+      if (pressStart && Math.hypot(p.x - pressStart.x, p.y - pressStart.y) > 8) {
+        clearLongPress();
+      }
       if (drag) {
         const dx = p.x - drag.x;
         const dy = p.y - drag.y;
         if (drag.moved || Math.hypot(dx, dy) > 4) {
+          clearLongPress();
           yawRef.current += dx * 0.006;
           pitch = Math.max(-0.7, Math.min(0.9, pitch + dy * 0.005));
           spin = dx * 0.12;
@@ -511,6 +554,20 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       redrawIfStill();
     };
     const onUp = () => {
+      clearLongPress();
+      if (scrubbing) {
+        const picked = hovered;
+        scrubbing = false;
+        pointer = null;
+        if (picked >= 0) {
+          live.current.onSelectChat?.(visible[chatOf[picked]].chat_id);
+        } else {
+          hovered = -1;
+          label.dataset.visible = "false";
+        }
+        redrawIfStill();
+        return;
+      }
       const wasClick = drag !== null && !drag.moved;
       drag = null;
       canvas.style.cursor = hovered >= 0 ? "pointer" : "grab";
@@ -519,6 +576,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       }
     };
     const onLeave = () => {
+      clearLongPress();
+      scrubbing = false;
       pointer = null;
       drag = null;
       redrawIfStill();
@@ -528,6 +587,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     observer.observe(canvas);
     resize();
     document.addEventListener("visibilitychange", onVisibility);
+    canvas.addEventListener("contextmenu", onContextMenu);
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
@@ -536,9 +596,11 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     startLoop();
 
     return () => {
+      clearLongPress();
       if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointermove", onMove);
       canvas.removeEventListener("pointerup", onUp);
