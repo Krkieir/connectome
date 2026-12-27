@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, Cpu, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag, Terminal } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
+import { ModelMark } from "./ModelMark";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
@@ -390,7 +391,11 @@ function ComposerPills({ ...dock }: DockProps) {
         buttonClassName="ct-composer-pill"
         trigger={
           <>
-            {dock.backend === "gemini" ? <Sparkles size={14} /> : <Monitor size={14} />}
+            {dock.backend === "gemini" ? (
+              <ModelMark provider="gemini" size={14} />
+            ) : (
+              <Monitor size={14} />
+            )}
             <span>{activeBackend.label}</span>
             <ChevronDown size={14} className="ct-pill-chev" />
           </>
@@ -410,7 +415,11 @@ function ComposerPills({ ...dock }: DockProps) {
                 close();
               }}
             >
-              {b.id === "gemini" ? <Sparkles size={15} /> : <Monitor size={15} />}
+              {b.id === "gemini" ? (
+                <ModelMark provider="gemini" size={15} />
+              ) : (
+                <Monitor size={15} />
+              )}
               <span className="ct-menu-item-text">
                 <span>{b.label}</span>
                 <small>{b.hint}</small>
@@ -433,7 +442,11 @@ function ComposerPills({ ...dock }: DockProps) {
           buttonClassName="ct-composer-pill"
           trigger={
             <>
-              {current?.kind === "cli" ? <Terminal size={14} /> : <Cpu size={14} />}
+              <ModelMark
+                provider={current?.label}
+                isCli={current?.kind === "cli"}
+                size={14}
+              />
               <span>{current?.label ?? "Провайдер"}</span>
               <ChevronDown size={14} className="ct-pill-chev" />
             </>
@@ -468,7 +481,11 @@ function ComposerPills({ ...dock }: DockProps) {
                       close();
                     }}
                   >
-                    {g.kind === "cli" ? <Terminal size={15} /> : <Cpu size={15} />}
+                    <ModelMark
+                      provider={g.label}
+                      isCli={g.kind === "cli"}
+                      size={15}
+                    />
                     <span className="ct-menu-item-text">
                       <span>{g.label}</span>
                       {countHint && <small>{countHint}</small>}
@@ -527,7 +544,12 @@ function ModelPill({
         buttonClassName="ct-composer-model-pill"
         trigger={
           <>
-            <Sparkles size={13} />
+            <ModelMark
+              model={cli ? options.cliModel || cli.id : apiModel}
+              provider={current?.label}
+              isCli={Boolean(cli)}
+              size={14}
+            />
             <span>{label}</span>
             <ChevronDown size={13} className="ct-pill-chev" />
           </>
@@ -552,6 +574,11 @@ function ModelPill({
                         close();
                       }}
                     >
+                      <ModelMark
+                        model={mName}
+                        provider={current?.label}
+                        size={14}
+                      />
                       <span className="ct-menu-item-text">
                         <span>{mName}</span>
                       </span>
@@ -574,6 +601,12 @@ function ModelPill({
                         close();
                       }}
                     >
+                      <ModelMark
+                        model={cli.id}
+                        provider={cli.label}
+                        isCli
+                        size={14}
+                      />
                       <span className="ct-menu-item-text">
                         <span>По умолчанию</span>
                       </span>
@@ -589,6 +622,12 @@ function ModelPill({
                           close();
                         }}
                       >
+                        <ModelMark
+                          model={m}
+                          provider={cli.label}
+                          isCli
+                          size={14}
+                        />
                         <span className="ct-menu-item-text">
                           <span>{m}</span>
                         </span>
