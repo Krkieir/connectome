@@ -560,9 +560,8 @@ export function StatsView({
         </div>
         <button
           type="button"
-          className="gem-btn-secondary"
+          className="gem-btn-secondary gem-btn-tonal"
           onClick={() => setShowWrapped(true)}
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
         >
           <Sparkles size={14} />
           <span>Итоги (Wrapped)</span>

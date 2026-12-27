@@ -255,7 +255,7 @@ export function MediaView({
             <p>Не удалось загрузить медиа: {error}</p>
             <button
               type="button"
-              className="gem-suggestion-chip"
+              className="gem-btn-secondary"
               onClick={() => void loadMedia()}
             >
               Повторить

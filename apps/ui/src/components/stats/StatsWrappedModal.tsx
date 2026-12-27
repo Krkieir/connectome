@@ -194,7 +194,8 @@ export function StatsWrappedModal({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        padding: 20,
+        padding:
+          "max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left))",
       }}
       onClick={onClose}
     >
@@ -269,11 +270,11 @@ export function StatsWrappedModal({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button type="button" className="gem-btn-secondary" onClick={() => void handleCopyMd()}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              <span style={{ marginLeft: 6 }}>{copied ? "Скопировано" : "Markdown"}</span>
+              <span>{copied ? "Скопировано" : "Markdown"}</span>
             </button>
             <button type="button" className="gem-btn-secondary" onClick={handleDownloadPng}>
               <Download size={14} />
-              <span style={{ marginLeft: 6 }}>PNG</span>
+              <span>PNG</span>
             </button>
           </div>
         </div>

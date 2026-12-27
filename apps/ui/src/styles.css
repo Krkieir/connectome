@@ -778,6 +778,51 @@ html, body, #root {
   cursor: not-allowed;
 }
 
+.gem-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 9999px;
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.gem-btn-secondary:hover:not(:disabled) {
+  background: var(--hover-bg);
+  border-color: var(--gem-sys-color--outline);
+}
+
+.gem-btn-secondary:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.gem-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.gem-btn-tonal {
+  background: var(--gem-sys-color--primary-container);
+  color: var(--gem-sys-color--on-surface-strong);
+  border-color: transparent;
+}
+
+.gem-btn-tonal:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gem-sys-color--primary-container) 84%, var(--gem-sys-color--on-surface));
+  border-color: transparent;
+}
+
 .w-full {
   width: 100%;
 }
@@ -1506,6 +1551,14 @@ html, body, #root {
   position: relative;
   width: 100%;
   height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.gem-graph-canvas canvas {
+  touch-action: none;
 }
 
 .gem-graph-floating-bar {
@@ -2218,17 +2271,64 @@ html, body, #root {
     right: 0;
     bottom: 0;
     width: 100%;
-    height: 52dvh;
-    border-radius: 18px 18px 0 0;
+    height: 52%;
+    max-height: 56%;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
   }
 
   .gem-preview-sheet.expanded {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    height: 96dvh;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: none;
+    border-radius: 0;
+    z-index: 90;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .gem-preview-sheet .gem-icon-btn-xs {
+    width: 34px;
+    height: 34px;
   }
 
   .gem-sheet-handle-bar {
     display: flex;
+    flex-shrink: 0;
+    padding: 10px 0 6px;
+  }
+}
+
+@media (max-width: 540px) {
+  .gem-preview-sheet-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px 10px;
+  }
+
+  .gem-preview-sheet-title-wrap {
+    flex: 1 1 100%;
+  }
+
+  .gem-preview-sheet-meta {
+    display: block;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .gem-preview-sheet-actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .gem-preview-sheet-actions .proj-picker {
+    margin-right: auto;
   }
 }
 

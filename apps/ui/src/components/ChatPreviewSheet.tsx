@@ -123,7 +123,11 @@ export function ChatPreviewSheet({
       style={
         dragDeltaY !== 0
           ? {
-              transform: `translateY(${Math.max(-120, Math.min(220, dragDeltaY))}px)`,
+              transform: `translateY(${
+                expanded
+                  ? Math.max(0, Math.min(260, dragDeltaY))
+                  : Math.max(-120, Math.min(220, dragDeltaY))
+              }px)`,
               transition: "none",
             }
           : undefined
@@ -177,25 +181,28 @@ export function ChatPreviewSheet({
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Свернуть" : "Развернуть на весь экран"}
             title={expanded ? "Свернуть" : "Развернуть на весь экран"}
           >
-            {expanded ? <Minimize2 size={15} /> : <ChevronUp size={15} />}
+            {expanded ? <Minimize2 size={17} /> : <ChevronUp size={17} />}
           </button>
           <button
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => onOpenFull(chatId)}
+            aria-label="Открыть чат полностью"
             title="Открыть чат полностью"
           >
-            <Maximize2 size={15} />
+            <Maximize2 size={17} />
           </button>
           <button
             type="button"
             className="gem-icon-btn-xs"
             onClick={onClose}
+            aria-label="Закрыть превью"
             title="Закрыть превью"
           >
-            <X size={15} />
+            <X size={17} />
           </button>
         </div>
       </div>

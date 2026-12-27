@@ -599,6 +599,9 @@ export function GraphView({
         // Keeps outer nodes clear of the toolbar.
         stagePadding: Math.min(90, container.clientWidth * 0.12),
         itemSizesReference: "screen",
+        enableCameraRotation: false,
+        tapMoveTolerance: 12,
+        doubleClickZoomingRatio: 1.5,
         zoomToSizeRatioFunction: (ratio) =>
           ratio > 1 ? Math.pow(ratio, 0.25) : Math.sqrt(Math.max(ratio, 0.05)),
         ...(mobile
@@ -625,6 +628,8 @@ export function GraphView({
         const searchActive = hasSearchQueryRef.current;
         const isSearchMatch = searchMatchesRef.current.has(node);
         const isActiveSearchMatch = activeSearchMatchRef.current === node;
+        const searchMatchCount = searchMatchesRef.current.size;
+        const showMatchLabels = searchMatchCount <= 12;
 
         if (hovered && graph.hasNode(hovered)) {
           const dist = hoveredDistancesRef.current.get(node);
@@ -641,8 +646,11 @@ export function GraphView({
             res.zIndex = 3;
             res.depth = "topNodes";
             if (isSearchMatch) {
-              res.highlighted = true;
-              res.labelVisibility = "visible";
+              res.color = tones[0];
+              if (showMatchLabels) {
+                res.highlighted = true;
+                res.labelVisibility = "visible";
+              }
             }
           } else if (isActiveSearchMatch) {
             res.highlighted = true;
@@ -653,12 +661,18 @@ export function GraphView({
             res.depth = "topNodes";
             res.labelVisibility = "visible";
           } else if (isSearchMatch) {
-            res.highlighted = true;
-            res.size = scaledSize * 1.25;
+            res.color = tones[0];
+            res.size = scaledSize * (showMatchLabels ? 1.25 : 1.35);
             res.opacity = 1;
             res.zIndex = 4;
             res.depth = "topNodes";
-            res.labelVisibility = "visible";
+            if (showMatchLabels) {
+              res.highlighted = true;
+              res.labelVisibility = "visible";
+            } else {
+              res.highlighted = false;
+              res.label = "";
+            }
           } else if (dist === 2) {
             res.opacity = 0.82;
             res.zIndex = 2;
@@ -686,12 +700,18 @@ export function GraphView({
             res.depth = "topNodes";
             res.labelVisibility = "visible";
           } else if (isSearchMatch) {
-            res.highlighted = true;
-            res.size = scaledSize * 1.25;
+            res.color = tones[0];
+            res.size = scaledSize * (showMatchLabels ? 1.25 : 1.35);
             res.opacity = 1;
             res.zIndex = 4;
             res.depth = "topNodes";
-            res.labelVisibility = "visible";
+            if (showMatchLabels) {
+              res.highlighted = true;
+              res.labelVisibility = "visible";
+            } else {
+              res.highlighted = false;
+              res.label = "";
+            }
           } else {
             res.color = "rgb(128, 130, 134)";
             res.opacity = isLight ? 0.16 : 0.12;
@@ -746,10 +766,11 @@ export function GraphView({
         } else if (searchActive) {
           const srcMatch = searchMatchesRef.current.has(graph.source(edge));
           const tgtMatch = searchMatchesRef.current.has(graph.target(edge));
+          const manyMatches = searchMatchesRef.current.size > 40;
           if (srcMatch && tgtMatch) {
             res.color = tones[0];
-            res.size = (data.size ?? 1) * 1.5;
-            res.opacity = 0.9;
+            res.size = (data.size ?? 1) * (manyMatches ? 1.15 : 1.5);
+            res.opacity = manyMatches ? 0.32 : 0.9;
             res.zIndex = 3;
             res.depth = "topEdges";
           } else {
@@ -863,6 +884,11 @@ export function GraphView({
     };
 
     renderer.on("downNode", (e) => {
+      // Never lock camera panning/pinch-zoom on touchscreens.
+      const orig = e.event.original;
+      if (mobile || (typeof TouchEvent !== "undefined" && orig instanceof TouchEvent)) {
+        return;
+      }
       isDragging = true;
       movedDuringDrag = false;
       draggedNode = e.node;
@@ -893,7 +919,21 @@ export function GraphView({
     };
 
     mouseCaptor.on("mouseup", stopDrag);
+    mouseCaptor.on("mouseleave", stopDrag);
     renderer.on("upNode", stopDrag);
+    window.addEventListener("mouseup", stopDrag);
+    window.addEventListener("pointercancel", stopDrag);
+
+    renderer.on("clickStage", () => {
+      if (hoveredIdRef.current !== null) {
+        hoveredIdRef.current = null;
+        hoveredDistancesRef.current = new Map();
+        setHoveredStats(null);
+        setHoveredNode(null);
+        setHoveredProject(null);
+        renderer.refresh();
+      }
+    });
 
     renderer.on("enterNode", ({ node }) => {
       hoveredIdRef.current = node;
@@ -958,6 +998,8 @@ export function GraphView({
     setGraphVersion((v) => v + 1);
 
     return () => {
+      window.removeEventListener("mouseup", stopDrag);
+      window.removeEventListener("pointercancel", stopDrag);
       if (physicsRaf !== null) {
         cancelAnimationFrame(physicsRaf);
       }
