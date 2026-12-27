@@ -159,10 +159,6 @@ pub fn base_env(rt: &BionicRuntime) -> Vec<(String, String)> {
             rt.home_dir.join(".npm").to_string_lossy().into_owned(),
         ),
         (
-            "npm_config_tmp".to_string(),
-            rt.tmp_dir.to_string_lossy().into_owned(),
-        ),
-        (
             "npm_config_cafile".to_string(),
             cert_pem.to_string_lossy().into_owned(),
         ),

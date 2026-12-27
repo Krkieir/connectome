@@ -78,7 +78,6 @@ internal object BionicRuntimePaths {
     env["npm_config_prefix"] = prefix.absolutePath
     env["npm_config_script_shell"] = sh
     env["npm_config_cache"] = File(home, ".npm").absolutePath
-    env["npm_config_tmp"] = tmp.absolutePath
     env["npm_config_cafile"] = certPem
     if (opensslCnf.isFile) {
       env["OPENSSL_CONF"] = opensslCnf.absolutePath

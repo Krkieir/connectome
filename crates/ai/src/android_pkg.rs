@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, BufWriter, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,10 +64,23 @@ pub async fn install_base_packages<F>(rt: &BionicRuntime, on_log: F) -> Result<(
 where
     F: Fn(String) + Send + Sync + 'static,
 {
+    install_packages(rt, BASE_PACKAGES, true, on_log).await
+}
+
+/// Installs one or more Termux packages (with transitive dependencies) into the Bionic prefix.
+pub async fn install_packages<F>(
+    rt: &BionicRuntime,
+    roots: &[&str],
+    mark_node_ready: bool,
+    on_log: F,
+) -> Result<(), String>
+where
+    F: Fn(String) + Send + Sync + 'static,
+{
     let log: Arc<dyn Fn(String) + Send + Sync> = Arc::new(on_log);
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_secs(600))
         .user_agent("connectome-bionic-pkg/0.2")
         .build()
         .map_err(|e| format!("Не удалось создать HTTP-клиент: {e}"))?;
@@ -87,7 +100,7 @@ where
 
     let state_path = rt.prefix_dir.join(STATE_REL);
     let mut state = load_state(&state_path);
-    let resolved = resolve_dependencies(&packages, &provides, BASE_PACKAGES)?;
+    let resolved = resolve_dependencies(&packages, &provides, roots)?;
 
     let to_install: Vec<DebPackage> = resolved
         .into_iter()
@@ -95,7 +108,7 @@ where
         .collect();
 
     if to_install.is_empty() {
-        log("Базовые пакеты уже установлены.".to_string());
+        log("Пакеты уже установлены.".to_string());
     } else {
         let total_bytes: u64 = to_install.iter().map(|p| p.size).sum();
         log(format!(
@@ -104,26 +117,38 @@ where
             total_bytes as f64 / (1024.0 * 1024.0)
         ));
 
-        let downloaded = download_all_debs(&client, &mirror, &to_install, Arc::clone(&log)).await?;
+        let _ = fs::create_dir_all(&rt.tmp_dir);
+        let downloaded =
+            download_all_debs(&client, &mirror, &to_install, &rt.tmp_dir, Arc::clone(&log)).await?;
         let prefix_dir = rt.prefix_dir.clone();
         let home_dir = rt.home_dir.clone();
+        let tmp_dir = rt.tmp_dir.clone();
 
         log("Распаковка пакетов и настройка путей...".to_string());
         let log_extract = Arc::clone(&log);
         let extracted_count = tokio::task::spawn_blocking(move || -> Result<usize, String> {
             let mut count = 0usize;
-            for (pkg, deb_bytes) in downloaded {
-                let data_tar = extract_deb_data_tar(&deb_bytes)
-                    .map_err(|e| format!("Пакет {}: {e}", pkg.name))?;
-                extract_data_tar(
-                    &data_tar.bytes,
-                    data_tar.compression,
-                    &prefix_dir,
-                    &home_dir,
-                )
-                .map_err(|e| format!("Распаковка {}: {e}", pkg.name))?;
+            let total = downloaded.len();
+            for (pkg, deb_path) in downloaded {
+                let res = (|| -> Result<(), String> {
+                    let deb_bytes = fs::read(&deb_path)
+                        .map_err(|e| format!("Чтение {}: {e}", pkg.name))?;
+                    let data_tar = extract_deb_data_tar(&deb_bytes)
+                        .map_err(|e| format!("Пакет {}: {e}", pkg.name))?;
+                    drop(deb_bytes);
+                    extract_data_tar_streaming(
+                        &data_tar.bytes,
+                        data_tar.compression,
+                        &prefix_dir,
+                        &home_dir,
+                        &tmp_dir,
+                    )
+                    .map_err(|e| format!("Распаковка {}: {e}", pkg.name))
+                })();
+                let _ = fs::remove_file(&deb_path);
+                res?;
                 count += 1;
-                if count == 1 || count % 8 == 0 {
+                if count == 1 || count == total || count % 8 == 0 || pkg.size >= 5 * 1024 * 1024 {
                     log_extract(format!("Распакован: {} ({})", pkg.name, pkg.version));
                 }
             }
@@ -148,9 +173,11 @@ where
     }
 
     ensure_tls_bundle(&rt.prefix_dir)?;
-    fs::write(rt.prefix_dir.join(NODE_MARKER), "termux-bionic-node-lts\n")
-        .map_err(|e| format!("Не удалось записать маркер готовности Node: {e}"))?;
-    log("Bionic-окружение (Node.js LTS, npm, Python, Git, curl) готово.".to_string());
+    if mark_node_ready {
+        fs::write(rt.prefix_dir.join(NODE_MARKER), "termux-bionic-node-lts\n")
+            .map_err(|e| format!("Не удалось записать маркер готовности Node: {e}"))?;
+        log("Bionic-окружение (Node.js LTS, npm, Python, Git, curl) готово.".to_string());
+    }
     Ok(())
 }
 
@@ -174,8 +201,9 @@ async fn download_all_debs(
     client: &reqwest::Client,
     mirror: &str,
     packages: &[DebPackage],
+    tmp_dir: &Path,
     log: Arc<dyn Fn(String) + Send + Sync>,
-) -> Result<Vec<(DebPackage, Vec<u8>)>, String> {
+) -> Result<Vec<(DebPackage, PathBuf)>, String> {
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS));
     let total = packages.len();
     let mut tasks = tokio::task::JoinSet::new();
@@ -185,12 +213,13 @@ async fn download_all_debs(
         let mirror = mirror.to_string();
         let sem = Arc::clone(&sem);
         let log = Arc::clone(&log);
+        let deb_path = tmp_dir.join(format!("connectome-deb-{idx}-{}.deb", sanitize_filename(&pkg.name)));
         tasks.spawn(async move {
             let _permit = sem
                 .acquire_owned()
                 .await
                 .map_err(|e| format!("Семафор загрузки: {e}"))?;
-            let bytes = fetch_verified_deb(&client, &mirror, &pkg).await?;
+            fetch_verified_deb(&client, &mirror, &pkg, &deb_path).await?;
             if (idx + 1) % 5 == 0 || idx + 1 == total || pkg.size >= 1024 * 1024 {
                 log(format!(
                     "Скачан [{}/{}]: {} ({})",
@@ -200,7 +229,7 @@ async fn download_all_debs(
                     pkg.version
                 ));
             }
-            Ok::<(usize, DebPackage, Vec<u8>), String>((idx, pkg, bytes))
+            Ok::<(usize, DebPackage, PathBuf), String>((idx, pkg, deb_path))
         });
     }
 
@@ -213,11 +242,18 @@ async fn download_all_debs(
     Ok(results.into_iter().map(|(_, p, b)| (p, b)).collect())
 }
 
+fn sanitize_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
 async fn fetch_verified_deb(
     client: &reqwest::Client,
     primary_mirror: &str,
     pkg: &DebPackage,
-) -> Result<Vec<u8>, String> {
+    dest_path: &Path,
+) -> Result<(), String> {
     let mut mirrors = vec![primary_mirror];
     for m in TERMUX_MIRRORS {
         if *m != primary_mirror {
@@ -230,7 +266,7 @@ async fn fetch_verified_deb(
         match client.get(&url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 let bytes = match resp.bytes().await {
-                    Ok(b) => b.to_vec(),
+                    Ok(b) => b,
                     Err(e) => {
                         last_err = format!("{}: {e}", pkg.name);
                         continue;
@@ -246,7 +282,9 @@ async fn fetch_verified_deb(
                         continue;
                     }
                 }
-                return Ok(bytes);
+                fs::write(dest_path, &bytes)
+                    .map_err(|e| format!("Запись {}: {e}", dest_path.display()))?;
+                return Ok(());
             }
             Ok(resp) => last_err = format!("{}: HTTP {}", pkg.name, resp.status()),
             Err(e) => last_err = format!("{}: {e}", pkg.name),
@@ -477,45 +515,67 @@ fn gunzip_to_string(data: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
-fn decompress_data_tar(data: &[u8], compression: TarCompression) -> Result<Vec<u8>, String> {
+/// Safely extracts a Termux `data.tar.*` payload directly into `prefix_dir`,
+/// decompressing large `.xz` archives through a temp file to keep RAM low on mobile.
+pub fn extract_data_tar_streaming(
+    compressed: &[u8],
+    compression: TarCompression,
+    prefix_dir: &Path,
+    home_dir: &Path,
+    tmp_dir: &Path,
+) -> Result<(), String> {
     match compression {
-        TarCompression::None => Ok(data.to_vec()),
+        TarCompression::None => extract_tar_reader(Cursor::new(compressed), prefix_dir, home_dir),
         TarCompression::Gzip => {
-            let mut out = Vec::new();
-            GzDecoder::new(Cursor::new(data))
-                .read_to_end(&mut out)
-                .map_err(|e| format!("gzip: {e}"))?;
-            Ok(out)
-        }
-        TarCompression::Xz => {
-            let mut out = Vec::new();
-            let mut reader = BufReader::new(Cursor::new(data));
-            lzma_rs::xz_decompress(&mut reader, &mut out).map_err(|e| format!("xz: {e}"))?;
-            Ok(out)
+            extract_tar_reader(GzDecoder::new(Cursor::new(compressed)), prefix_dir, home_dir)
         }
         TarCompression::Zstd => {
-            let mut out = Vec::new();
-            zstd::stream::read::Decoder::new(Cursor::new(data))
-                .map_err(|e| format!("zstd init: {e}"))?
-                .read_to_end(&mut out)
-                .map_err(|e| format!("zstd: {e}"))?;
-            Ok(out)
+            let dec = zstd::stream::read::Decoder::new(Cursor::new(compressed))
+                .map_err(|e| format!("zstd init: {e}"))?;
+            extract_tar_reader(dec, prefix_dir, home_dir)
+        }
+        TarCompression::Xz => {
+            let _ = fs::create_dir_all(tmp_dir);
+            let tar_path = tmp_dir.join("connectome-data.tar");
+            let res = (|| -> Result<(), String> {
+                {
+                    let out_file =
+                        File::create(&tar_path).map_err(|e| format!("create data.tar: {e}"))?;
+                    let mut writer = BufWriter::new(out_file);
+                    let mut reader = BufReader::new(Cursor::new(compressed));
+                    lzma_rs::xz_decompress(&mut reader, &mut writer)
+                        .map_err(|e| format!("xz: {e}"))?;
+                }
+                let in_file = File::open(&tar_path).map_err(|e| format!("open data.tar: {e}"))?;
+                extract_tar_reader(BufReader::new(in_file), prefix_dir, home_dir)
+            })();
+            let _ = fs::remove_file(&tar_path);
+            res
         }
     }
 }
 
 /// Safely extracts a Termux `data.tar.*` payload directly into `prefix_dir`,
 /// stripping `./data/data/com.termux/files/usr/` and preventing path traversal.
+#[cfg(test)]
 pub fn extract_data_tar(
     compressed: &[u8],
     compression: TarCompression,
     prefix_dir: &Path,
     home_dir: &Path,
 ) -> Result<(), String> {
-    let tar_bytes = decompress_data_tar(compressed, compression)?;
+    let tmp = std::env::temp_dir();
+    extract_data_tar_streaming(compressed, compression, prefix_dir, home_dir, &tmp)
+}
+
+fn extract_tar_reader<R: Read>(
+    reader: R,
+    prefix_dir: &Path,
+    home_dir: &Path,
+) -> Result<(), String> {
     let prefix_str = prefix_dir.to_string_lossy().into_owned();
     let home_str = home_dir.to_string_lossy().into_owned();
-    let mut archive = Archive::new(Cursor::new(tar_bytes));
+    let mut archive = Archive::new(reader);
     let entries = archive.entries().map_err(|e| format!("tar entries: {e}"))?;
 
     for entry_res in entries {

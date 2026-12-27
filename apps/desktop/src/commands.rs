@@ -2333,18 +2333,25 @@ pub async fn install_cli_agent(
     let cache_dir = state.runtime.read().await.local_cache_dir.clone();
     #[cfg(target_os = "android")]
     {
-        let install_cmd = agent
-            .android_install_command()
-            .ok_or_else(|| {
-                format!(
-                    "Установите {} вручную внутри Ubuntu: {}",
-                    agent.label(),
-                    agent.install_command()
-                )
-            })?
-            .to_string();
+        let termux_pkg = agent.android_termux_package().map(str::to_string);
+        let install_cmd = if let Some(pkg) = &termux_pkg {
+            format!("{pkg} --version")
+        } else {
+            agent
+                .android_install_command()
+                .ok_or_else(|| {
+                    format!(
+                        "Установите {} вручную внутри Bionic-терминала: {}",
+                        agent.label(),
+                        agent.install_command()
+                    )
+                })?
+                .to_string()
+        };
         let need_bootstrap = !connectome_ai::is_bionic_ready();
-        let need_packages = !connectome_ai::is_node_ready();
+        let need_base = !connectome_ai::is_node_ready();
+        let extra_packages = termux_pkg.into_iter().collect::<Vec<_>>();
+        let wait_for_host = need_base || !extra_packages.is_empty();
         let res = crate::android_linux::open_terminal(
             &app,
             crate::android_linux::TerminalRequest {
@@ -2353,7 +2360,9 @@ pub async fn install_cli_agent(
                 cwd: String::new(),
                 env: std::collections::BTreeMap::new(),
                 bootstrap_first: need_bootstrap,
-                wait_for_host: need_packages,
+                wait_for_host,
+                install_base: need_base,
+                extra_packages,
             },
         )
         .await?;
@@ -2397,7 +2406,7 @@ pub async fn login_cli_agent(
             .map_err(|e| e.to_string())?;
         let env: std::collections::BTreeMap<String, String> = env_pairs.into_iter().collect();
         let need_bootstrap = !connectome_ai::is_bionic_ready();
-        let need_packages = !connectome_ai::is_node_ready();
+        let need_base = !connectome_ai::is_node_ready();
         let _ = crate::android_linux::open_terminal(
             &app,
             crate::android_linux::TerminalRequest {
@@ -2406,7 +2415,9 @@ pub async fn login_cli_agent(
                 cwd: String::new(),
                 env,
                 bootstrap_first: need_bootstrap,
-                wait_for_host: need_packages,
+                wait_for_host: need_base,
+                install_base: need_base,
+                extra_packages: Vec::new(),
             },
         )
         .await?;

@@ -253,6 +253,15 @@ impl CliAgent {
     }
 
     #[cfg(target_os = "android")]
+    pub fn android_termux_package(self) -> Option<&'static str> {
+        match self {
+            Self::OpenCode => Some("opencode"),
+            Self::Codex => Some("codex"),
+            Self::ClaudeCode | Self::Antigravity => None,
+        }
+    }
+
+    #[cfg(target_os = "android")]
     pub fn android_install_command(self) -> Option<&'static str> {
         match self {
             Self::Codex => Some("npm install -g @openai/codex"),
@@ -869,32 +878,46 @@ pub async fn list_cli_agents(cache_dir: &Path, can_manage: bool) -> CliAgentsVie
 pub async fn install_cli_agent(cache_dir: &Path, agent: CliAgent) -> Result<CliAgentStatus, AiError> {
     #[cfg(target_os = "android")]
     {
-        if !crate::android_bionic::is_node_ready() {
-            return Err(AiError::Agent(
-                "Сначала установите Termux/Node через терминал установки CLI-агентов".to_string(),
-            ));
+        let rt = crate::android_bionic::bionic_runtime()
+            .ok_or_else(|| AiError::Agent("Локальное Bionic-окружение не инициализировано".to_string()))?;
+        if let Some(pkg_name) = agent.android_termux_package() {
+            crate::android_pkg::install_packages(rt, &[pkg_name], false, |_| {})
+                .await
+                .map_err(AiError::Agent)?;
+        } else {
+            if !crate::android_bionic::is_node_ready() {
+                return Err(AiError::Agent(
+                    "Сначала установите Termux/Node через терминал установки CLI-агентов".to_string(),
+                ));
+            }
+            let Some(install_cmd) = agent.android_install_command() else {
+                return Err(AiError::Agent(format!(
+                    "Установите {} вручную внутри Bionic-терминала: {}",
+                    agent.label(),
+                    agent.install_command()
+                )));
+            };
+            let mut cmd = crate::android_bionic::build_shell_command(install_cmd, &[], None)
+                .map_err(AiError::Agent)?;
+            let output = tokio::time::timeout(INSTALL_TIMEOUT, cmd.output())
+                .await
+                .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
+                .map_err(|e| AiError::Agent(format!("Не удалось запустить npm: {e}")))?;
+            crate::android_bionic::fixup_installed_scripts();
+            if agent.find().is_none() {
+                let text = String::from_utf8_lossy(&output.stderr).into_owned();
+                return Err(AiError::Agent(format!(
+                    "Не удалось установить {} (код {}): {}",
+                    agent.label(),
+                    output.status.code().unwrap_or(-1),
+                    last_lines(&text)
+                )));
+            }
         }
-        let Some(install_cmd) = agent.android_install_command() else {
-            return Err(AiError::Agent(format!(
-                "Установите {} вручную внутри Bionic-терминала: {}",
-                agent.label(),
-                agent.install_command()
-            )));
-        };
-        let mut cmd = crate::android_bionic::build_shell_command(install_cmd, &[], None)
-            .map_err(AiError::Agent)?;
-        let output = tokio::time::timeout(INSTALL_TIMEOUT, cmd.output())
-            .await
-            .map_err(|_| AiError::Agent("Установка не завершилась за 15 минут".to_string()))?
-            .map_err(|e| AiError::Agent(format!("Не удалось запустить npm: {e}")))?;
-        crate::android_bionic::fixup_installed_scripts();
         if agent.find().is_none() {
-            let text = String::from_utf8_lossy(&output.stderr).into_owned();
             return Err(AiError::Agent(format!(
-                "Не удалось установить {} (код {}): {}",
-                agent.label(),
-                output.status.code().unwrap_or(-1),
-                last_lines(&text)
+                "Бинарник {} не найден после установки",
+                agent.label()
             )));
         }
         let cfg = load_cli_config(cache_dir);

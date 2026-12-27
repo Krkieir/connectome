@@ -19,7 +19,7 @@ pub use android_bionic::{
     is_node_ready,
 };
 #[cfg(target_os = "android")]
-pub use android_pkg::install_base_packages;
+pub use android_pkg::{install_base_packages, install_packages};
 pub use auto_process::{AutoProcessReport, process_synced_chats};
 pub use cli_agents::{
     CliAccountStatus, CliAgent, CliAgentStatus, CliAgentsView, CliChatRequest, cli_agent_chat,

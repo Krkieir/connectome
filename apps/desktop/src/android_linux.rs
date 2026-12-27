@@ -32,6 +32,8 @@ pub struct TerminalRequest {
     pub env: BTreeMap<String, String>,
     pub bootstrap_first: bool,
     pub wait_for_host: bool,
+    pub install_base: bool,
+    pub extra_packages: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -115,10 +117,30 @@ pub async fn open_terminal<R: Runtime>(
         }
     });
 
-    let install_res = connectome_ai::install_base_packages(&rt, move |line| {
-        let _ = tx.send(line);
-    })
+    let install_res = async {
+        if req.install_base {
+            let tx_base = tx.clone();
+            connectome_ai::install_base_packages(&rt, move |line| {
+                let _ = tx_base.send(line);
+            })
+            .await?;
+        }
+        if !req.extra_packages.is_empty() {
+            let refs: Vec<&str> = req.extra_packages.iter().map(String::as_str).collect();
+            let tx_extra = tx.clone();
+            let _ = tx_extra.send(format!(
+                "\nУстановка Termux-пакетов: {}...",
+                refs.join(", ")
+            ));
+            connectome_ai::install_packages(&rt, &refs, false, move |line| {
+                let _ = tx_extra.send(line);
+            })
+            .await?;
+        }
+        Ok::<(), String>(())
+    }
     .await;
+    drop(tx);
     let _ = log_task.await;
 
     if let Err(err) = install_res {
