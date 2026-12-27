@@ -267,7 +267,7 @@ impl CliAgent {
             Self::Codex => Some("npm install -g @openai/codex"),
             Self::ClaudeCode => Some("npm install -g @anthropic-ai/claude-code"),
             Self::OpenCode => Some("npm install -g opencode-ai"),
-            Self::Antigravity => None,
+            Self::Antigravity => Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
         }
     }
 
