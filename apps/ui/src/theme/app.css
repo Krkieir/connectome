@@ -2070,6 +2070,28 @@ input[type="range"]::-webkit-slider-thumb {
     flex-shrink: 0;
   }
 
+  /* Material 3 Expressive grouped settings cards (28dp outer, 4dp inner, 16dp group margin) */
+  .ct-settings .settings-body {
+    gap: 2px;
+  }
+
+  .ct-settings .settings-body > .ct-setting {
+    background: var(--gem-sys-color--surface-container-low);
+    border-radius: 4px;
+    padding: 16px;
+    border: none;
+  }
+
+  .ct-settings .settings-body > .ct-setting:first-child {
+    border-top-left-radius: 28px;
+    border-top-right-radius: 28px;
+  }
+
+  .ct-settings .settings-body > .ct-setting:last-of-type {
+    border-bottom-left-radius: 28px;
+    border-bottom-right-radius: 28px;
+  }
+
   .ct-archive-head .ct-filter-bar button,
   .ct-archive-head .ct-filter-bar .ct-chip {
     min-height: 36px;

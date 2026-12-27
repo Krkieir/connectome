@@ -920,13 +920,17 @@ button.gem-hm-cell:hover {
   .gem-sidenav {
     position: fixed;
     inset: 0 auto 0 0;
-    width: min(320px, 84vw);
+    width: min(300px, 86vw);
     border-radius: 0 28px 28px 0;
     padding-top: calc(10px + env(safe-area-inset-top));
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
     overscroll-behavior: contain;
     z-index: 60;
     transform: translateX(-100%);
+  }
+
+  .gem-scrim {
+    background: #99000000;
   }
 
   .gem-sidenav.mobile-open {
@@ -992,7 +996,8 @@ button.gem-hm-cell:hover {
   }
 
   .gem-chat-scroll {
-    padding: 8px 16px calc(138px + env(safe-area-inset-bottom));
+    padding: 8px 16px calc(144px + env(safe-area-inset-bottom));
+    scrollbar-width: none;
   }
 
   .gem-workspace > .gem-chat-scroll {
@@ -1000,20 +1005,31 @@ button.gem-hm-cell:hover {
   }
 
   .gem-chat-column {
-    gap: 20px;
+    max-width: 728px;
+    gap: 16px;
+  }
+
+  /* Measured from assistant_robin_input_prompt_shape_v2.xml & user_bubble_layout_v5.xml */
+  .gem-turn-user {
+    padding-block: 4px;
   }
 
   .gem-user-bubble {
-    max-width: 88%;
-    padding: 10px 14px;
-    border-radius: 20px 20px 6px 20px;
-    font-size: 15px;
+    max-width: calc(100% - 42px);
+    padding: 12px 16px;
+    border-radius: 24px 4px 24px 24px;
+    font-size: 15.5px;
     line-height: 1.5;
+  }
+
+  /* Measured from assistant_robin_chat_bubble_layout.xml */
+  .gem-turn-model {
+    padding-top: 12px;
   }
 
   .gem-model-row {
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
   }
 
   .gem-model-avatar {
@@ -1032,30 +1048,59 @@ button.gem-hm-cell:hover {
     overflow-wrap: anywhere;
   }
 
+  /* Measured from assistant_robin_message_item_code_block_lr26.xml */
+  .gem-model-body .code-wrapper {
+    max-width: 100%;
+    border-radius: 24px;
+    background: #141414;
+    border-color: transparent;
+    overflow: hidden;
+  }
+
+  :root[data-theme="light"] .gem-model-body .code-wrapper {
+    background: #f0f4f9;
+  }
+
+  .gem-model-body .code-header {
+    padding: 12px 12px 4px 20px;
+  }
+
+  .gem-model-body .code-header button {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 9999px;
+  }
+
   .gem-model-body .markdown-body pre,
-  .gem-model-body .code-wrapper,
   .gem-model-body .code-block {
     max-width: 100%;
     overflow-x: auto;
+    scrollbar-width: none;
     font-size: 12.5px;
-    border-radius: 16px;
+    padding: 8px 20px 18px;
   }
 
   .gem-model-body .gem-table-card,
   .gem-model-body .gem-table-wrap {
     max-width: 100%;
     overflow-x: auto;
-    border-radius: 16px;
+    scrollbar-width: none;
+    border-radius: 20px;
   }
 
+  /* Measured from assistant_robin_floaty_response_actions.xml (48x48dp touch targets) */
   .gem-model-actions {
-    gap: 2px;
+    gap: 0;
     margin-top: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
   }
 
   .gem-model-actions .gem-action-btn {
-    width: 40px;
-    height: 40px;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
     border-radius: 9999px;
   }
 
@@ -1065,11 +1110,15 @@ button.gem-hm-cell:hover {
     font-size: 13px;
   }
 
-  /* Native Gemini Android app floating pill composer (keeps .ct-tray height intact!) */
+  /* Measured from assistant_robin_chat_input_* (60dp min-height, 696dp max-width, 48dp buttons) */
+  .ct-composer {
+    max-width: 696px;
+  }
+
   .gem-composer-capsule {
-    min-height: 52px;
-    padding: 6px 6px 6px 16px;
-    border-radius: 26px 26px 18px 18px;
+    min-height: 60px;
+    padding: 6px 8px 6px 18px;
+    border-radius: 28px 28px 18px 18px;
     background: var(--gem-sys-color--surface-container-high);
     border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 8%, transparent);
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24);
@@ -1091,8 +1140,8 @@ button.gem-hm-cell:hover {
 
   .gem-composer-circle-btn,
   .gem-composer-send-btn {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: 9999px;
   }
 
