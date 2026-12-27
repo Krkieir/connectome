@@ -4,19 +4,27 @@
 
 .btn-primary,
 .btn-secondary {
-  min-height: 34px;
-  padding: 6px 13px;
-  border-radius: 10px;
+  min-height: 36px;
+  padding: 6px 16px;
+  border-radius: 9999px;
   white-space: nowrap;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill), transform 0.1s ease;
 }
 
 .btn-secondary {
-  background: transparent;
+  background: var(--gem-sys-color--surface-container-high);
+  border-color: var(--gem-sys-color--outline-variant);
 }
 
 .btn-secondary:not(:disabled):hover,
 .btn-secondary.active {
   background: var(--hover-bg);
+  border-color: var(--gem-sys-color--outline);
+}
+
+.btn-primary:not(:disabled):active,
+.btn-secondary:not(:disabled):active {
+  transform: scale(0.98);
 }
 
 .ct-text-btn {
@@ -146,8 +154,22 @@
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+  min-height: 36px;
+  padding: 0 12px 0 14px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 9999px;
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
+}
+
+.ct-select:hover:not(:disabled) {
+  background: var(--hover-bg);
+  border-color: var(--gem-sys-color--outline);
 }
 
 /* Правый отступ задаёт сам шеврон, а не класс поля */
@@ -1053,13 +1075,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .ct-backend button {
-  height: 26px;
-  padding: 0 9px;
+  height: 28px;
+  padding: 0 11px;
   border: none;
-  border-radius: 8px;
+  border-radius: 9999px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-low);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
 }
@@ -1091,11 +1114,11 @@ input[type="range"]::-webkit-slider-thumb {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
   padding: 3px;
   border: 1px solid var(--gem-sys-color--outline-variant);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--gem-sys-color--surface-container) 90%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--gem-sys-color--surface-container) 92%, transparent);
   backdrop-filter: blur(12px);
 }
 
@@ -1103,7 +1126,7 @@ input[type="range"]::-webkit-slider-thumb {
   .ct-home-modes {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: var(--gem-sys-color--surface-container);
+    background: var(--gem-sys-color--surface-container-low);
   }
 }
 
@@ -1111,13 +1134,14 @@ input[type="range"]::-webkit-slider-thumb {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 12px;
   border: none;
-  border-radius: 9px;
+  border-radius: 9999px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-low);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
   transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
 }
@@ -1165,14 +1189,16 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   gap: 6px;
   max-width: 260px;
-  height: 26px;
-  padding: 0 9px;
-  border: none;
-  border-radius: 8px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
   background: transparent;
   color: var(--gem-sys-color--on-surface-variant);
   font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill), color var(--gem-transition-pill);
 }
 
 .ct-options-btn > svg {
@@ -1628,6 +1654,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 .ct-setting-row {
   flex-direction: row;
+  flex-wrap: wrap;
+  row-gap: 8px;
   font-size: 13.5px;
 }
 

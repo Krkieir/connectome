@@ -536,7 +536,7 @@ export function HomeBar({
           </div>
         )}
         {!rowOnly && (
-          <div className="gem-composer-capsule">
+          <div className={`gem-composer-capsule ${askActive ? "is-ask" : "is-search"}`}>
             {askActive ? (
               <>
                 <textarea
@@ -554,16 +554,18 @@ export function HomeBar({
                     }
                   }}
                 />
-                <MicButton {...dictation} />
-                <button
-                  type="button"
-                  className="gem-composer-send-btn"
-                  onClick={submit}
-                  disabled={!draft.trim()}
-                  title="Отправить"
-                >
-                  <ArrowUp size={17} />
-                </button>
+                <div className="gem-composer-actions">
+                  <MicButton {...dictation} />
+                  <button
+                    type="button"
+                    className="gem-composer-send-btn"
+                    onClick={submit}
+                    disabled={!draft.trim()}
+                    title="Отправить"
+                  >
+                    <ArrowUp size={18} />
+                  </button>
+                </div>
               </>
             ) : (
               <>
@@ -618,7 +620,7 @@ export function Composer({
   return (
     <Dock {...dock}>
       <div className="ct-composer">
-        <div className="gem-composer-capsule">
+        <div className="gem-composer-capsule is-ask">
           <textarea
             ref={inputRef}
             className="gem-composer-textarea"
@@ -634,16 +636,18 @@ export function Composer({
               }
             }}
           />
-          <MicButton {...dictation} />
-          <button
-            type="button"
-            className="gem-composer-send-btn"
-            onClick={onSubmit}
-            disabled={busy || !value.trim()}
-            title="Отправить"
-          >
-            {busy ? <Loader2 size={16} className="spin" /> : <ArrowUp size={17} />}
-          </button>
+          <div className="gem-composer-actions">
+            <MicButton {...dictation} />
+            <button
+              type="button"
+              className="gem-composer-send-btn"
+              onClick={onSubmit}
+              disabled={busy || !value.trim()}
+              title="Отправить"
+            >
+              {busy ? <Loader2 size={17} className="spin" /> : <ArrowUp size={18} />}
+            </button>
+          </div>
         </div>
         <BackendTray {...dock} inChat={inChat} />
       </div>

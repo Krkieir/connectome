@@ -469,6 +469,13 @@ textarea:focus-visible {
   color: var(--gem-sys-color--on-surface-low);
 }
 
+.gem-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .gem-composer-circle-btn,
 .gem-composer-send-btn {
   display: inline-flex;
@@ -1113,23 +1120,48 @@ button.gem-hm-cell:hover {
     font-size: 13px;
   }
 
-  /* Measured from assistant_robin_chat_input_* (60dp min-height, 696dp max-width, 48dp buttons) */
+  /* Antigravity Mobile–inspired unified OLED composer card (full-width prompt + controls + fused tray) */
   .ct-composer {
     max-width: 696px;
   }
 
-  .gem-composer-capsule {
-    min-height: 60px;
-    padding: 6px 8px 6px 18px;
-    border-radius: 28px 28px 18px 18px;
-    background: var(--gem-sys-color--surface-container-high);
-    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 8%, transparent);
-    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.24);
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule {
+    min-height: 54px;
+    padding: 10px 10px 8px 16px;
+    border-radius: 26px 26px 0 0;
+    background: var(--gem-sys-color--surface-container);
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
+    border-bottom: none;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
   }
 
-  .ct-tray {
-    border-radius: 0 0 22px 22px;
-    padding-inline: 8px;
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 14px 12px 10px 16px;
+  }
+
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-textarea {
+    width: 100%;
+    min-height: 36px;
+    padding: 2px 0;
+  }
+
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-actions {
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .ct-composer:not(.ct-row-only) .ct-tray {
+    height: auto;
+    min-height: 44px;
+    margin-top: 0;
+    padding: 8px 10px 10px;
+    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 6%, transparent);
+    border-radius: 0 0 26px 26px;
+    background: var(--gem-sys-color--surface-container-low);
   }
 
   .ct-composer.ct-row-only .ct-tray {
@@ -1143,9 +1175,13 @@ button.gem-hm-cell:hover {
 
   .gem-composer-circle-btn,
   .gem-composer-send-btn {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
     border-radius: 9999px;
+  }
+
+  .gem-composer-send-btn:disabled {
+    opacity: 0.35;
   }
 
   .gem-search-modal-backdrop {

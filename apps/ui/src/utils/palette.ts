@@ -6,8 +6,8 @@ export type ThemeMode = "dark" | "light";
  * в styles.css как --tone-0…--tone-6. Меняйте их вместе.
  */
 export const TONES: Record<ThemeMode, readonly string[]> = {
-  dark: ["#fafafa", "#bcbdc6", "#8e8e95", "#87888f", "#6d6d76", "#636470", "#3f3f46"],
-  light: ["#0a0a0c", "#3f3f46", "#606066", "#6d6d76", "#8e8e95", "#a1a1a8", "#bcbdc6"],
+  dark: ["#ffffff", "#dcdddf", "#bdbfc2", "#9fa1a5", "#838589", "#696b6f", "#525458"],
+  light: ["#0f1011", "#2f3032", "#4b4d50", "#66686b", "#808286", "#999b9f", "#b0b2b5"],
 };
 
 /** Тон для DOM: сам меняется вместе с темой */
