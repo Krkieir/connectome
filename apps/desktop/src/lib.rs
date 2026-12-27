@@ -12,6 +12,7 @@ mod gemini_pane;
 mod gemini_pane;
 mod projects_commands;
 mod state;
+mod updater;
 
 use std::fs;
 use tauri::Manager;
@@ -36,7 +37,8 @@ pub fn run() {
     let builder = builder
         .plugin(android_login::plugin())
         .plugin(android_linux::plugin())
-        .plugin(gemini_pane::plugin());
+        .plugin(gemini_pane::plugin())
+        .plugin(updater::plugin());
 
     builder
         .register_uri_scheme_protocol("archive-media", |ctx, request| {
@@ -260,6 +262,10 @@ pub fn run() {
             projects_commands::ai_synthesize_projects_preview_cmd,
             projects_commands::ai_synthesize_projects_apply_cmd,
             projects_commands::ai_route_chat_to_project_cmd,
+            updater::get_app_version,
+            updater::check_app_update,
+            updater::download_and_install_update,
+            updater::open_release_url,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|err| {
