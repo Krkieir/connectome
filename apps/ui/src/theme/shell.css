@@ -838,6 +838,8 @@ textarea:focus-visible {
   letter-spacing: -0.03em;
   line-height: 1.15;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }
 
 .gem-stats-kpi-sub {
@@ -1052,13 +1054,13 @@ button.gem-hm-cell:hover {
   .gem-model-body .code-wrapper {
     max-width: 100%;
     border-radius: 24px;
-    background: #141414;
-    border-color: transparent;
+    background: var(--gem-sys-color--surface-container);
+    border-color: var(--gem-sys-color--outline-variant);
     overflow: hidden;
   }
 
   :root[data-theme="light"] .gem-model-body .code-wrapper {
-    background: #f0f4f9;
+    background: var(--gem-sys-color--surface-container);
   }
 
   .gem-model-body .code-header {
@@ -1077,6 +1079,7 @@ button.gem-hm-cell:hover {
     overflow-x: auto;
     scrollbar-width: none;
     font-size: 12.5px;
+    font-feature-settings: "ss02" 1, "calt" 0, "liga" 0;
     padding: 8px 20px 18px;
   }
 
