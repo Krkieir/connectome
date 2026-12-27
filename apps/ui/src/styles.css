@@ -962,7 +962,7 @@ html, body, #root {
 
 .widget-card.widget-fullscreen {
   position: fixed;
-  inset: 16px;
+  inset: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   z-index: 90;
   display: flex;
   flex-direction: column;
@@ -4897,7 +4897,7 @@ html, body, #root {
 
 .gem-dr-panel.fullscreen {
   position: fixed;
-  inset: 12px;
+  inset: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
   width: auto;
   min-width: 0;
   margin: 0;
@@ -5089,6 +5089,7 @@ html, body, #root {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 34px;
   height: 34px;
   border: none;
@@ -5494,7 +5495,8 @@ html, body, #root {
 }
 
 @media screen and (max-width: 1200px) {
-  .gem-dr-panel {
+  .gem-dr-panel,
+  .gem-dr-panel.fullscreen {
     position: fixed;
     inset: 0;
     width: auto;
@@ -5505,8 +5507,36 @@ html, body, #root {
     z-index: 80;
   }
 
+  .gem-dr-panel.fullscreen {
+    z-index: 95;
+  }
+
+  .gem-dr-panel-toolbar {
+    height: auto;
+    min-height: calc(56px + env(safe-area-inset-top));
+    padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+    gap: 6px;
+  }
+
+  .gem-dr-panel-actions {
+    gap: 4px;
+    min-width: 0;
+    flex-shrink: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .gem-dr-panel-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  .gem-dr-toast {
+    top: calc(64px + env(safe-area-inset-top));
+    right: calc(16px + env(safe-area-inset-right));
+  }
+
   .gem-dr-panel-scroll {
-    padding: 16px 24px 36px;
+    padding: 16px calc(20px + env(safe-area-inset-right)) calc(36px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
   }
 
   .gem-audio-middle-btns {
@@ -5521,6 +5551,34 @@ html, body, #root {
   .gem-dr-btn-edit,
   .gem-dr-btn-confirm {
     width: 100%;
+  }
+}
+
+@media screen and (max-width: 540px) {
+  .gem-dr-panel-toolbar {
+    padding: calc(6px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left));
+    gap: 4px;
+  }
+
+  .gem-dr-panel-actions {
+    gap: 4px;
+    margin-left: auto;
+  }
+
+  .gem-dr-toolbar-btn {
+    height: 32px;
+    padding: 0 9px;
+    gap: 3px;
+    font-size: 12.5px;
+  }
+
+  .gem-dr-close-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .gem-dr-panel-scroll {
+    padding: 14px calc(16px + env(safe-area-inset-right)) calc(36px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   }
 }
 
