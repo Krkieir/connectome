@@ -37,6 +37,7 @@ class LinuxTerminalActivity : AppCompatActivity() {
     const val EXTRA_CWD = "cwd"
     const val EXTRA_ENV_JSON = "env_json"
     const val EXTRA_BOOTSTRAP_FIRST = "bootstrap_first"
+    const val EXTRA_WAIT_FOR_HOST = "wait_for_host"
     const val EXTRA_EXIT_CODE = "exit_code"
 
     private val ANSI_RE = Regex("\\u001B\\[[;\\d]*[ -/]*[@-~]")
@@ -50,6 +51,7 @@ class LinuxTerminalActivity : AppCompatActivity() {
 
   private val logBuffer = StringBuilder()
   private val destroyed = AtomicBoolean(false)
+  private val hostedMode = AtomicBoolean(false)
   @Volatile private var currentProcess: Process? = null
   @Volatile private var processWriter: OutputStreamWriter? = null
   private var lastExitCode: Int = -1
@@ -58,11 +60,13 @@ class LinuxTerminalActivity : AppCompatActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
 
-    val titleText = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Linux (proot)" }
+    val titleText = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Bionic (Termux)" }
     val shellCommand = intent.getStringExtra(EXTRA_COMMAND).orEmpty()
-    val cwd = intent.getStringExtra(EXTRA_CWD).orEmpty().ifBlank { "/root" }
+    val cwd = intent.getStringExtra(EXTRA_CWD).orEmpty()
     val envJson = intent.getStringExtra(EXTRA_ENV_JSON).orEmpty().ifBlank { "{}" }
     val bootstrapFirst = intent.getBooleanExtra(EXTRA_BOOTSTRAP_FIRST, false)
+    val waitForHost = intent.getBooleanExtra(EXTRA_WAIT_FOR_HOST, false)
+    hostedMode.set(waitForHost)
 
     val bg = Color.parseColor("#0F1011")
     val bar = Color.parseColor("#18191B")
@@ -195,11 +199,76 @@ class LinuxTerminalActivity : AppCompatActivity() {
     }
 
     setContentView(root)
+    TerminalSessionBridge.attach(this)
 
     val extraEnv = parseEnvJson(envJson)
     LinuxRuntimeService.start(this, titleText)
     Thread {
-      runTask(bootstrapFirst, shellCommand, extraEnv, cwd)
+      if (waitForHost) {
+        runBootstrapOnly(bootstrapFirst)
+      } else {
+        runTask(bootstrapFirst, shellCommand, extraEnv, cwd)
+      }
+    }.start()
+  }
+
+  private fun runBootstrapOnly(bootstrapFirst: Boolean) {
+    try {
+      if (bootstrapFirst || !BionicRuntimePaths.isBionicReady(this)) {
+        setStatus("Установка Termux Bionic...")
+        BionicRuntimePaths.downloadAndExtractBootstrap(this) { msg -> appendLine(msg) }
+      }
+      setStatus("Установка пакетов (Node.js LTS, npm, Python, Git)...")
+      TerminalSessionBridge.resolveBootstrap(true)
+    } catch (ex: Exception) {
+      lastExitCode = 1
+      appendLine("\nОшибка bootstrap: ${ex.message}")
+      setStatus("Ошибка bootstrap")
+      TerminalSessionBridge.resolveBootstrap(false, ex.message)
+      LinuxRuntimeService.stop(this)
+    }
+  }
+
+  fun postLog(line: String) {
+    appendLine(line)
+  }
+
+  fun postStatus(status: String) {
+    setStatus(status)
+  }
+
+  fun postError(error: String) {
+    lastExitCode = 1
+    appendLine("\nОшибка: $error")
+    setStatus("Ошибка")
+    LinuxRuntimeService.stop(this)
+  }
+
+  fun runHostedCommand(shellCommand: String, envJson: String, cwd: String) {
+    val extraEnv = parseEnvJson(envJson)
+    Thread {
+      try {
+        if (shellCommand.isNotBlank()) {
+          setStatus("Выполняется...")
+          appendLine("\n$ $shellCommand")
+          val code = runBionicShell(shellCommand, extraEnv, cwd)
+          lastExitCode = code
+          if (code == 0) {
+            fixInstalledScripts()
+          }
+          appendLine("\n[Завершено с кодом $code]")
+          setStatus(if (code == 0) "Готово (код 0)" else "Завершено с кодом $code")
+        } else {
+          lastExitCode = 0
+          setStatus("Готово")
+        }
+      } catch (ex: Exception) {
+        lastExitCode = 1
+        appendLine("\nОшибка: ${ex.message}")
+        setStatus("Ошибка")
+      } finally {
+        LinuxRuntimeService.stop(this)
+      }
     }.start()
   }
 
@@ -210,30 +279,18 @@ class LinuxTerminalActivity : AppCompatActivity() {
     cwd: String,
   ) {
     try {
-      if (bootstrapFirst || !LinuxRuntimePaths.isRootfsReady(this)) {
-        setStatus("Установка Ubuntu 24.04 ARM64...")
-        LinuxRuntimePaths.downloadAndExtractUbuntu(this) { msg -> appendLine(msg) }
+      if (bootstrapFirst || !BionicRuntimePaths.isBionicReady(this)) {
+        setStatus("Установка Termux Bionic...")
+        BionicRuntimePaths.downloadAndExtractBootstrap(this) { msg -> appendLine(msg) }
       }
-      if (bootstrapFirst || !LinuxRuntimePaths.isNodeReady(this)) {
-        setStatus("Установка node, npm, python3, git...")
-        appendLine("Установка пакетов (ca-certificates, curl, nodejs, npm, python3, git)...")
-        val installScript = "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl nodejs npm python3 git"
-        val code = runProot(listOf("/bin/sh", "-c", installScript), emptyMap(), "/root")
-        if (code != 0) {
-          appendLine("Установка пакетов завершилась с кодом $code")
-          lastExitCode = code
-          setStatus("Ошибка ($code)")
-          return
-        }
-        File(LinuxRuntimePaths.rootfsDir(this), LinuxRuntimePaths.NODE_MARKER).writeText("ok\n")
-        appendLine("Окружение Ubuntu + Node + Python готово.")
-      }
-
       if (shellCommand.isNotBlank()) {
         setStatus("Выполняется...")
         appendLine("$ $shellCommand")
-        val code = runProot(listOf("/bin/sh", "-c", shellCommand), extraEnv, cwd)
+        val code = runBionicShell(shellCommand, extraEnv, cwd)
         lastExitCode = code
+        if (code == 0) {
+          fixInstalledScripts()
+        }
         appendLine("\n[Завершено с кодом $code]")
         setStatus(if (code == 0) "Готово (код 0)" else "Завершено с кодом $code")
       } else {
@@ -249,10 +306,19 @@ class LinuxTerminalActivity : AppCompatActivity() {
     }
   }
 
-  private fun runProot(guestCmd: List<String>, env: Map<String, String>, cwd: String): Int {
-    val cmd = LinuxRuntimePaths.buildProotCommand(this, guestCmd, env, cwd)
-    val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-    LinuxRuntimePaths.configureProotHostEnv(this, pb)
+  private fun runBionicShell(shellCommand: String, env: Map<String, String>, cwd: String): Int {
+    val prefix = BionicRuntimePaths.prefixDir(this)
+    val home = BionicRuntimePaths.homeDir(this)
+    val sh = File(prefix, "bin/sh")
+    if (!sh.exists()) {
+      throw RuntimeException("Не найден Bionic shell: ${sh.absolutePath}")
+    }
+    val pb = ProcessBuilder(listOf(sh.absolutePath, "-c", shellCommand))
+      .redirectErrorStream(true)
+    val workDir = cwd.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isDirectory } ?: home
+    pb.directory(workDir)
+    BionicRuntimePaths.configureBionicEnv(this, pb, env)
+
     val proc = pb.start()
     currentProcess = proc
     processWriter = OutputStreamWriter(proc.outputStream, Charsets.UTF_8)
@@ -266,6 +332,22 @@ class LinuxTerminalActivity : AppCompatActivity() {
     currentProcess = null
     processWriter = null
     return code
+  }
+
+  private fun fixInstalledScripts() {
+    val prefix = BionicRuntimePaths.prefixDir(this)
+    val home = BionicRuntimePaths.homeDir(this)
+    BionicRuntimePaths.rewriteTextPrefixes(
+      listOf(
+        File(prefix, "bin"),
+        File(prefix, "lib/node_modules"),
+        File(home, ".local/bin"),
+        File(home, ".npm-global/bin"),
+        File(home, ".opencode/bin"),
+      ),
+      prefix.absolutePath,
+      home.absolutePath,
+    )
   }
 
   private fun sendInputLine() {
@@ -353,6 +435,9 @@ class LinuxTerminalActivity : AppCompatActivity() {
   }
 
   private fun finishWithResult() {
+    if (hostedMode.get()) {
+      TerminalSessionBridge.resolveExec(lastExitCode == 0, lastExitCode)
+    }
     val data = Intent().putExtra(EXTRA_EXIT_CODE, lastExitCode)
     setResult(if (lastExitCode == 0) Activity.RESULT_OK else Activity.RESULT_CANCELED, data)
     finish()
@@ -364,6 +449,7 @@ class LinuxTerminalActivity : AppCompatActivity() {
       currentProcess?.destroy()
     } catch (_: Exception) {
     }
+    TerminalSessionBridge.detach(this, lastExitCode)
     LinuxRuntimeService.stop(this)
     super.onDestroy()
   }

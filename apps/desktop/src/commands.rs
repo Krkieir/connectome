@@ -2343,18 +2343,21 @@ pub async fn install_cli_agent(
                 )
             })?
             .to_string();
-        let need_bootstrap = !connectome_ai::is_node_ready();
+        let need_bootstrap = !connectome_ai::is_bionic_ready();
+        let need_packages = !connectome_ai::is_node_ready();
         let res = crate::android_linux::open_terminal(
             &app,
             crate::android_linux::TerminalRequest {
                 title: format!("Установка {}", agent.label()),
                 command: install_cmd,
-                cwd: "/root".to_string(),
+                cwd: String::new(),
                 env: std::collections::BTreeMap::new(),
                 bootstrap_first: need_bootstrap,
+                wait_for_host: need_packages,
             },
         )
         .await?;
+        connectome_ai::fixup_installed_scripts();
         let view = connectome_ai::list_cli_agents(&cache_dir, true).await;
         let status = view
             .agents
@@ -2393,15 +2396,17 @@ pub async fn login_cli_agent(
             .android_login_spec(&cache_dir, account_id.as_deref())
             .map_err(|e| e.to_string())?;
         let env: std::collections::BTreeMap<String, String> = env_pairs.into_iter().collect();
-        let need_bootstrap = !connectome_ai::is_node_ready();
+        let need_bootstrap = !connectome_ai::is_bionic_ready();
+        let need_packages = !connectome_ai::is_node_ready();
         let _ = crate::android_linux::open_terminal(
             &app,
             crate::android_linux::TerminalRequest {
                 title: format!("Вход в {}", agent.label()),
                 command: cmd,
-                cwd: "/root".to_string(),
+                cwd: String::new(),
                 env,
                 bootstrap_first: need_bootstrap,
+                wait_for_host: need_packages,
             },
         )
         .await?;

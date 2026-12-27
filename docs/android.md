@@ -23,7 +23,7 @@ rustup target add aarch64-linux-android
 npm install -g @tauri-apps/cli@^2.12
 ```
 
-Installed SDK target configured in `apps/desktop/gen/android/app/build.gradle.kts`: `compileSdk = 36`, `targetSdk = 36`, `minSdk = 24`.
+Installed SDK target configured in `apps/desktop/gen/android/app/build.gradle.kts`: `compileSdk = 36`, `targetSdk = 28`, `minSdk = 24`. (`targetSdk = 28` is intentional so Android permits direct `execve()` of Termux Bionic binaries inside app `files/usr` without `proot`.)
 
 ## Building the APK
 
@@ -87,7 +87,7 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 - Filen E2EE cloud sync.
 - Native WebView login windows for Gemini, MyActivity, ChatGPT, DeepSeek, and Perplexity (`WebViewLoginPlugin` + `LoginWebViewActivity` with isolated `androidx.webkit` `ProfileStore` profiles when supported by System WebView).
 - Embedded Gemini pane (`GeminiPanePlugin` + `ClippedPaneLayout`) sharing the same `google_<account_id>` `ProfileStore` profile, with `gemini_pane.css`/`gemini_frame.js` document-start injection, clipped start-screen shape + touch pass-through, menu holes, and auto-saving opened chats (no JS bridge).
-- **Local CLI agents (`codex`, `claude_code`, `opencode`) and standalone `stdio` MCP servers** via bundled Termux `proot` (`prootLibs/arm64-v8a/libproot.so`, `useLegacyPackaging = true`, `extractNativeLibs = true`) + on-demand official Ubuntu 24.04.5 ARM64 rootfs (SHA-256 verified, ~30 MB download) with `node`/`npm`/`python3`/`git`, native `LinuxTerminalActivity` (clickable OAuth URLs), and `LinuxRuntimeService` (Foreground Service + WakeLock).
+- **Local CLI agents (`codex`, `claude_code`, `opencode`) and standalone `stdio` MCP servers** via clean-room native Termux Bionic runtime (`targetSdk = 28`, zero `proot`/`dpkg`/`apt-get`): official `bootstrap-aarch64.zip` (SHA-256 verified, ~35 MB) extracted into `files/usr`, plus our pure-Rust `.deb` package installer (`crates/ai/src/android_pkg.rs`) that fetches `ca-certificates`, `openssl`, `curl`, `nodejs-lts`, `npm`, `git`, and `python` concurrently with SHA-256 verification and rewrites Termux text prefixes/shebangs to `app.connectome.desktop`. Native `LinuxTerminalActivity` (clickable OAuth URLs) + `LinuxRuntimeService` (Foreground Service + WakeLock).
 - LLM API providers, HTTP MCP gateway, manual JSON import, and manual cookie/token sync.
 
 **Intentionally limited / desktop-only on Android:**

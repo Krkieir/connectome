@@ -21,7 +21,7 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "app.connectome.desktop"
         minSdk = 24
-        targetSdk = 36
+        targetSdk = 28
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
@@ -59,13 +59,12 @@ android {
     }
     sourceSets {
         getByName("main") {
-            jniLibs.srcDirs("src/main/jniLibs", "src/main/prootLibs")
+            jniLibs.srcDirs("src/main/jniLibs")
         }
     }
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-        }
+    lint {
+        // Sideloaded APK intentionally targets API 28 for direct Bionic execve() from files/usr.
+        disable += "ExpiredTargetSdkVersion"
     }
 }
 

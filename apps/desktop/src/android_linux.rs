@@ -1,9 +1,9 @@
-//! Rust wrapper around `app.connectome.desktop.LinuxRuntimePlugin`.
+//! Rust wrapper around `app.connectome.desktop.LinuxRuntimePlugin` (native Termux Bionic).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use connectome_ai::ProotRuntime;
+use connectome_ai::BionicRuntime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::plugin::{self, PluginHandle, TauriPlugin};
@@ -17,13 +17,10 @@ struct AndroidLinuxState<R: Runtime>(PluginHandle<R>);
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeEnv {
-    proot_bin: String,
-    loader_bin: String,
-    loader32_bin: String,
-    lib_dir: String,
+    prefix_dir: String,
+    home_dir: String,
     tmp_dir: String,
-    rootfs_dir: String,
-    host_cache_dir: String,
+    host_files_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -34,6 +31,7 @@ pub struct TerminalRequest {
     pub cwd: String,
     pub env: BTreeMap<String, String>,
     pub bootstrap_first: bool,
+    pub wait_for_host: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -64,18 +62,15 @@ pub async fn init_runtime<R: Runtime>(app: &AppHandle<R>) {
         .await
     {
         Ok(env) => {
-            connectome_ai::init_proot_runtime(ProotRuntime {
-                proot_bin: PathBuf::from(env.proot_bin),
-                loader_bin: PathBuf::from(env.loader_bin),
-                loader32_bin: PathBuf::from(env.loader32_bin),
-                lib_dir: PathBuf::from(env.lib_dir),
+            connectome_ai::init_bionic_runtime(BionicRuntime {
+                prefix_dir: PathBuf::from(env.prefix_dir),
+                home_dir: PathBuf::from(env.home_dir),
                 tmp_dir: PathBuf::from(env.tmp_dir),
-                rootfs_dir: PathBuf::from(env.rootfs_dir),
-                host_cache_dir: PathBuf::from(env.host_cache_dir),
+                host_files_dir: PathBuf::from(env.host_files_dir),
             });
         }
         Err(err) => {
-            warn!("Failed to initialize Android proot runtime env: {err}");
+            warn!("Failed to initialize Android Bionic runtime env: {err}");
         }
     }
 }
@@ -86,10 +81,64 @@ pub async fn open_terminal<R: Runtime>(
 ) -> Result<TerminalResult, String> {
     let state = app
         .try_state::<AndroidLinuxState<R>>()
-        .ok_or_else(|| "Плагин Linux-окружения не инициализирован".to_string())?;
+        .ok_or_else(|| "Плагин Bionic-окружения не инициализирован".to_string())?;
+    if !req.wait_for_host {
+        return state
+            .0
+            .run_mobile_plugin_async::<TerminalResult>("openTerminal", req)
+            .await
+            .map_err(|e| e.to_string());
+    }
+
+    // Hosted mode: open one terminal window, extract Termux bootstrap, install base
+    // `.deb` packages via our pure-Rust installer, then execute `req.command`.
+    let _ = state
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>("openTerminal", req.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let rt = connectome_ai::bionic_runtime()
+        .ok_or_else(|| "Локальное Bionic-окружение не инициализировано".to_string())?
+        .clone();
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let log_app = app.clone();
+    let log_task = tauri::async_runtime::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if let Some(st) = log_app.try_state::<AndroidLinuxState<R>>() {
+                let _ = st
+                    .0
+                    .run_mobile_plugin_async::<()>("emitLog", json!({ "line": line }))
+                    .await;
+            }
+        }
+    });
+
+    let install_res = connectome_ai::install_base_packages(&rt, move |line| {
+        let _ = tx.send(line);
+    })
+    .await;
+    let _ = log_task.await;
+
+    if let Err(err) = install_res {
+        let _ = state
+            .0
+            .run_mobile_plugin_async::<()>("failTerminal", json!({ "error": err }))
+            .await;
+        return Err(err);
+    }
+
     state
         .0
-        .run_mobile_plugin_async::<TerminalResult>("openTerminal", req)
+        .run_mobile_plugin_async::<TerminalResult>(
+            "execInTerminal",
+            json!({
+                "command": req.command,
+                "cwd": req.cwd,
+                "env": req.env,
+            }),
+        )
         .await
         .map_err(|e| e.to_string())
 }

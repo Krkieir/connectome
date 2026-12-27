@@ -12,128 +12,117 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.InputStream
+import java.io.InputStreamReader
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
-internal object LinuxRuntimePaths {
-  const val UBUNTU_URL =
-    "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz"
-  const val UBUNTU_SHA256 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
-  const val ROOTFS_MARKER = ".connectome-rootfs-v1"
+internal object BionicRuntimePaths {
+  const val BOOTSTRAP_URL =
+    "https://github.com/termux/termux-packages/releases/download/bootstrap-2026.12.27-r1%2Bapt.android-7/bootstrap-aarch64.zip"
+  const val BOOTSTRAP_SHA256 = "92cdf1e22687cf116b5d8faac6748c47afc3ebd29ec3d7e8c7502a107aa46554"
+  const val TERMUX_PREFIX = "/data/data/com.termux/files/usr"
+  const val TERMUX_HOME = "/data/data/com.termux/files/home"
+  const val BIONIC_MARKER = ".connectome-bionic-v1"
   const val NODE_MARKER = ".connectome-node-v1"
-  const val DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-  fun libDir(ctx: Context): File = File(ctx.applicationInfo.nativeLibraryDir)
-  fun prootBin(ctx: Context): File = File(libDir(ctx), "libproot.so")
-  fun loaderBin(ctx: Context): File = File(libDir(ctx), "libproot_loader.so")
-  fun loader32Bin(ctx: Context): File = File(libDir(ctx), "libproot_loader32.so")
-  fun rootfsDir(ctx: Context): File = File(ctx.filesDir, "linux-rootfs")
-  fun tmpDir(ctx: Context): File = File(ctx.cacheDir, "proot-tmp").apply { mkdirs() }
-  fun hostCacheDir(ctx: Context): File = ctx.filesDir
+  fun hostFilesDir(ctx: Context): File = ctx.filesDir
+  fun prefixDir(ctx: Context): File = File(ctx.filesDir, "usr")
+  fun homeDir(ctx: Context): File = File(ctx.filesDir, "home").apply { mkdirs() }
+  fun tmpDir(ctx: Context): File = File(prefixDir(ctx), "tmp").apply { mkdirs() }
 
-  fun isRootfsReady(ctx: Context): Boolean = File(rootfsDir(ctx), ROOTFS_MARKER).isFile
-  fun isNodeReady(ctx: Context): Boolean = File(rootfsDir(ctx), NODE_MARKER).isFile
+  fun isBionicReady(ctx: Context): Boolean = File(prefixDir(ctx), BIONIC_MARKER).isFile
+  fun isNodeReady(ctx: Context): Boolean =
+    File(prefixDir(ctx), NODE_MARKER).isFile && File(prefixDir(ctx), "bin/node").exists()
 
-  fun buildProotCommand(
-    ctx: Context,
-    guestCommand: List<String>,
-    guestEnv: Map<String, String> = emptyMap(),
-    cwd: String = "/root",
-  ): List<String> {
-    val rootfs = rootfsDir(ctx)
+  fun guestPath(ctx: Context): String {
+    val prefix = prefixDir(ctx).absolutePath
+    val home = homeDir(ctx).absolutePath
+    return "$prefix/bin:$home/.local/bin:$home/.npm-global/bin:$home/.opencode/bin:/system/bin"
+  }
+
+  fun configureBionicEnv(ctx: Context, pb: ProcessBuilder, extraEnv: Map<String, String>) {
+    val prefix = prefixDir(ctx)
+    val home = homeDir(ctx)
     val tmp = tmpDir(ctx)
-    val hostFiles = hostCacheDir(ctx)
-    val args = ArrayList<String>()
-    args.add(prootBin(ctx).absolutePath)
-    args.add("--link2symlink")
-    args.add("-0")
-    args.add("-r")
-    args.add(rootfs.absolutePath)
-    args.add("-b")
-    args.add("/dev")
-    args.add("-b")
-    args.add("/proc")
-    args.add("-b")
-    args.add("/sys")
-    args.add("-b")
-    args.add("${hostFiles.absolutePath}:${hostFiles.absolutePath}")
-    args.add("-b")
-    args.add("${tmp.absolutePath}:/tmp")
-    args.add("-w")
-    args.add(cwd.ifBlank { "/root" })
-    args.add("/usr/bin/env")
-    args.add("-i")
-    args.add("HOME=/root")
-    args.add("TERM=xterm-256color")
-    args.add("LANG=C.UTF-8")
-    args.add("TMPDIR=/tmp")
-    args.add("PATH=$DEFAULT_PATH")
-    for ((k, v) in guestEnv) {
-      if (k.isNotBlank()) args.add("$k=$v")
-    }
-    args.addAll(guestCommand)
-    return args
-  }
+    val certPem = File(prefix, "etc/tls/cert.pem").absolutePath
+    val opensslCnf = File(prefix, "etc/tls/openssl.cnf")
+    val sh = File(prefix, "bin/sh").absolutePath
 
-  fun configureProotHostEnv(ctx: Context, pb: ProcessBuilder) {
     val env = pb.environment()
-    env["LD_LIBRARY_PATH"] = libDir(ctx).absolutePath
-    env["PROOT_LOADER"] = loaderBin(ctx).absolutePath
-    env["PROOT_LOADER_32"] = loader32Bin(ctx).absolutePath
-    env["PROOT_TMP_DIR"] = tmpDir(ctx).absolutePath
-    env.remove("LD_PRELOAD")
-  }
-
-  fun ensureRootfsConfig(rootfs: File) {
-    val etc = File(rootfs, "etc").apply { mkdirs() }
-    File(etc, "resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
-    File(etc, "hosts").writeText("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n")
-    val tmp = File(rootfs, "tmp").apply { mkdirs() }
-    try {
-      Os.chmod(tmp.absolutePath, 0b1_111_111_111) // 01777
-    } catch (_: Exception) {
+    env.clear()
+    env["PREFIX"] = prefix.absolutePath
+    env["HOME"] = home.absolutePath
+    env["TMPDIR"] = tmp.absolutePath
+    env["TERM"] = "xterm-256color"
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    env["LD_LIBRARY_PATH"] = File(prefix, "lib").absolutePath
+    env["PATH"] = guestPath(ctx)
+    env["SHELL"] = sh
+    env["SSL_CERT_FILE"] = certPem
+    env["CURL_CA_BUNDLE"] = certPem
+    env["GIT_SSL_CAINFO"] = certPem
+    env["NODE_EXTRA_CA_CERTS"] = certPem
+    env["GIT_EXEC_PATH"] = File(prefix, "libexec/git-core").absolutePath
+    env["GIT_TEMPLATE_DIR"] = File(prefix, "share/git-core/templates").absolutePath
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["npm_config_prefix"] = prefix.absolutePath
+    env["npm_config_script_shell"] = sh
+    env["npm_config_cache"] = File(home, ".npm").absolutePath
+    env["npm_config_tmp"] = tmp.absolutePath
+    env["npm_config_cafile"] = certPem
+    if (opensslCnf.isFile) {
+      env["OPENSSL_CONF"] = opensslCnf.absolutePath
     }
-    File(rootfs, "root").mkdirs()
+    for ((k, v) in extraEnv) {
+      if (k.isNotBlank() && !k.uppercase().startsWith("CONNECTOME_")) {
+        env[k] = v
+      }
+    }
   }
 
-  fun downloadAndExtractUbuntu(ctx: Context, onLog: (String) -> Unit) {
-    val rootfs = rootfsDir(ctx)
-    if (isRootfsReady(ctx)) {
-      ensureRootfsConfig(rootfs)
+  fun downloadAndExtractBootstrap(ctx: Context, onLog: (String) -> Unit) {
+    val prefix = prefixDir(ctx)
+    val home = homeDir(ctx)
+    if (isBionicReady(ctx)) {
+      ensureRuntimeDirs(prefix, home)
       return
     }
-    if (rootfs.exists()) {
-      onLog("Очистка неполного rootfs...")
-      rootfs.deleteRecursively()
+    if (prefix.exists()) {
+      onLog("Очистка неполного Bionic-окружения...")
+      prefix.deleteRecursively()
     }
-    rootfs.mkdirs()
+    prefix.mkdirs()
+    home.mkdirs()
 
-    val tarball = File(tmpDir(ctx), "ubuntu-base-24.04-arm64.tar.gz")
-    onLog("Скачивание Ubuntu 24.04.5 ARM64 (~30 МБ)...")
-    val conn = (URL(UBUNTU_URL).openConnection() as HttpURLConnection).apply {
+    val zipFile = File(ctx.cacheDir, "termux-bootstrap-aarch64.zip")
+    onLog("Скачивание Termux Bionic bootstrap (ARM64, ~35 МБ)...")
+    val conn = (URL(BOOTSTRAP_URL).openConnection() as HttpURLConnection).apply {
       connectTimeout = 20_000
-      readTimeout = 60_000
+      readTimeout = 90_000
       instanceFollowRedirects = true
+      setRequestProperty("User-Agent", "connectome-bionic/0.2")
     }
     try {
       val code = conn.responseCode
       if (code !in 200..299) {
-        throw RuntimeException("HTTP $code при скачивании Ubuntu rootfs")
+        throw RuntimeException("HTTP $code при скачивании Termux bootstrap")
       }
       val total = conn.contentLengthLong
       val digest = MessageDigest.getInstance("SHA-256")
       var downloaded = 0L
       var lastPct = -10
       BufferedInputStream(conn.inputStream, 64 * 1024).use { input ->
-        FileOutputStream(tarball).use { output ->
+        FileOutputStream(zipFile).use { output ->
           val buf = ByteArray(64 * 1024)
           while (true) {
             val n = input.read(buf)
@@ -152,142 +141,118 @@ internal object LinuxRuntimePaths {
         }
       }
       val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-      if (!actualSha.equals(UBUNTU_SHA256, ignoreCase = true)) {
-        tarball.delete()
-        throw RuntimeException("Ошибка SHA-256 Ubuntu rootfs: $actualSha")
+      if (!actualSha.equals(BOOTSTRAP_SHA256, ignoreCase = true)) {
+        zipFile.delete()
+        throw RuntimeException("Ошибка SHA-256 Termux bootstrap: $actualSha")
       }
-      onLog("SHA-256 проверен. Распаковка rootfs...")
-      extractTarGz(tarball, rootfs)
-      ensureRootfsConfig(rootfs)
-      File(rootfs, ROOTFS_MARKER).writeText("ubuntu-24.04.5-arm64\n")
-      onLog("Ubuntu rootfs готов.")
+      onLog("SHA-256 проверен. Распаковка Bionic bootstrap...")
+      extractBootstrapZip(zipFile, prefix, home)
+      ensureRuntimeDirs(prefix, home)
+      val rewritten = rewriteTextPrefixes(
+        listOf(File(prefix, "bin"), File(prefix, "libexec"), File(prefix, "etc")),
+        prefix.absolutePath,
+        home.absolutePath,
+      )
+      onLog("Настроено путей/shebang в bootstrap: $rewritten")
+      File(prefix, BIONIC_MARKER).writeText("termux-bootstrap-2026.12.27-r1\n")
+      onLog("Termux Bionic bootstrap готов.")
     } finally {
       conn.disconnect()
-      tarball.delete()
+      zipFile.delete()
     }
   }
 
-  private fun extractTarGz(tarGz: File, destRoot: File) {
-    val rootCanonical = destRoot.canonicalPath
-    GZIPInputStream(BufferedInputStream(FileInputStream(tarGz), 64 * 1024)).use { gis ->
-      val header = ByteArray(512)
-      var longName: String? = null
-      var longLink: String? = null
-      var paxPath: String? = null
-      var paxLink: String? = null
-      val buf = ByteArray(64 * 1024)
+  private fun ensureRuntimeDirs(prefix: File, home: File) {
+    home.mkdirs()
+    val tmp = File(prefix, "tmp").apply { mkdirs() }
+    try {
+      Os.chmod(tmp.absolutePath, 0b1_111_111_111) // 01777
+    } catch (_: Exception) {
+    }
+    File(prefix, "bin").mkdirs()
+    File(prefix, "lib").mkdirs()
+  }
 
-      while (readFully(gis, header, 512) == 512) {
-        if (header.all { it == 0.toByte() }) break
-        val rawName = parseTarString(header, 0, 100)
-        val prefix = parseTarString(header, 345, 155)
-        val defaultName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
-        val size = parseTarOctal(header, 124, 12)
-        val mode = parseTarOctal(header, 100, 8).toInt() and 0x1FF
-        val typeFlag = header[156].toInt().toChar()
-        val defaultLink = parseTarString(header, 157, 100)
+  private fun extractBootstrapZip(zipFile: File, prefix: File, home: File) {
+    val rootCanonical = prefix.canonicalPath
+    val symlinks = ArrayList<Pair<String, String>>(128)
+    val buf = ByteArray(64 * 1024)
 
-        val name = paxPath ?: longName ?: defaultName
-        val linkName = paxLink ?: longLink ?: defaultLink
-
-        when (typeFlag) {
-          'L' -> {
-            longName = readEntryBytes(gis, size).toString(StandardCharsets.UTF_8).trimEnd('\u0000', '\n')
-            skipTarPadding(gis, size)
-            continue
+    ZipInputStream(BufferedInputStream(FileInputStream(zipFile), 64 * 1024)).use { zis ->
+      while (true) {
+        val entry = zis.nextEntry ?: break
+        val rawName = entry.name.removePrefix("./").trimStart('/')
+        if (rawName.isEmpty() || rawName.split('/').any { it == ".." }) {
+          zis.closeEntry()
+          continue
+        }
+        if (rawName == "SYMLINKS.txt") {
+          val reader = BufferedReader(InputStreamReader(zis, StandardCharsets.UTF_8))
+          while (true) {
+            val line = reader.readLine() ?: break
+            val parts = line.split('\u2190', limit = 2)
+            if (parts.size != 2) continue
+            val oldRaw = parts[0]
+            val linkRel = parts[1].removePrefix("./").trimStart('/')
+            if (linkRel.isEmpty() || linkRel.split('/').any { it == ".." }) continue
+            val oldMapped = rewriteSymlinkTarget(oldRaw, prefix.absolutePath, home.absolutePath)
+            symlinks.add(oldMapped to linkRel)
           }
-          'K' -> {
-            longLink = readEntryBytes(gis, size).toString(StandardCharsets.UTF_8).trimEnd('\u0000', '\n')
-            skipTarPadding(gis, size)
-            continue
-          }
-          'x', 'g' -> {
-            val paxText = readEntryBytes(gis, size).toString(StandardCharsets.UTF_8)
-            skipTarPadding(gis, size)
-            if (typeFlag == 'x') {
-              for (line in paxText.split('\n')) {
-                val sp = line.indexOf(' ')
-                if (sp <= 0) continue
-                val kv = line.substring(sp + 1)
-                val eq = kv.indexOf('=')
-                if (eq <= 0) continue
-                val k = kv.substring(0, eq)
-                val v = kv.substring(eq + 1)
-                if (k == "path") paxPath = v
-                if (k == "linkpath") paxLink = v
-              }
+          zis.closeEntry()
+          continue
+        }
+
+        val target = File(prefix, rawName)
+        if (!isInsideRoot(rootCanonical, target)) {
+          zis.closeEntry()
+          continue
+        }
+
+        if (entry.isDirectory) {
+          target.mkdirs()
+        } else {
+          target.parentFile?.mkdirs()
+          if (target.exists()) target.delete()
+          FileOutputStream(target).use { out ->
+            while (true) {
+              val n = zis.read(buf)
+              if (n <= 0) break
+              out.write(buf, 0, n)
             }
-            continue
           }
-        }
-
-        longName = null
-        longLink = null
-        paxPath = null
-        paxLink = null
-
-        val cleanName = name.removePrefix("./").trimStart('/')
-        if (cleanName.isEmpty() || cleanName == "." || cleanName.split('/').any { it == ".." }) {
-          skipTarDataAndPadding(gis, size)
-          continue
-        }
-
-        val targetFile = File(destRoot, cleanName)
-        if (!isInsideRoot(rootCanonical, targetFile)) {
-          skipTarDataAndPadding(gis, size)
-          continue
-        }
-
-        when (typeFlag) {
-          '5' -> {
-            targetFile.mkdirs()
-            if (mode != 0) try { Os.chmod(targetFile.absolutePath, mode) } catch (_: Exception) {}
-            skipTarDataAndPadding(gis, size)
-          }
-          '2' -> {
-            targetFile.parentFile?.mkdirs()
-            if (targetFile.exists()) targetFile.delete()
+          if (rawName.startsWith("bin/") ||
+            rawName.startsWith("libexec/") ||
+            rawName.startsWith("lib/apt/methods/") ||
+            rawName == "lib/apt/apt-helper"
+          ) {
             try {
-              Os.symlink(linkName, targetFile.absolutePath)
+              Os.chmod(target.absolutePath, 0b111_101_101) // 0755
             } catch (_: Exception) {
             }
-            skipTarDataAndPadding(gis, size)
-          }
-          '1' -> {
-            targetFile.parentFile?.mkdirs()
-            val cleanLink = linkName.removePrefix("./").trimStart('/')
-            val src = File(destRoot, cleanLink)
-            if (src.isFile && isInsideRoot(rootCanonical, src)) {
-              try {
-                if (targetFile.exists()) targetFile.delete()
-                Os.symlink(src.absolutePath, targetFile.absolutePath)
-              } catch (_: Exception) {
-                try { src.copyTo(targetFile, overwrite = true) } catch (_: Exception) {}
-              }
-            }
-            skipTarDataAndPadding(gis, size)
-          }
-          '0', '\u0000' -> {
-            targetFile.parentFile?.mkdirs()
-            if (targetFile.exists()) targetFile.delete()
-            FileOutputStream(targetFile).use { out ->
-              var remaining = size
-              while (remaining > 0) {
-                val want = minOf(remaining, buf.size.toLong()).toInt()
-                val n = gis.read(buf, 0, want)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-                remaining -= n
-              }
-            }
-            skipTarPadding(gis, size)
-            if (mode != 0) try { Os.chmod(targetFile.absolutePath, mode) } catch (_: Exception) {}
-          }
-          else -> {
-            skipTarDataAndPadding(gis, size)
           }
         }
+        zis.closeEntry()
       }
+    }
+
+    for ((oldPath, linkRel) in symlinks) {
+      val linkFile = File(prefix, linkRel)
+      if (!isInsideRoot(rootCanonical, linkFile)) continue
+      linkFile.parentFile?.mkdirs()
+      try {
+        if (linkFile.exists() || isSymlink(linkFile)) linkFile.delete()
+        Os.symlink(oldPath, linkFile.absolutePath)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun isSymlink(file: File): Boolean {
+    return try {
+      val st = Os.lstat(file.absolutePath)
+      (st.st_mode and 0xF000) == 0xA000
+    } catch (_: Exception) {
+      false
     }
   }
 
@@ -300,60 +265,153 @@ internal object LinuxRuntimePaths {
     }
   }
 
-  private fun readFully(input: InputStream, dest: ByteArray, len: Int): Int {
-    var total = 0
-    while (total < len) {
-      val n = input.read(dest, total, len - total)
-      if (n <= 0) break
-      total += n
-    }
-    return total
-  }
-
-  private fun readEntryBytes(input: InputStream, size: Long): ByteArray {
-    val len = size.coerceIn(0, 1024 * 1024).toInt()
-    val out = ByteArray(len)
-    readFully(input, out, len)
-    return out
-  }
-
-  private fun skipTarPadding(input: InputStream, size: Long) {
-    val rem = size % 512L
-    if (rem != 0L) {
-      skipExact(input, 512L - rem)
+  private fun rewriteSymlinkTarget(target: String, prefixStr: String, homeStr: String): String {
+    return when {
+      target.startsWith(TERMUX_PREFIX) -> prefixStr + target.removePrefix(TERMUX_PREFIX)
+      target.startsWith(TERMUX_HOME) -> homeStr + target.removePrefix(TERMUX_HOME)
+      else -> target
     }
   }
 
-  private fun skipTarDataAndPadding(input: InputStream, size: Long) {
-    if (size > 0L) skipExact(input, size)
-    skipTarPadding(input, size)
+  fun rewriteTextPrefixes(roots: List<File>, prefixStr: String, homeStr: String): Int {
+    var count = 0
+    val stack = ArrayDeque<File>()
+    for (r in roots) {
+      if (r.exists()) stack.addLast(r)
+    }
+    while (stack.isNotEmpty()) {
+      val f = stack.removeLast()
+      if (isSymlink(f)) {
+        try {
+          val target = Os.readlink(f.absolutePath)
+          val updated = rewriteSymlinkTarget(target, prefixStr, homeStr)
+          if (updated != target) {
+            f.delete()
+            Os.symlink(updated, f.absolutePath)
+            count++
+          }
+        } catch (_: Exception) {
+        }
+        continue
+      }
+      if (f.isDirectory) {
+        f.listFiles()?.forEach { stack.addLast(it) }
+        continue
+      }
+      if (!f.isFile || f.length() == 0L || f.length() > 2L * 1024 * 1024) continue
+      try {
+        val bytes = f.readBytes()
+        if (bytes.size >= 4 &&
+          bytes[0] == 0x7f.toByte() &&
+          bytes[1] == 'E'.code.toByte() &&
+          bytes[2] == 'L'.code.toByte() &&
+          bytes[3] == 'F'.code.toByte()
+        ) {
+          continue
+        }
+        val probe = minOf(bytes.size, 8192)
+        var hasNul = false
+        for (i in 0 until probe) {
+          if (bytes[i] == 0.toByte()) {
+            hasNul = true
+            break
+          }
+        }
+        if (hasNul) continue
+        val text = String(bytes, StandardCharsets.UTF_8)
+        var updated = text
+        if (updated.contains(TERMUX_PREFIX) || updated.contains(TERMUX_HOME)) {
+          updated = updated.replace(TERMUX_PREFIX, prefixStr).replace(TERMUX_HOME, homeStr)
+        }
+        updated = rewriteShebang(updated, prefixStr)
+        if (updated !== text && updated != text) {
+          f.writeText(updated, StandardCharsets.UTF_8)
+          count++
+        }
+      } catch (_: Exception) {
+      }
+    }
+    return count
   }
 
-  private fun skipExact(input: InputStream, count: Long) {
-    var left = count
-    val scratch = ByteArray(8192)
-    while (left > 0) {
-      val n = input.read(scratch, 0, minOf(left, scratch.size.toLong()).toInt())
-      if (n <= 0) break
-      left -= n
+  private fun rewriteShebang(text: String, prefixStr: String): String {
+    if (!text.startsWith("#!")) return text
+    val nl = text.indexOf('\n').let { if (it < 0) text.length else it }
+    val raw = text.substring(2, nl)
+    val cr = if (raw.endsWith("\r")) "\r" else ""
+    val trimmed = raw.trim().trimEnd('\r')
+    val replacement = when {
+      trimmed.startsWith("/usr/bin/env ") -> {
+        val tool = trimmed.removePrefix("/usr/bin/env ").trim()
+        if (tool in setOf("node", "sh", "bash", "python", "python3", "perl")) {
+          "#!$prefixStr/bin/$tool"
+        } else {
+          "#!$prefixStr/bin/env $tool"
+        }
+      }
+      trimmed.startsWith("$prefixStr/bin/env ") -> {
+        val tool = trimmed.removePrefix("$prefixStr/bin/env ").trim()
+        if (tool in setOf("node", "sh", "bash", "python", "python3", "perl")) {
+          "#!$prefixStr/bin/$tool"
+        } else {
+          return text
+        }
+      }
+      trimmed == "/bin/sh" || trimmed == "/usr/bin/sh" -> "#!$prefixStr/bin/sh"
+      trimmed == "/bin/bash" || trimmed == "/usr/bin/bash" -> "#!$prefixStr/bin/bash"
+      else -> return text
+    }
+    return replacement + cr + text.substring(nl)
+  }
+}
+
+internal object TerminalSessionBridge {
+  @Volatile private var activeActivity: WeakReference<LinuxTerminalActivity>? = null
+  @Volatile private var bootstrapInvoke: Invoke? = null
+  @Volatile private var execInvoke: Invoke? = null
+
+  fun attach(activity: LinuxTerminalActivity) {
+    activeActivity = WeakReference(activity)
+  }
+
+  fun detach(activity: LinuxTerminalActivity, exitCode: Int) {
+    if (activeActivity?.get() === activity) {
+      activeActivity = null
+    }
+    bootstrapInvoke?.let {
+      bootstrapInvoke = null
+      it.reject("Терминал закрыт")
+    }
+    execInvoke?.let {
+      execInvoke = null
+      it.resolve(JSObject().put("ok", exitCode == 0).put("exitCode", exitCode))
     }
   }
 
-  private fun parseTarString(header: ByteArray, offset: Int, len: Int): String {
-    var end = offset
-    val max = offset + len
-    while (end < max && header[end] != 0.toByte()) end++
-    return String(header, offset, end - offset, StandardCharsets.UTF_8)
+  fun current(): LinuxTerminalActivity? = activeActivity?.get()
+
+  fun setBootstrapInvoke(invoke: Invoke?) {
+    bootstrapInvoke = invoke
   }
 
-  private fun parseTarOctal(header: ByteArray, offset: Int, len: Int): Long {
-    val raw = parseTarString(header, offset, len).trim()
-    if (raw.isEmpty()) return 0L
-    return try {
-      raw.toLong(8)
-    } catch (_: Exception) {
-      0L
+  fun resolveBootstrap(ok: Boolean, error: String? = null) {
+    val inv = bootstrapInvoke ?: return
+    bootstrapInvoke = null
+    if (ok) {
+      inv.resolve(JSObject().put("ok", true))
+    } else {
+      inv.reject(error ?: "Ошибка bootstrap")
     }
+  }
+
+  fun setExecInvoke(invoke: Invoke?) {
+    execInvoke = invoke
+  }
+
+  fun resolveExec(ok: Boolean, exitCode: Int) {
+    val inv = execInvoke ?: return
+    execInvoke = null
+    inv.resolve(JSObject().put("ok", ok).put("exitCode", exitCode))
   }
 }
 
@@ -364,15 +422,12 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun getEnv(invoke: Invoke) {
     val obj = JSObject()
-      .put("prootBin", LinuxRuntimePaths.prootBin(activity).absolutePath)
-      .put("loaderBin", LinuxRuntimePaths.loaderBin(activity).absolutePath)
-      .put("loader32Bin", LinuxRuntimePaths.loader32Bin(activity).absolutePath)
-      .put("libDir", LinuxRuntimePaths.libDir(activity).absolutePath)
-      .put("tmpDir", LinuxRuntimePaths.tmpDir(activity).absolutePath)
-      .put("rootfsDir", LinuxRuntimePaths.rootfsDir(activity).absolutePath)
-      .put("hostCacheDir", LinuxRuntimePaths.hostCacheDir(activity).absolutePath)
-      .put("rootfsReady", LinuxRuntimePaths.isRootfsReady(activity))
-      .put("nodeReady", LinuxRuntimePaths.isNodeReady(activity))
+      .put("prefixDir", BionicRuntimePaths.prefixDir(activity).absolutePath)
+      .put("homeDir", BionicRuntimePaths.homeDir(activity).absolutePath)
+      .put("tmpDir", BionicRuntimePaths.tmpDir(activity).absolutePath)
+      .put("hostFilesDir", BionicRuntimePaths.hostFilesDir(activity).absolutePath)
+      .put("bionicReady", BionicRuntimePaths.isBionicReady(activity))
+      .put("nodeReady", BionicRuntimePaths.isNodeReady(activity))
     invoke.resolve(obj)
   }
 
@@ -397,10 +452,11 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun openTerminal(invoke: Invoke) {
     val args = invoke.getArgs()
-    val title = args.getString("title", "Linux (proot)").orEmpty()
+    val title = args.getString("title", "Bionic (Termux)").orEmpty()
     val command = args.getString("command", "").orEmpty()
-    val cwd = args.getString("cwd", "/root").orEmpty()
+    val cwd = args.getString("cwd", "").orEmpty()
     val bootstrapFirst = args.getBoolean("bootstrapFirst", false)
+    val waitForHost = args.getBoolean("waitForHost", false)
     val envJson = args.getJSObject("env")?.toString() ?: "{}"
 
     val intent = Intent(activity, LinuxTerminalActivity::class.java).apply {
@@ -409,6 +465,20 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
       putExtra(LinuxTerminalActivity.EXTRA_CWD, cwd)
       putExtra(LinuxTerminalActivity.EXTRA_ENV_JSON, envJson)
       putExtra(LinuxTerminalActivity.EXTRA_BOOTSTRAP_FIRST, bootstrapFirst)
+      putExtra(LinuxTerminalActivity.EXTRA_WAIT_FOR_HOST, waitForHost)
+    }
+
+    if (waitForHost) {
+      TerminalSessionBridge.setBootstrapInvoke(invoke)
+      activity.runOnUiThread {
+        try {
+          activity.startActivity(intent)
+        } catch (ex: Exception) {
+          TerminalSessionBridge.setBootstrapInvoke(null)
+          invoke.reject("Не удалось открыть терминал: ${ex.message}", ex)
+        }
+      }
+      return
     }
 
     activity.runOnUiThread {
@@ -420,6 +490,43 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  @Command
+  fun emitLog(invoke: Invoke) {
+    val line = invoke.getArgs().getString("line", "").orEmpty()
+    val status = invoke.getArgs().getString("status", null)
+    val term = TerminalSessionBridge.current()
+    if (term != null) {
+      if (line.isNotEmpty()) term.postLog(line)
+      if (!status.isNullOrEmpty()) term.postStatus(status)
+    }
+    invoke.resolve()
+  }
+
+  @Command
+  fun execInTerminal(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val command = args.getString("command", "").orEmpty()
+    val cwd = args.getString("cwd", "").orEmpty()
+    val envJson = args.getJSObject("env")?.toString() ?: "{}"
+    val term = TerminalSessionBridge.current()
+    if (term == null) {
+      invoke.reject("Терминал не открыт")
+      return
+    }
+    TerminalSessionBridge.setExecInvoke(invoke)
+    term.runHostedCommand(command, envJson, cwd)
+  }
+
+  @Command
+  fun failTerminal(invoke: Invoke) {
+    val error = invoke.getArgs().getString("error", "Ошибка").orEmpty()
+    val term = TerminalSessionBridge.current()
+    if (term != null) {
+      term.postError(error)
+    }
+    invoke.resolve()
+  }
+
   @ActivityCallback
   fun onTerminalClosed(invoke: Invoke, result: ActivityResult) {
     val exitCode = result.data?.getIntExtra(LinuxTerminalActivity.EXTRA_EXIT_CODE, -1) ?: -1
@@ -428,8 +535,8 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
       JSObject()
         .put("ok", ok)
         .put("exitCode", exitCode)
-        .put("rootfsReady", LinuxRuntimePaths.isRootfsReady(activity))
-        .put("nodeReady", LinuxRuntimePaths.isNodeReady(activity)),
+        .put("bionicReady", BionicRuntimePaths.isBionicReady(activity))
+        .put("nodeReady", BionicRuntimePaths.isNodeReady(activity)),
     )
   }
 }
