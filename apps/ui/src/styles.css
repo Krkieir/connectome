@@ -2657,12 +2657,20 @@ html, body, #root {
 .gem-stats-root {
   height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
   padding: 20px 24px 40px;
   display: flex;
   flex-direction: column;
   gap: 18px;
   color: var(--gem-sys-color--on-surface);
   background: var(--gem-sys-color--surface);
+}
+
+.gem-stats-root > * {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gem-stats-loading,
@@ -2690,6 +2698,8 @@ html, body, #root {
 
 .gem-stats-segmented {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   background: var(--gem-sys-color--surface-container);
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 10px;
@@ -2705,6 +2715,7 @@ html, body, #root {
   padding: 5px 10px;
   border-radius: 8px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.15s, color 0.15s;
 }
 
@@ -2733,25 +2744,34 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .gem-stats-kpi-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
   font-size: 12px;
   color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-stats-kpi-head svg {
+  flex-shrink: 0;
 }
 
 .gem-stats-kpi-value {
   font-size: 22px;
   font-weight: 600;
   color: var(--gem-sys-color--on-surface-strong);
+  overflow-wrap: anywhere;
 }
 
 .gem-stats-kpi-sub {
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-low);
+  overflow-wrap: anywhere;
 }
 
 .gem-stats-section-title {
@@ -2773,7 +2793,7 @@ html, body, #root {
 
 .gem-stats-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -2786,6 +2806,8 @@ html, body, #root {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .gem-stats-card-head {
@@ -2794,12 +2816,19 @@ html, body, #root {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+
+.gem-stats-card-head > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gem-stats-card-head h4 {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .gem-stats-muted {
@@ -2810,6 +2839,7 @@ html, body, #root {
 .gem-stats-controls-inline {
   display: flex;
   flex-wrap: wrap;
+  max-width: 100%;
   gap: 6px;
 }
 
@@ -2823,6 +2853,7 @@ html, body, #root {
 /* Heatmap */
 .gem-stats-heatmap-legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   font-size: 11px;
@@ -2832,6 +2863,7 @@ html, body, #root {
 .gem-stats-heatmap-wrap {
   display: flex;
   gap: 8px;
+  max-width: 100%;
   overflow-x: auto;
   padding-bottom: 4px;
 }
@@ -2840,6 +2872,7 @@ html, body, #root {
   display: grid;
   grid-template-rows: repeat(7, 12px);
   gap: 3px;
+  flex-shrink: 0;
   font-size: 10px;
   color: var(--gem-sys-color--on-surface-low);
   line-height: 12px;
@@ -2888,12 +2921,20 @@ html, body, #root {
 
 .gem-stats-day-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--gem-sys-color--surface-container);
   font-size: 12px;
+}
+
+.gem-stats-day-banner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Timeline Bar Chart */
@@ -2901,6 +2942,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gem-stats-bars {
@@ -2909,6 +2952,9 @@ html, body, #root {
   align-items: flex-end;
   gap: 4px;
   padding-top: 8px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 .gem-stats-bar-col {
@@ -2959,30 +3005,36 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 4px;
 }
 
 .gem-stats-rhythm-hours,
 .gem-stats-rhythm-row {
   display: grid;
-  grid-template-columns: 24px repeat(24, minmax(0, 1fr));
-  gap: 3px;
+  grid-template-columns: 22px repeat(24, minmax(10px, 1fr));
+  gap: 2px;
   align-items: center;
+  min-width: 100%;
 }
 
 .gem-rhythm-hr-lbl,
 .gem-rhythm-wd-lbl {
-  font-size: 10px;
+  font-size: 9px;
   color: var(--gem-sys-color--on-surface-low);
   text-align: center;
+  white-space: nowrap;
 }
 
 .gem-rhythm-wd-lbl {
   text-align: left;
+  font-size: 10px;
 }
 
 .gem-rhythm-cell {
   aspect-ratio: 1;
-  min-height: 12px;
+  min-height: 10px;
   border-radius: 3px;
   background: var(--gem-sys-color--surface-container-high);
 }
@@ -3027,7 +3079,7 @@ html, body, #root {
 
 .gem-stats-donut-legend {
   flex: 1;
-  min-width: 160px;
+  min-width: min(160px, 100%);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3037,6 +3089,8 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
   padding: 5px 8px;
   border-radius: 8px;
   border: 1px solid transparent;
@@ -3065,12 +3119,18 @@ html, body, #root {
 
 .gem-legend-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-transform: capitalize;
 }
 
 .gem-legend-val {
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-variant);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Horizontal Bars */
@@ -3088,6 +3148,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  width: 100%;
+  min-width: 0;
   border: none;
   background: transparent;
   padding: 0;
@@ -3111,9 +3173,11 @@ html, body, #root {
 
 .gem-hbar-meta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
   font-size: 12px;
 }
 
@@ -3121,6 +3185,8 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3129,6 +3195,7 @@ html, body, #root {
 .gem-hbar-val {
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-low);
+  max-width: 100%;
   white-space: nowrap;
 }
 
@@ -3157,6 +3224,8 @@ html, body, #root {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  max-width: 100%;
+  min-width: 0;
   font-size: 11px;
 }
 
@@ -3164,6 +3233,7 @@ html, body, #root {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   color: var(--gem-sys-color--on-surface-variant);
 }
 
@@ -3172,6 +3242,9 @@ html, body, #root {
   display: flex;
   align-items: flex-end;
   gap: 6px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 .gem-stacked-col {
@@ -3237,7 +3310,7 @@ html, body, #root {
 
 .gem-stats-mini-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
   gap: 10px;
   margin-top: 4px;
 }
@@ -3246,16 +3319,23 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   padding: 10px;
   border-radius: 10px;
   background: var(--gem-sys-color--surface-container);
 }
 
+.gem-mini-stat > svg {
+  flex-shrink: 0;
+}
+
 .gem-mini-stat div {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-low);
+  overflow-wrap: anywhere;
 }
 
 .gem-mini-stat strong {
@@ -3276,6 +3356,8 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 10px;
   border: none;
@@ -3293,6 +3375,7 @@ html, body, #root {
 
 .gem-top-rank {
   width: 24px;
+  flex-shrink: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--gem-sys-color--on-surface-low);
@@ -3300,6 +3383,7 @@ html, body, #root {
 
 .gem-top-title {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3309,19 +3393,32 @@ html, body, #root {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   background: var(--gem-sys-color--surface-container-high);
   color: var(--gem-sys-color--on-surface-variant);
+}
+
+.gem-top-chat-row .gem-top-badge {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .gem-top-metric {
   font-size: 12px;
   color: var(--gem-sys-color--on-surface-variant);
   white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .gem-stats-graph-summary {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: 8px;
 }
 
@@ -3330,13 +3427,23 @@ html, body, #root {
   border-radius: 10px;
   background: var(--gem-sys-color--surface-container);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
   font-size: 12px;
 }
 
 .gem-graph-pill span {
   color: var(--gem-sys-color--on-surface-low);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gem-graph-pill strong {
+  margin-left: auto;
+  overflow-wrap: anywhere;
 }
 
 .gem-stats-subhead {

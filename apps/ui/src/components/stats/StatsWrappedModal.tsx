@@ -235,7 +235,7 @@ export function StatsWrappedModal({
           <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", opacity: 0.75 }}>
             {cur.kicker}
           </div>
-          <div style={{ fontSize: 44, fontWeight: 700, letterSpacing: "-0.03em", lineHeight: 1.05 }}>
+          <div style={{ fontSize: "clamp(28px, 8vw, 44px)", fontWeight: 700, letterSpacing: "-0.03em", lineHeight: 1.05, overflowWrap: "anywhere" }}>
             {cur.big}
           </div>
           <div style={{ fontSize: 18, fontWeight: 600 }}>{cur.title}</div>

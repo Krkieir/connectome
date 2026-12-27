@@ -814,7 +814,7 @@ textarea:focus-visible {
 }
 
 .gem-stats-kpi-grid {
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
   gap: 0;
   border-block: 1px solid var(--gem-sys-color--outline-variant);
 }
@@ -966,18 +966,78 @@ button.gem-hm-cell:hover {
     --ct-below: 8px;
   }
 
+  .gem-stats-root {
+    padding: 4px 12px 32px;
+  }
+
   .gem-stats-kpi-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .gem-stats-kpi-card,
   .gem-stats-kpi-card + .gem-stats-kpi-card {
-    padding: 14px 4px;
+    padding: 12px 8px;
     border-left: none;
+  }
+
+  .gem-stats-kpi-value {
+    font-size: clamp(19px, 5.2vw, 24px);
+    white-space: normal;
   }
 
   .gem-stats-grid-2 {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gem-stats-card {
+    padding: 14px;
+  }
+
+  .gem-stats-bars {
+    gap: 2px;
+  }
+
+  .gem-stats-stacked-bars {
+    gap: 3px;
+  }
+
+  .gem-stats-bar-lbl {
+    font-size: 9px;
+  }
+
+  .gem-stats-donut-wrap {
+    justify-content: center;
+    gap: 14px;
+  }
+
+  .gem-stats-donut-legend {
+    min-width: 100%;
+  }
+
+  .gem-hbar-val {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .gem-top-chat-row,
+  .gem-hub-row {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 6px;
+  }
+
+  .gem-top-title {
+    flex: 1 1 120px;
+  }
+
+  .gem-top-chat-row .gem-top-badge {
+    max-width: 100%;
+  }
+
+  .gem-top-metric {
+    white-space: normal;
+    flex-shrink: 1;
+    overflow-wrap: anywhere;
   }
 }
 
