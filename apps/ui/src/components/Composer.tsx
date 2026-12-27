@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
-import { ModelMark } from "./ModelMark";
+import { ModelMark, shortModelLabel } from "./ModelMark";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
 import { useDictation } from "../utils/useDictation";
@@ -531,7 +531,13 @@ function ModelPill({
   const current = activeProviderGroup(options, groups);
   const cli = findCliAgent(options, cliView);
   const apiModel = modelOf(options.agent)?.model;
-  const label = cli ? options.cliModel || "По умолчанию" : apiModel || "Выбрать модель";
+  const fullLabel = cli ? options.cliModel || "По умолчанию" : apiModel || "Выбрать модель";
+  const label =
+    cli && !options.cliModel
+      ? "По умолчанию"
+      : !cli && !apiModel
+        ? "Выбрать модель"
+        : shortModelLabel(fullLabel, current?.label);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
 
   return (
@@ -580,7 +586,7 @@ function ModelPill({
                         size={14}
                       />
                       <span className="ct-menu-item-text">
-                        <span>{mName}</span>
+                        <span title={mName}>{shortModelLabel(mName, current?.label)}</span>
                       </span>
                       {active && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
                     </button>
@@ -629,7 +635,7 @@ function ModelPill({
                           size={14}
                         />
                         <span className="ct-menu-item-text">
-                          <span>{m}</span>
+                          <span title={m}>{shortModelLabel(m, cli.label)}</span>
                         </span>
                         {options.cliModel === m && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
                       </button>

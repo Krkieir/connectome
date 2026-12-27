@@ -34,6 +34,35 @@ function detectMark(model?: string | null, provider?: string | null, isCli = fal
   return isCli ? "cli" : "connectome";
 }
 
+export function shortModelLabel(model: string, provider?: string | null): string {
+  const trimmed = model.trim();
+  if (!trimmed) return model;
+
+  let name = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1).trim() : trimmed;
+
+  if (provider) {
+    const pEsc = provider.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (pEsc) {
+      const m = name.match(new RegExp(`^${pEsc}[\\s\\-_:]+(.+)$`, "i"));
+      if (m && m[1].trim().length >= 2) {
+        name = m[1].trim();
+      }
+    }
+  }
+
+  const stripped = name
+    .replace(
+      /^(?:gemini|gemma|google|claude|anthropic|openai|chatgpt|deepseek|perplexity|mistral|meta|llama|qwen|grok|xai|x-ai)[\s\-_:]+/i,
+      "",
+    )
+    .trim();
+  if (stripped && stripped.length >= 2) {
+    name = stripped;
+  }
+
+  return name || trimmed;
+}
+
 interface ModelMarkProps {
   model?: string | null;
   provider?: string | null;
