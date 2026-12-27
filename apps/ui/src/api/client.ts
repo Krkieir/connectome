@@ -2137,7 +2137,8 @@ export class HttpApiClient implements ApiClient {
       apk_name: null,
       apk_size_bytes: null,
       apk_sha256: null,
-      can_install_apk: false,
+      can_install: false,
+      install_kind: null,
       supported: false,
     };
   }

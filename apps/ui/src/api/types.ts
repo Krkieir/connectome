@@ -1676,7 +1676,8 @@ export interface AppUpdateInfo {
   apk_name: string | null;
   apk_size_bytes: number | null;
   apk_sha256: string | null;
-  can_install_apk: boolean;
+  can_install: boolean;
+  install_kind: "apk" | "windows_zip" | null;
   supported: boolean;
 }
 

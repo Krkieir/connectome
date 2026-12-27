@@ -1,11 +1,11 @@
-//! In-app GitHub release checker and Android APK self-updater.
+//! In-app GitHub release checker and self-updater (Android APK & Windows portable zip).
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "windows"))]
 use sha2::{Digest, Sha256};
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "windows"))]
 use tauri::{Emitter, Manager};
 use tauri::{AppHandle, Runtime};
 
@@ -15,7 +15,7 @@ const LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Krkieir/connectome/releases/latest";
 const RELEASES_URL: &str = "https://github.com/Krkieir/connectome/releases";
 const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/Krkieir/connectome/";
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "windows"))]
 const UPDATE_PROGRESS_EVENT: &str = "app-update-progress";
 
 #[cfg(target_os = "android")]
@@ -55,11 +55,12 @@ pub struct AppUpdateInfo {
     pub apk_name: Option<String>,
     pub apk_size_bytes: Option<u64>,
     pub apk_sha256: Option<String>,
-    pub can_install_apk: bool,
+    pub can_install: bool,
+    pub install_kind: Option<String>,
     pub supported: bool,
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "windows"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct AppUpdateProgress {
     pub downloaded_bytes: u64,
@@ -185,6 +186,42 @@ fn select_apk_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
     best
 }
 
+fn select_windows_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
+    let mut best: Option<&GhAsset> = None;
+    for asset in assets {
+        let lower = asset.name.to_ascii_lowercase();
+        if !lower.ends_with(".zip") {
+            continue;
+        }
+        let is_win = lower.contains("windows") || lower.contains("win64");
+        if !is_win {
+            continue;
+        }
+        if lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64") {
+            return Some(asset);
+        }
+        if best.is_none() {
+            best = Some(asset);
+        }
+    }
+    best
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_windows_bundle_dir(extracted_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if extracted_dir.join("connectome-desktop.exe").is_file() {
+        return Some(extracted_dir.to_path_buf());
+    }
+    let entries = std::fs::read_dir(extracted_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join("connectome-desktop.exe").is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 fn parse_sha256_text(text: &str) -> Option<String> {
     let token = text.split_whitespace().next()?.trim();
     if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -289,7 +326,8 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
             apk_name: None,
             apk_size_bytes: None,
             apk_sha256: None,
-            can_install_apk: is_android,
+            can_install: false,
+            install_kind: None,
             supported: true,
         });
     };
@@ -301,19 +339,26 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
     } else {
         rel.html_url.trim().to_string()
     };
-    let apk_asset = select_apk_asset(&rel.assets);
-    let mut apk_sha256 = apk_asset.and_then(extract_sha256_digest);
-    if apk_sha256.is_none()
-        && let Some(apk) = apk_asset
+    let (target_asset, install_kind) = if is_android {
+        (select_apk_asset(&rel.assets), Some("apk"))
+    } else if cfg!(target_os = "windows") {
+        (select_windows_asset(&rel.assets), Some("windows_zip"))
+    } else {
+        (None, None)
+    };
+    let can_install = target_asset.is_some() && install_kind.is_some();
+    let mut asset_sha256 = target_asset.and_then(extract_sha256_digest);
+    if asset_sha256.is_none()
+        && let Some(asset) = target_asset
     {
-        let sidecar_name = format!("{}.sha256", apk.name);
+        let sidecar_name = format!("{}.sha256", asset.name);
         if let Some(sidecar) = rel.assets.iter().find(|a| a.name == sidecar_name)
             && is_allowed_apk_url(&sidecar.browser_download_url)
             && let Ok(r) = client.get(&sidecar.browser_download_url).send().await
             && r.status().is_success()
             && let Ok(txt) = r.text().await
         {
-            apk_sha256 = parse_sha256_text(&txt);
+            asset_sha256 = parse_sha256_text(&txt);
         }
     }
 
@@ -324,13 +369,149 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
         is_prerelease: rel.prerelease,
         release_url,
         release_notes: rel.body.unwrap_or_default().trim().to_string(),
-        apk_url: apk_asset.map(|a| a.browser_download_url.clone()),
-        apk_name: apk_asset.map(|a| a.name.clone()),
-        apk_size_bytes: apk_asset.and_then(|a| a.size),
-        apk_sha256,
-        can_install_apk: is_android,
+        apk_url: target_asset.map(|a| a.browser_download_url.clone()),
+        apk_name: target_asset.map(|a| a.name.clone()),
+        apk_size_bytes: target_asset.and_then(|a| a.size),
+        apk_sha256: asset_sha256,
+        can_install,
+        install_kind: if can_install {
+            install_kind.map(str::to_string)
+        } else {
+            None
+        },
         supported: true,
     })
+}
+
+#[cfg(any(target_os = "android", target_os = "windows"))]
+async fn download_verified_asset(
+    app: &AppHandle,
+    url: &str,
+    expected_sha256: Option<String>,
+    dest_filename: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let trimmed_url = url.trim();
+    if !is_allowed_apk_url(trimmed_url) {
+        return Err("Недопустимый URL загрузки обновления".to_string());
+    }
+
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Не удалось получить папку кэша: {e}"))?;
+    let update_dir = cache_dir.join("update");
+    let _ = tokio::fs::remove_dir_all(&update_dir).await;
+    tokio::fs::create_dir_all(&update_dir)
+        .await
+        .map_err(|e| format!("Не удалось создать папку обновления: {e}"))?;
+
+    let part_path = update_dir.join(format!("{dest_filename}.part"));
+    let final_path = update_dir.join(dest_filename);
+
+    let client = http_client(300)?;
+    let mut resp = client
+        .get(trimmed_url)
+        .send()
+        .await
+        .map_err(|e| format!("Не удалось скачать обновление: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Ошибка загрузки обновления: HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let total = resp.content_length();
+    let mut file = tokio::fs::File::create(&part_path)
+        .await
+        .map_err(|e| format!("Не удалось создать файл обновления: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut downloaded: u64 = 0;
+    let mut last_percent: Option<u8> = None;
+    let mut last_emit_bytes: u64 = 0;
+
+    let _ = app.emit(
+        UPDATE_PROGRESS_EVENT,
+        AppUpdateProgress {
+            downloaded_bytes: 0,
+            total_bytes: total,
+            percent: total.map(|_| 0),
+        },
+    );
+
+    let write_result: Result<(), String> = async {
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Обрыв загрузки обновления: {e}"))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Ошибка записи файла обновления: {e}"))?;
+            hasher.update(&chunk);
+            downloaded += chunk.len() as u64;
+
+            let percent = total
+                .filter(|t| *t > 0)
+                .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
+            let should_emit = match (percent, last_percent) {
+                (Some(p), Some(lp)) => p != lp,
+                (Some(_), None) => true,
+                (None, _) => downloaded.saturating_sub(last_emit_bytes) >= 256 * 1024,
+            };
+            if should_emit {
+                last_percent = percent;
+                last_emit_bytes = downloaded;
+                let _ = app.emit(
+                    UPDATE_PROGRESS_EVENT,
+                    AppUpdateProgress {
+                        downloaded_bytes: downloaded,
+                        total_bytes: total,
+                        percent,
+                    },
+                );
+            }
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("Ошибка сброса буфера файла обновления: {e}"))?;
+        Ok(())
+    }
+    .await;
+
+    drop(file);
+    if let Err(err) = write_result {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(err);
+    }
+
+    let actual_hex = hex::encode(hasher.finalize());
+    if let Some(expected_raw) = expected_sha256 {
+        let expected = expected_raw.trim().to_ascii_lowercase();
+        if expected.len() == 64 && actual_hex != expected {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(format!(
+                "Контрольная сумма файла не совпала (ожидалось {expected}, получено {actual_hex})"
+            ));
+        }
+    }
+
+    tokio::fs::rename(&part_path, &final_path)
+        .await
+        .map_err(|e| format!("Не удалось сохранить файл обновления: {e}"))?;
+
+    let _ = app.emit(
+        UPDATE_PROGRESS_EVENT,
+        AppUpdateProgress {
+            downloaded_bytes: downloaded,
+            total_bytes: total.or(Some(downloaded)),
+            percent: Some(100),
+        },
+    );
+
+    Ok((update_dir, final_path))
 }
 
 #[tauri::command]
@@ -339,146 +520,168 @@ pub async fn download_and_install_update(
     apk_url: String,
     apk_sha256: Option<String>,
 ) -> Result<(), String> {
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = (app, apk_url, apk_sha256);
-        return Err("Установка APK напрямую доступна только на Android".to_string());
-    }
-
     #[cfg(target_os = "android")]
     {
-        use tokio::io::AsyncWriteExt;
-
-        let trimmed_url = apk_url.trim();
-        if !is_allowed_apk_url(trimmed_url) {
-            return Err("Недопустимый URL загрузки обновления".to_string());
-        }
-
-        let cache_dir = app
-            .path()
-            .app_cache_dir()
-            .map_err(|e| format!("Не удалось получить папку кэша: {e}"))?;
-        let update_dir = cache_dir.join("update");
-        let _ = tokio::fs::remove_dir_all(&update_dir).await;
-        tokio::fs::create_dir_all(&update_dir)
-            .await
-            .map_err(|e| format!("Не удалось создать папку обновления: {e}"))?;
-
-        let part_path = update_dir.join("connectome-update.apk.part");
-        let apk_path = update_dir.join("connectome-update.apk");
-
-        let client = http_client(300)?;
-        let mut resp = client
-            .get(trimmed_url)
-            .send()
-            .await
-            .map_err(|e| format!("Не удалось скачать обновление: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!(
-                "Ошибка загрузки APK: HTTP {}",
-                resp.status().as_u16()
-            ));
-        }
-
-        let total = resp.content_length();
-        let mut file = tokio::fs::File::create(&part_path)
-            .await
-            .map_err(|e| format!("Не удалось создать файл APK: {e}"))?;
-        let mut hasher = Sha256::new();
-        let mut downloaded: u64 = 0;
-        let mut last_percent: Option<u8> = None;
-        let mut last_emit_bytes: u64 = 0;
-
-        let _ = app.emit(
-            UPDATE_PROGRESS_EVENT,
-            AppUpdateProgress {
-                downloaded_bytes: 0,
-                total_bytes: total,
-                percent: total.map(|_| 0),
-            },
-        );
-
-        let write_result: Result<(), String> = async {
-            while let Some(chunk) = resp
-                .chunk()
-                .await
-                .map_err(|e| format!("Обрыв загрузки APK: {e}"))?
-            {
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| format!("Ошибка записи APK: {e}"))?;
-                hasher.update(&chunk);
-                downloaded += chunk.len() as u64;
-
-                let percent = total
-                    .filter(|t| *t > 0)
-                    .map(|t| ((downloaded.saturating_mul(100)) / t).min(100) as u8);
-                let should_emit = match (percent, last_percent) {
-                    (Some(p), Some(lp)) => p != lp,
-                    (Some(_), None) => true,
-                    (None, _) => downloaded.saturating_sub(last_emit_bytes) >= 256 * 1024,
-                };
-                if should_emit {
-                    last_percent = percent;
-                    last_emit_bytes = downloaded;
-                    let _ = app.emit(
-                        UPDATE_PROGRESS_EVENT,
-                        AppUpdateProgress {
-                            downloaded_bytes: downloaded,
-                            total_bytes: total,
-                            percent,
-                        },
-                    );
-                }
-            }
-            file.flush()
-                .await
-                .map_err(|e| format!("Ошибка сброса буфера APK: {e}"))?;
-            Ok(())
-        }
-        .await;
-
-        drop(file);
-        if let Err(err) = write_result {
-            let _ = tokio::fs::remove_file(&part_path).await;
-            return Err(err);
-        }
-
-        let actual_hex = hex::encode(hasher.finalize());
-        if let Some(expected_raw) = apk_sha256 {
-            let expected = expected_raw.trim().to_ascii_lowercase();
-            if expected.len() == 64 && actual_hex != expected {
-                let _ = tokio::fs::remove_file(&part_path).await;
-                return Err(format!(
-                    "Контрольная сумма APK не совпала (ожидалось {expected}, получено {actual_hex})"
-                ));
-            }
-        }
-
-        tokio::fs::rename(&part_path, &apk_path)
-            .await
-            .map_err(|e| format!("Не удалось сохранить APK: {e}"))?;
-
-        let _ = app.emit(
-            UPDATE_PROGRESS_EVENT,
-            AppUpdateProgress {
-                downloaded_bytes: downloaded,
-                total_bytes: total.or(Some(downloaded)),
-                percent: Some(100),
-            },
-        );
-
+        let (_update_dir, apk_path) =
+            download_verified_asset(&app, &apk_url, apk_sha256, "connectome-update.apk").await?;
         let state = app
             .try_state::<AppUpdateState<tauri::Wry>>()
             .ok_or_else(|| "Плагин обновлений не инициализирован".to_string())?;
-        state
+        return state
             .0
             .run_mobile_plugin_async::<()>(
                 "installApk",
                 serde_json::json!({ "path": apk_path.to_string_lossy() }),
             )
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("Не удалось определить путь к программе: {e}"))?;
+        let install_dir = current_exe
+            .parent()
+            .ok_or_else(|| "Не удалось определить папку установки".to_string())?
+            .to_path_buf();
+
+        // Fail fast before downloading if the install directory is read-only (e.g. Program Files).
+        let probe_path = install_dir.join(format!(".connectome-write-probe-{}", std::process::id()));
+        if let Err(err) = std::fs::write(&probe_path, b"ok") {
+            return Err(format!(
+                "Нет прав на запись в папку программы ({}): {err}. Откройте страницу релиза и обновите вручную.",
+                install_dir.display()
+            ));
+        }
+        let _ = std::fs::remove_file(&probe_path);
+
+        let (update_dir, zip_path) =
+            download_verified_asset(&app, &apk_url, apk_sha256, "connectome-windows-update.zip")
+                .await?;
+
+        let extracted_dir = update_dir.join("extracted");
+        let extract_script = update_dir.join("extract-update.ps1");
+        tokio::fs::write(
+            &extract_script,
+            "param([string]$ZipPath,[string]$DestDir)\n$ErrorActionPreference='Stop'\nExpand-Archive -LiteralPath $ZipPath -DestinationPath $DestDir -Force\n",
+        )
+        .await
+        .map_err(|e| format!("Не удалось подготовить скрипт распаковки: {e}"))?;
+
+        let zip_arg = zip_path.clone();
+        let ext_arg = extracted_dir.clone();
+        let extract_script_arg = extract_script.clone();
+        let bundle_dir = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+            let _ = std::fs::remove_dir_all(&ext_arg);
+            std::fs::create_dir_all(&ext_arg)
+                .map_err(|e| format!("Не удалось создать папку распаковки: {e}"))?;
+            let status = std::process::Command::new("powershell.exe")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&extract_script_arg)
+                .arg("-ZipPath")
+                .arg(&zip_arg)
+                .arg("-DestDir")
+                .arg(&ext_arg)
+                .status()
+                .map_err(|e| format!("Не удалось запустить PowerShell для распаковки: {e}"))?;
+            if !status.success() {
+                return Err("Не удалось распаковать архив обновления".to_string());
+            }
+            find_windows_bundle_dir(&ext_arg)
+                .ok_or_else(|| "В архиве обновления не найден connectome-desktop.exe".to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let script_path = update_dir.join("apply-update.ps1");
+        let script = r#"param(
+  [int]$OldPid,
+  [string]$SourceDir,
+  [string]$InstallDir,
+  [string]$TargetExe,
+  [string]$CleanupDir
+)
+$ErrorActionPreference = "Stop"
+try {
+  $proc = Get-Process -Id $OldPid -ErrorAction SilentlyContinue
+  if ($proc) {
+    $null = $proc.WaitForExit(30000)
+  }
+} catch {}
+Start-Sleep -Milliseconds 300
+$items = Get-ChildItem -LiteralPath $SourceDir -Force
+foreach ($item in $items) {
+  $dest = Join-Path $InstallDir $item.Name
+  for ($attempt = 1; $attempt -le 12; $attempt++) {
+    try {
+      Copy-Item -LiteralPath $item.FullName -Destination $dest -Recurse -Force
+      break
+    } catch {
+      if ($attempt -eq 12) { throw }
+      Start-Sleep -Milliseconds 400
+    }
+  }
+}
+if (Test-Path -LiteralPath $TargetExe) {
+  Start-Process -FilePath $TargetExe -WorkingDirectory $InstallDir
+}
+try {
+  Remove-Item -LiteralPath $CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
+} catch {}
+"#;
+        tokio::fs::write(&script_path, script)
+            .await
+            .map_err(|e| format!("Не удалось подготовить скрипт обновления: {e}"))?;
+
+        let target_exe = install_dir.join("connectome-desktop.exe");
+        let pid_str = std::process::id().to_string();
+        std::process::Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+            ])
+            .arg(&script_path)
+            .args(["-OldPid", &pid_str, "-SourceDir"])
+            .arg(&bundle_dir)
+            .arg("-InstallDir")
+            .arg(&install_dir)
+            .arg("-TargetExe")
+            .arg(&target_exe)
+            .arg("-CleanupDir")
+            .arg(&update_dir)
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить установщик обновления: {e}"))?;
+
+        let exit_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            exit_app.exit(0);
+        });
+
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    {
+        let _ = (app, apk_url, apk_sha256);
+        return Err("Автоустановка обновлений поддерживается только на Android и Windows".to_string());
     }
 }
 
@@ -562,6 +765,44 @@ mod tests {
             extract_sha256_digest(picked).as_deref(),
             Some("3df5ee78b07e0343bbe8e40681126e82b8f7fc6958d51974fa7a62c913f443c3")
         );
+    }
+
+    #[test]
+    fn picks_windows_x86_64_zip_asset() {
+        let assets = vec![
+            GhAsset {
+                name: "connectome-v0.2.0-windows-x86_64.zip.sha256".into(),
+                browser_download_url: "https://github.com/Krkieir/connectome/releases/download/v0.2.0/app.zip.sha256".into(),
+                size: Some(104),
+                digest: None,
+            },
+            GhAsset {
+                name: "connectome-v0.2.0-windows-x86_64.zip".into(),
+                browser_download_url: "https://github.com/Krkieir/connectome/releases/download/v0.2.0/app.zip".into(),
+                size: Some(25_368_472),
+                digest: Some("sha256:b5e9a3fb44760fe16cd956f16b5762e805f11b5b18c40469829c292386b84981".into()),
+            },
+        ];
+        let picked = select_windows_asset(&assets).expect("should pick windows zip");
+        assert_eq!(picked.name, "connectome-v0.2.0-windows-x86_64.zip");
+        assert_eq!(
+            extract_sha256_digest(picked).as_deref(),
+            Some("b5e9a3fb44760fe16cd956f16b5762e805f11b5b18c40469829c292386b84981")
+        );
+    }
+
+    #[test]
+    fn finds_windows_bundle_dir_flat_and_nested() {
+        let root = std::env::temp_dir().join(format!("connectome-upd-test-{}", std::process::id()));
+        let nested = root.join("connectome-v0.2.1-windows-x86_64");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&nested).expect("mkdir nested");
+        assert!(find_windows_bundle_dir(&root).is_none());
+        std::fs::write(nested.join("connectome-desktop.exe"), b"stub").expect("write stub");
+        assert_eq!(find_windows_bundle_dir(&root), Some(nested));
+        std::fs::write(root.join("connectome-desktop.exe"), b"stub").expect("write flat");
+        assert_eq!(find_windows_bundle_dir(&root), Some(root.clone()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

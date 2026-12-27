@@ -63,6 +63,7 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
   const [checking, setChecking] = useState(false);
   const [info, setInfo] = useState<AppUpdateInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [progress, setProgress] = useState<AppUpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -113,6 +114,9 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
     setProgress(null);
     try {
       await client.downloadAndInstallUpdate(info.apk_url, info.apk_sha256);
+      if (info.install_kind === "windows_zip") {
+        setApplying(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -192,16 +196,28 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
             </div>
           )}
 
+          {applying && (
+            <div className="status-banner">
+              Применение обновления и перезапуск приложения…
+            </div>
+          )}
+
           <div className="ct-update-actions">
-            {info.can_install_apk && info.apk_url && (
+            {info.can_install && info.apk_url && (
               <button
                 type="button"
                 className="btn-primary"
                 onClick={() => void install()}
-                disabled={downloading}
+                disabled={downloading || applying}
               >
                 <Download size={15} />
-                <span>{downloading ? "Загрузка…" : "Скачать и установить"}</span>
+                <span>
+                  {downloading
+                    ? "Загрузка…"
+                    : info.install_kind === "windows_zip"
+                      ? "Скачать и обновить"
+                      : "Скачать и установить"}
+                </span>
               </button>
             )}
             <button type="button" className="btn-secondary" onClick={openRelease}>
@@ -226,6 +242,7 @@ export function AppUpdatePrompt({
 }) {
   const [info, setInfo] = useState<AppUpdateInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [progress, setProgress] = useState<AppUpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -278,13 +295,17 @@ export function AppUpdatePrompt({
   };
 
   const downloadOrOpen = async () => {
-    if (info.can_install_apk && info.apk_url) {
+    if (info.can_install && info.apk_url) {
       setError(null);
       setDownloading(true);
       setProgress(null);
       try {
         await client.downloadAndInstallUpdate(info.apk_url, info.apk_sha256);
-        setInfo(null);
+        if (info.install_kind === "windows_zip") {
+          setApplying(true);
+        } else {
+          setInfo(null);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -322,9 +343,11 @@ export function AppUpdatePrompt({
         </div>
 
         <p className="gem-modal-text">
-          {downloading
-            ? formatProgressText(progress, info.apk_size_bytes)
-            : `Вышла версия ${info.latest_version ?? ""}${info.is_prerelease ? " (пререлиз)" : ""}. Установлена ${info.current_version}.${info.apk_size_bytes ? ` Размер APK: ${formatMb(info.apk_size_bytes)}.` : ""}`}
+          {applying
+            ? "Применение обновления и перезапуск приложения…"
+            : downloading
+              ? formatProgressText(progress, info.apk_size_bytes)
+              : `Вышла версия ${info.latest_version ?? ""}${info.is_prerelease ? " (пререлиз)" : ""}. Установлена ${info.current_version}.${info.apk_size_bytes ? ` Размер: ${formatMb(info.apk_size_bytes)}.` : ""}`}
         </p>
 
         {downloading && (
@@ -361,12 +384,20 @@ export function AppUpdatePrompt({
             type="button"
             className="btn-primary"
             onClick={() => void downloadOrOpen()}
-            disabled={downloading}
+            disabled={downloading || applying}
           >
-            {info.can_install_apk && info.apk_url ? (
+            {info.can_install && info.apk_url ? (
               <>
                 <Download size={15} />
-                <span>{downloading ? "Загрузка…" : "Скачать"}</span>
+                <span>
+                  {applying
+                    ? "Перезапуск…"
+                    : downloading
+                      ? "Загрузка…"
+                      : info.install_kind === "windows_zip"
+                        ? "Обновить"
+                        : "Скачать"}
+                </span>
               </>
             ) : (
               <>
