@@ -1,6 +1,12 @@
 <div align="center">
 
-<img src="./apps/ui/public/connectome-mark.png" alt="Connectome logo" width="124" height="124" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/logo-light.png" />
+    <img src="./docs/logo-dark.png" alt="Connectome logo" width="120" height="120" />
+  </picture>
+</p>
 
 # Connectome
 
