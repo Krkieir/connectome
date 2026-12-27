@@ -260,33 +260,45 @@ pub async fn get_chat(
     chat_id: String,
     state: State<'_, AppState>,
 ) -> Result<GetChatResponse, String> {
-    let rt = state.runtime.read().await;
-    let store = rt
-        .store
-        .as_ref()
-        .ok_or_else(|| "Папка архива не выбрана".to_string())?;
-
-    let chat_path = store
-        .resolve_safe(&format!("chats/{chat_id}.json"))
-        .map_err(|e| e.to_string())?;
-    let chat_bytes = fs::read(&chat_path).map_err(|e| e.to_string())?;
-    let chat: ChatDocument = serde_json::from_slice(&chat_bytes).map_err(|e| e.to_string())?;
-
-    let ann_path = store
-        .resolve_safe(&format!("annotations/{chat_id}.json"))
-        .map_err(|e| e.to_string())?;
-    let annotation = if ann_path.exists() {
-        let ann_bytes = fs::read(&ann_path).map_err(|e| e.to_string())?;
-        Some(serde_json::from_slice::<ChatAnnotation>(&ann_bytes).map_err(|e| e.to_string())?)
-    } else {
-        None
+    let store = {
+        let rt = state.runtime.read().await;
+        rt.store
+            .clone()
+            .ok_or_else(|| "Папка архива не выбрана".to_string())?
     };
 
+    let (chat, annotation) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let chat_path = store
+            .resolve_safe(&format!("chats/{chat_id}.json"))
+            .map_err(|e| e.to_string())?;
+        let chat_bytes = fs::read(&chat_path).map_err(|e| e.to_string())?;
+        let chat: ChatDocument = serde_json::from_slice(&chat_bytes).map_err(|e| e.to_string())?;
+
+        let ann_path = store
+            .resolve_safe(&format!("annotations/{chat_id}.json"))
+            .map_err(|e| e.to_string())?;
+        let annotation = match fs::read(&ann_path) {
+            Ok(ann_bytes) => {
+                Some(serde_json::from_slice::<ChatAnnotation>(&ann_bytes).map_err(|e| e.to_string())?)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err.to_string()),
+        };
+
+        Ok((chat, annotation))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
     let mut widget_urls = HashMap::new();
-    if let Some(server) = &rt.widget_server {
-        for node in chat.nodes.values() {
-            for w in &node.widgets {
-                widget_urls.insert(w.sha256.clone(), server.widget_url(&w.sha256));
+    let has_widgets = chat.nodes.values().any(|n| !n.widgets.is_empty());
+    if has_widgets {
+        let rt = state.runtime.read().await;
+        if let Some(server) = &rt.widget_server {
+            for node in chat.nodes.values() {
+                for w in &node.widgets {
+                    widget_urls.insert(w.sha256.clone(), server.widget_url(&w.sha256));
+                }
             }
         }
     }

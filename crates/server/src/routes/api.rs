@@ -279,37 +279,46 @@ pub async fn get_chat(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
 ) -> ApiResult<GetChatResponse> {
-    let rt = state.runtime.read().await;
-    let store = rt
-        .store
-        .as_ref()
-        .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Archive directory not configured"))?;
-
-    let chat_path = store
-        .resolve_safe(&format!("chats/{chat_id}.json"))
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
-    if !chat_path.exists() {
-        return Err(api_err(StatusCode::NOT_FOUND, format!("Chat '{chat_id}' not found")));
-    }
-
-    let chat_bytes = fs::read(&chat_path)
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let chat: ChatDocument = serde_json::from_slice(&chat_bytes)
-        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    let ann_path = store
-        .resolve_safe(&format!("annotations/{chat_id}.json"))
-        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
-    let annotation = if ann_path.exists() {
-        let ann_bytes = fs::read(&ann_path)
-            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-        Some(
-            serde_json::from_slice::<ChatAnnotation>(&ann_bytes)
-                .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
-        )
-    } else {
-        None
+    let store = {
+        let rt = state.runtime.read().await;
+        rt.store
+            .clone()
+            .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Archive directory not configured"))?
     };
+
+    let (chat, annotation) = tokio::task::spawn_blocking(move || -> Result<_, _> {
+        let chat_path = store
+            .resolve_safe(&format!("chats/{chat_id}.json"))
+            .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+        let chat_bytes = match fs::read(&chat_path) {
+            Ok(b) => b,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(api_err(
+                    StatusCode::NOT_FOUND,
+                    format!("Chat '{chat_id}' not found"),
+                ));
+            }
+            Err(err) => return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
+        };
+        let chat: ChatDocument = serde_json::from_slice(&chat_bytes)
+            .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+        let ann_path = store
+            .resolve_safe(&format!("annotations/{chat_id}.json"))
+            .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+        let annotation = match fs::read(&ann_path) {
+            Ok(ann_bytes) => Some(
+                serde_json::from_slice::<ChatAnnotation>(&ann_bytes)
+                    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?,
+            ),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
+        };
+
+        Ok((chat, annotation))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
 
     let token_qs = state
         .auth_token
