@@ -250,3 +250,11 @@
     flex-shrink: 0;
   }
 }
+
+@media (max-width: 900px), (pointer: coarse) {
+  .ct-brain-label {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--gem-sys-color--surface-container-high);
+  }
+}

@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef } from "react";
+import { isMobileViewport } from "../utils/mobile";
 import { TONES, type ThemeMode } from "../utils/palette";
-import { getProviderLabel, getProviderTone } from "../utils/providers";
+import { getProviderLabel, getProviderToneIndex } from "../utils/providers";
 
 export interface BrainFieldChat {
   chat_id: string;
@@ -23,6 +24,8 @@ export interface BrainFieldProps {
   isSyncing?: boolean;
   /** Останавливает цикл отрисовки, когда главная скрыта под меню или окном */
   paused?: boolean;
+  /** Откладывает сборку сцены и вступление до первой загрузки чатов */
+  waiting?: boolean;
   /** Подсвечивает один чат или область тега */
   highlight?: BrainHighlight | null;
   onSelectChat?: (chatId: string) => void;
@@ -31,7 +34,6 @@ export interface BrainFieldProps {
 /** Больше узлов не помогает читаемости, но заметно дороже в отрисовке */
 const MAX_CHATS = 600;
 const TISSUE_POINTS = 620;
-const LINKS_PER_POINT = 3;
 const MAX_LINK = 0.34;
 const MAX_LINK_SQ = MAX_LINK * MAX_LINK;
 export const DEPTH_BUCKETS = 5;
@@ -100,14 +102,30 @@ export function buildScene(chats: BrainFieldChat[]): Scene {
   const from = new Float32Array(count * 3);
   const chatOf = new Int16Array(count).fill(-1);
 
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+
   for (let i = 0; i < count; i++) {
     const p = samplePoint(rng);
     const d = randomDirection(rng);
     const spread = 1.8 + rng() * 1.6;
-    for (let k = 0; k < 3; k++) {
-      pos[i * 3 + k] = p[k];
-      from[i * 3 + k] = d[k] * spread;
-    }
+    const base = i * 3;
+    pos[base] = p[0];
+    pos[base + 1] = p[1];
+    pos[base + 2] = p[2];
+    from[base] = d[0] * spread;
+    from[base + 1] = d[1] * spread;
+    from[base + 2] = d[2] * spread;
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1];
+    if (p[1] > maxY) maxY = p[1];
+    if (p[2] < minZ) minZ = p[2];
+    if (p[2] > maxZ) maxZ = p[2];
   }
 
   // Чаты с общим тегом занимают соседние точки, поэтому тема становится областью
@@ -120,61 +138,191 @@ export function buildScene(chats: BrainFieldChat[]): Scene {
   });
   const groups = Array.from(byTag.entries()).sort((a, b) => b[1].length - a[1].length);
   const taken = new Uint8Array(count);
+  const free = Array.from({ length: count }, (_, i) => i);
+  const distArr = new Float32Array(count);
+  const topIdx: number[] = [];
+  const topDist: number[] = [];
+
   groups.forEach(([tag, members], g) => {
-    const order: number[] = [];
-    for (let i = 0; i < count; i++) {
-      if (!taken[i]) order.push(i);
-    }
-    if (tag !== "") {
+    const totalFree = free.length;
+    const need = Math.min(totalFree, members.length * 2);
+    let order: number[];
+
+    if (tag === "") {
+      order = free;
+    } else {
       const y = 1 - (2 * (g + 0.5)) / groups.length;
       const phi = g * 2.39996;
       const s = Math.sqrt(1 - y * y);
       const ax = Math.cos(phi) * s * 0.7;
       const ay = y * 0.6 + 0.05;
       const az = Math.sin(phi) * s;
-      const dist = (i: number) =>
-        (pos[i * 3] - ax) ** 2 + (pos[i * 3 + 1] - ay) ** 2 + (pos[i * 3 + 2] - az) ** 2;
-      order.sort((a, b) => dist(a) - dist(b));
+
+      if (need <= 24 && totalFree > 64) {
+        // Для маленьких групп не сортируем весь массив точек, а держим только need ближайших
+        topIdx.length = 0;
+        topDist.length = 0;
+        for (let f = 0; f < totalFree; f++) {
+          const i = free[f];
+          const base = i * 3;
+          const dx = pos[base] - ax;
+          const dy = pos[base + 1] - ay;
+          const dz = pos[base + 2] - az;
+          const d = dx * dx + dy * dy + dz * dz;
+          let len = topDist.length;
+          if (len === need && d >= topDist[len - 1]) continue;
+          if (len < need) {
+            topIdx.push(i);
+            topDist.push(d);
+            len++;
+          } else {
+            topIdx[len - 1] = i;
+            topDist[len - 1] = d;
+          }
+          let k = len - 1;
+          while (k > 0 && topDist[k] < topDist[k - 1]) {
+            const td = topDist[k];
+            topDist[k] = topDist[k - 1];
+            topDist[k - 1] = td;
+            const ti = topIdx[k];
+            topIdx[k] = topIdx[k - 1];
+            topIdx[k - 1] = ti;
+            k--;
+          }
+        }
+        order = topIdx;
+      } else {
+        order = free.slice();
+        for (let f = 0; f < totalFree; f++) {
+          const i = order[f];
+          const base = i * 3;
+          const dx = pos[base] - ax;
+          const dy = pos[base + 1] - ay;
+          const dz = pos[base + 2] - az;
+          distArr[i] = dx * dx + dy * dy + dz * dz;
+        }
+        order.sort((a, b) => distArr[a] - distArr[b] || a - b);
+      }
     }
+
     members.forEach((chatIndex, m) => {
       // Через одну точку: между чатами остаётся ткань, область не слипается
-      const slot = order[Math.min(m * 2, order.length - 1 - (members.length - 1 - m))];
+      const slot = order[Math.min(m * 2, totalFree - 1 - (members.length - 1 - m))];
       taken[slot] = 1;
       chatOf[slot] = chatIndex;
     });
+
+    let write = 0;
+    for (let f = 0; f < totalFree; f++) {
+      const i = free[f];
+      if (!taken[i]) free[write++] = i;
+    }
+    free.length = write;
   });
+
+  // Пространственная сетка с шагом MAX_LINK: ищем только в 27 соседних ячейках
+  const invCell = 1 / (MAX_LINK + 1e-6);
+  const nx = Math.max(1, Math.floor((maxX - minX) * invCell) + 1);
+  const ny = Math.max(1, Math.floor((maxY - minY) * invCell) + 1);
+  const nz = Math.max(1, Math.floor((maxZ - minZ) * invCell) + 1);
+  const cellHead = new Int32Array(nx * ny * nz).fill(-1);
+  const cellNext = new Int32Array(count);
+  const cellX = new Int16Array(count);
+  const cellY = new Int16Array(count);
+  const cellZ = new Int16Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const base = i * 3;
+    const cx = Math.floor((pos[base] - minX) * invCell);
+    const cy = Math.floor((pos[base + 1] - minY) * invCell);
+    const cz = Math.floor((pos[base + 2] - minZ) * invCell);
+    cellX[i] = cx;
+    cellY[i] = cy;
+    cellZ[i] = cz;
+    const c = (cz * ny + cy) * nx + cx;
+    cellNext[i] = cellHead[c];
+    cellHead[c] = i;
+  }
 
   const adjacency: number[][] = Array.from({ length: count }, () => []);
   const links: number[] = [];
   for (let i = 0; i < count; i++) {
-    const ix = pos[i * 3];
-    const iy = pos[i * 3 + 1];
-    const iz = pos[i * 3 + 2];
-    const near: { j: number; d: number }[] = [];
-    for (let j = 0; j < count; j++) {
-      if (j === i) continue;
-      const dx = ix - pos[j * 3];
-      const dy = iy - pos[j * 3 + 1];
-      const dz = iz - pos[j * 3 + 2];
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < MAX_LINK_SQ) near.push({ j, d: dSq });
+    const base = i * 3;
+    const ix = pos[base];
+    const iy = pos[base + 1];
+    const iz = pos[base + 2];
+    const cx = cellX[i];
+    const cy = cellY[i];
+    const cz = cellZ[i];
+    const x0 = cx > 0 ? cx - 1 : 0;
+    const x1 = cx + 1 < nx ? cx + 1 : nx - 1;
+    const y0 = cy > 0 ? cy - 1 : 0;
+    const y1 = cy + 1 < ny ? cy + 1 : ny - 1;
+    const z0 = cz > 0 ? cz - 1 : 0;
+    const z1 = cz + 1 < nz ? cz + 1 : nz - 1;
+
+    let j0 = -1;
+    let j1 = -1;
+    let j2 = -1;
+    let d0 = MAX_LINK_SQ;
+    let d1 = MAX_LINK_SQ;
+    let d2 = MAX_LINK_SQ;
+
+    for (let z = z0; z <= z1; z++) {
+      const zOff = z * ny;
+      for (let y = y0; y <= y1; y++) {
+        const yOff = (zOff + y) * nx;
+        for (let x = x0; x <= x1; x++) {
+          for (let j = cellHead[yOff + x]; j !== -1; j = cellNext[j]) {
+            if (j === i) continue;
+            const jb = j * 3;
+            const dx = ix - pos[jb];
+            const dy = iy - pos[jb + 1];
+            const dz = iz - pos[jb + 2];
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq >= MAX_LINK_SQ || (j2 !== -1 && (dSq > d2 || (dSq === d2 && j > j2)))) continue;
+            if (j0 === -1 || dSq < d0 || (dSq === d0 && j < j0)) {
+              j2 = j1;
+              d2 = d1;
+              j1 = j0;
+              d1 = d0;
+              j0 = j;
+              d0 = dSq;
+            } else if (j1 === -1 || dSq < d1 || (dSq === d1 && j < j1)) {
+              j2 = j1;
+              d2 = d1;
+              j1 = j;
+              d1 = dSq;
+            } else {
+              j2 = j;
+              d2 = dSq;
+            }
+          }
+        }
+      }
     }
-    near.sort((a, b) => a.d - b.d);
-    const limit = Math.min(LINKS_PER_POINT, near.length);
-    for (let n = 0; n < limit; n++) {
-      const j = near[n].j;
-      if (adjacency[i].includes(j)) continue;
-      adjacency[i].push(j);
-      adjacency[j].push(i);
-      links.push(i, j);
+
+    if (j0 !== -1 && !adjacency[i].includes(j0)) {
+      adjacency[i].push(j0);
+      adjacency[j0].push(i);
+      links.push(i, j0);
+    }
+    if (j1 !== -1 && !adjacency[i].includes(j1)) {
+      adjacency[i].push(j1);
+      adjacency[j1].push(i);
+      links.push(i, j1);
+    }
+    if (j2 !== -1 && !adjacency[i].includes(j2)) {
+      adjacency[i].push(j2);
+      adjacency[j2].push(i);
+      links.push(i, j2);
     }
   }
 
   return { count, pos, from, links: Uint16Array.from(links), adjacency, chatOf };
 }
 
-function createGlowSprite(color: string): HTMLCanvasElement {
-  const size = 64;
+function createGlowSprite(color: string, size: number): HTMLCanvasElement {
   const sprite = document.createElement("canvas");
   sprite.width = size;
   sprite.height = size;
@@ -195,6 +343,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
   theme,
   isSyncing = false,
   paused = false,
+  waiting = false,
   highlight = null,
   onSelectChat,
 }) => {
@@ -202,42 +351,71 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
   const labelRef = useRef<HTMLDivElement | null>(null);
   const yawRef = useRef(-1.05);
   const introDoneRef = useRef(false);
+  const introStartRef = useRef<number | null>(null);
+  const spriteCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const startLoopRef = useRef<(() => void) | null>(null);
 
   const visible = useMemo(() => chats.slice(0, MAX_CHATS), [chats]);
-  const scene = useMemo(() => buildScene(visible), [visible]);
+  const scene = useMemo(() => (waiting ? null : buildScene(visible)), [waiting, visible]);
 
   // Кадр читает свежие значения из ref, чтобы не пересоздавать цикл отрисовки
   const live = useRef({ isSyncing, paused, highlight, onSelectChat });
   live.current = { isSyncing, paused, highlight, onSelectChat };
 
   useEffect(() => {
+    if (!paused) startLoopRef.current?.();
+  }, [paused]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const label = labelRef.current;
     const ctx = canvas?.getContext("2d");
-    if (!canvas || !label || !ctx) return;
+    if (!canvas || !label || !ctx || !scene) return;
 
+    const mobile = isMobileViewport();
+    const maxDpr = mobile ? 1.5 : 2;
+    const spriteSize = mobile ? 32 : 64;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const isDark = theme === "dark";
     const tones = TONES[theme];
+    const toneCount = tones.length;
     const linkColor = isDark ? "176, 178, 182" : "34, 35, 37";
     const { count, pos, from, links, adjacency, chatOf } = scene;
-    const chatNodes = Array.from({ length: count }, (_, i) => i).filter((i) => chatOf[i] >= 0);
 
-    const sprites = new Map<string, HTMLCanvasElement>();
     const spriteFor = (color: string) => {
-      let sprite = sprites.get(color);
+      const key = `${spriteSize}:${color}`;
+      let sprite = spriteCacheRef.current.get(key);
       if (!sprite) {
-        sprite = createGlowSprite(color);
-        sprites.set(color, sprite);
+        sprite = createGlowSprite(color, spriteSize);
+        spriteCacheRef.current.set(key, sprite);
       }
       return sprite;
     };
+    const toneSprites = tones.map(spriteFor);
+
+    const chatNodes: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (chatOf[i] >= 0) chatNodes.push(i);
+    }
+    const chatCount = chatNodes.length;
+    const chatNodeIdx = Int32Array.from(chatNodes);
+    const chatToneIdx = new Uint8Array(chatCount);
+    const chatBaseRadius = new Float32Array(chatCount);
+    const chatRadius = new Float32Array(chatCount);
+    const chatGlow = new Float32Array(chatCount);
+    const chatAlpha = new Float32Array(chatCount);
+    const litMask = new Uint8Array(chatCount);
+    for (let ci = 0; ci < chatCount; ci++) {
+      const chat = visible[chatOf[chatNodeIdx[ci]]];
+      chatToneIdx[ci] = getProviderToneIndex(chat.provider);
+      chatBaseRadius[ci] = 1.5 + Math.min(3, Math.sqrt(chat.message_count) * 0.55);
+    }
 
     let width = 0;
     let height = 0;
     let raf = 0;
     let last = performance.now();
-    const started = last;
+    if (introStartRef.current === null) introStartRef.current = last;
     let pitch = 0.16;
     let spin = 0;
     let hovered = -1;
@@ -246,6 +424,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     let scrubbing = false;
     let longPressTimer: number | null = null;
     let pressStart: { x: number; y: number } | null = null;
+    let lastHighlight: BrainHighlight | null | undefined = undefined;
+    let hasHighlight = false;
 
     const clearLongPress = () => {
       if (longPressTimer !== null) {
@@ -261,20 +441,44 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     const flare = new Float32Array(count);
     const linkBuckets: number[][] = Array.from({ length: DEPTH_BUCKETS }, () => []);
     const nodeBuckets: number[][] = Array.from({ length: DEPTH_BUCKETS }, () => []);
+    const chatGlowBuckets: number[][] = Array.from({ length: toneCount }, () => []);
+    const chatDotBuckets: number[][] = Array.from({ length: DEPTH_BUCKETS * toneCount }, () => []);
+    const activeChats: number[] = [];
+    const pulseToneBuckets: number[][] = [[], [], []];
 
     const rng = createRng(99);
     const pulses = Array.from({ length: PULSE_COUNT }, (_, i) => {
       const a = Math.floor(rng() * count);
-      return { a, b: adjacency[a][0] ?? a, t: rng(), speed: 0.9 + rng() * 1.5, color: tones[i % 3] };
+      const toneIdx = i % 3;
+      return {
+        a,
+        b: adjacency[a][0] ?? a,
+        t: rng(),
+        speed: 0.9 + rng() * 1.5,
+        toneIdx,
+        color: tones[toneIdx],
+      };
     });
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = rect.width;
-      height = rect.height;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const nextWidth = rect.width;
+      const nextHeight = rect.height;
+      const pw = Math.round(nextWidth * dpr);
+      const ph = Math.round(nextHeight * dpr);
+      if (
+        nextWidth === width &&
+        nextHeight === height &&
+        canvas.width === pw &&
+        canvas.height === ph
+      ) {
+        return;
+      }
+      width = nextWidth;
+      height = nextHeight;
+      canvas.width = pw;
+      canvas.height = ph;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (width > 0 && height > 0) draw(performance.now());
     };
@@ -287,16 +491,28 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       const sinY = Math.sin(yawRef.current);
       const cosP = Math.cos(pitch);
       const sinP = Math.sin(pitch);
-      const elapsed = reduced || introDoneRef.current ? INTRO_MS * 2 : now - started;
+      const introStart = introStartRef.current ?? now;
+      const elapsed = reduced || introDoneRef.current ? INTRO_MS * 2 : now - introStart;
       if (elapsed >= INTRO_MS * 1.5) introDoneRef.current = true;
+      const done = introDoneRef.current || reduced;
+      const introT = elapsed / INTRO_MS;
 
       for (let i = 0; i < count; i++) {
-        const delay = (i % 97) / 97;
-        const raw = Math.min(1, Math.max(0, (elapsed / INTRO_MS - delay * 0.45) / 0.85));
-        const k = 1 - Math.pow(1 - raw, 4);
-        const x = from[i * 3] + (pos[i * 3] - from[i * 3]) * k;
-        const y = from[i * 3 + 1] + (pos[i * 3 + 1] - from[i * 3 + 1]) * k;
-        const z = from[i * 3 + 2] + (pos[i * 3 + 2] - from[i * 3 + 2]) * k;
+        const base = i * 3;
+        let x = pos[base];
+        let y = pos[base + 1];
+        let z = pos[base + 2];
+        let k = 1;
+        if (!done) {
+          const delay = (i % 97) / 97;
+          const raw = Math.min(1, Math.max(0, (introT - delay * 0.45) / 0.85));
+          const inv = 1 - raw;
+          const inv2 = inv * inv;
+          k = 1 - inv2 * inv2;
+          x = from[base] + (x - from[base]) * k;
+          y = from[base + 1] + (y - from[base + 1]) * k;
+          z = from[base + 2] + (z - from[base + 2]) * k;
+        }
         const rx = x * cosY + z * sinY;
         const rz = z * cosY - x * sinY;
         const ry = y * cosP - rz * sinP;
@@ -308,10 +524,19 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       }
     };
 
-    const isLit = (chat: BrainFieldChat): boolean => {
+    const syncHighlight = () => {
       const h = live.current.highlight;
-      if (!h) return false;
-      return h.chatId ? chat.chat_id === h.chatId : Boolean(h.tag && chat.tags.includes(h.tag));
+      if (h === lastHighlight) return;
+      lastHighlight = h;
+      hasHighlight = h !== null;
+      if (!h) {
+        litMask.fill(0);
+        return;
+      }
+      for (let ci = 0; ci < chatCount; ci++) {
+        const chat = visible[chatOf[chatNodeIdx[ci]]];
+        litMask[ci] = (h.chatId ? chat.chat_id === h.chatId : Boolean(h.tag && chat.tags.includes(h.tag))) ? 1 : 0;
+      }
     };
 
     const updateHover = () => {
@@ -320,7 +545,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       const radius = scrubbing ? HIT_RADIUS * 1.45 : HIT_RADIUS;
       if (pointer && (scrubbing || !drag?.moved)) {
         let bestScore = radius;
-        for (const i of chatNodes) {
+        for (let ci = 0; ci < chatCount; ci++) {
+          const i = chatNodeIdx[ci];
           const dx = sx[i] - pointer.x;
           const dy = sy[i] - pointer.y;
           if (Math.abs(dx) > radius || Math.abs(dy) > radius) continue;
@@ -355,10 +581,11 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     const draw = (now: number) => {
       if (width <= 0 || height <= 0) return;
       project(now);
+      syncHighlight();
       updateHover();
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = isDark ? "lighter" : "source-over";
-      const dimmed = live.current.highlight !== null || hovered >= 0;
+      const dimmed = hasHighlight || hovered >= 0;
 
       // Один проход раскладывает связи и точки ткани по корзинам глубины
       for (let b = 0; b < DEPTH_BUCKETS; b++) {
@@ -366,12 +593,24 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         nodeBuckets[b].length = 0;
       }
       for (let l = 0; l < links.length; l += 2) {
-        const d = (depth[links[l]] + depth[links[l + 1]]) * 0.5;
+        const a = links[l];
+        const bIdx = links[l + 1];
+        const x1 = sx[a];
+        const y1 = sy[a];
+        const x2 = sx[bIdx];
+        const y2 = sy[bIdx];
+        if ((x1 < 0 && x2 < 0) || (x1 > width && x2 > width) || (y1 < 0 && y2 < 0) || (y1 > height && y2 > height)) {
+          continue;
+        }
+        const d = (depth[a] + depth[bIdx]) * 0.5;
         const b = Math.min(DEPTH_BUCKETS - 1, Math.floor(d * DEPTH_BUCKETS));
         linkBuckets[b].push(l);
       }
       for (let i = 0; i < count; i++) {
         if (chatOf[i] >= 0) continue;
+        const x = sx[i];
+        const y = sy[i];
+        if (x < -2 || x > width + 2 || y < -2 || y > height + 2) continue;
         const b = Math.min(DEPTH_BUCKETS - 1, Math.floor(depth[i] * DEPTH_BUCKETS));
         nodeBuckets[b].push(i);
       }
@@ -408,39 +647,146 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         ctx.fill();
       }
 
+      // Разносим хвосты (векторы) и головы (спрайты) импульсов в разные проходы,
+      // чтобы Skia/WebView не сбрасывал пакет отрисовки на каждом импульсе
       if (!reduced) {
-        for (const p of pulses) {
-          const x = sx[p.a] + (sx[p.b] - sx[p.a]) * p.t;
-          const y = sy[p.a] + (sy[p.b] - sy[p.a]) * p.t;
+        pulseToneBuckets[0].length = 0;
+        pulseToneBuckets[1].length = 0;
+        pulseToneBuckets[2].length = 0;
+        ctx.lineWidth = 1.4;
+        for (let pi = 0; pi < pulses.length; pi++) {
+          const p = pulses[pi];
+          const ax = sx[p.a];
+          const ay = sy[p.a];
+          const bx = sx[p.b];
+          const by = sy[p.b];
+          const dx = bx - ax;
+          const dy = by - ay;
+          const x = ax + dx * p.t;
+          const y = ay + dy * p.t;
+          if (x < -12 || x > width + 12 || y < -12 || y > height + 12) continue;
           const tail = Math.max(0, p.t - 0.55);
           const d = (depth[p.a] + depth[p.b]) * 0.5;
           ctx.globalAlpha = 0.25 + d * 0.75;
           ctx.strokeStyle = p.color;
-          ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.moveTo(sx[p.a] + (sx[p.b] - sx[p.a]) * tail, sy[p.a] + (sy[p.b] - sy[p.a]) * tail);
+          ctx.moveTo(ax + dx * tail, ay + dy * tail);
           ctx.lineTo(x, y);
           ctx.stroke();
-          ctx.drawImage(spriteFor(p.color), x - 6, y - 6, 12, 12);
+          pulseToneBuckets[p.toneIdx].push(pi);
+        }
+        for (let t = 0; t < 3; t++) {
+          const list = pulseToneBuckets[t];
+          if (list.length === 0) continue;
+          const sprite = toneSprites[t];
+          for (let k = 0; k < list.length; k++) {
+            const p = pulses[list[k]];
+            const x = sx[p.a] + (sx[p.b] - sx[p.a]) * p.t;
+            const y = sy[p.a] + (sy[p.b] - sy[p.a]) * p.t;
+            const d = (depth[p.a] + depth[p.b]) * 0.5;
+            ctx.globalAlpha = 0.25 + d * 0.75;
+            ctx.drawImage(sprite, x - 6, y - 6, 12, 12);
+          }
         }
       }
 
-      for (const i of chatNodes) {
-        const chat = visible[chatOf[i]];
-        const active = i === hovered || isLit(chat);
-        const color = active ? tones[0] : getProviderTone(chat.provider, theme);
+      // Раскладываем чаты по корзинам: сначала все спрайты свечения (по тонам),
+      // затем все ядра точек пачками по (глубина, тон), и поверх — активные
+      for (let t = 0; t < toneCount; t++) chatGlowBuckets[t].length = 0;
+      for (let b = 0; b < chatDotBuckets.length; b++) chatDotBuckets[b].length = 0;
+      activeChats.length = 0;
+
+      const glowScale = isDark ? 1 : 0.7;
+      const glowDim = dimmed ? 0.3 : 1;
+      const dotDim = dimmed ? 0.35 : 1;
+
+      for (let ci = 0; ci < chatCount; ci++) {
+        const i = chatNodeIdx[ci];
         const near = depth[i];
+        const active = i === hovered || (hasHighlight && litMask[ci] === 1);
         const boost = active ? 1 : flare[i];
-        const r = (1.5 + Math.min(3, Math.sqrt(chat.message_count) * 0.55)) * (0.55 + near * 0.75) * (1 + boost * 0.55);
+        const r = chatBaseRadius[ci] * (0.55 + near * 0.75) * (1 + boost * 0.55);
         const glow = r * (active ? 9 : 5 + boost * 3);
-        ctx.globalAlpha = (active ? 1 : (0.2 + near * 0.8) * (dimmed ? 0.3 : 1)) * (isDark ? 1 : 0.7);
-        ctx.drawImage(spriteFor(color), sx[i] - glow / 2, sy[i] - glow / 2, glow, glow);
-        ctx.globalAlpha = active ? 1 : (0.3 + near * 0.7) * (dimmed ? 0.35 : 1);
-        ctx.fillStyle = color;
+        const halfGlow = glow * 0.5;
+        const x = sx[i];
+        const y = sy[i];
+        if (x + halfGlow < 0 || x - halfGlow > width || y + halfGlow < 0 || y - halfGlow > height) {
+          continue;
+        }
+        chatRadius[ci] = r;
+        chatGlow[ci] = glow;
+        if (active) {
+          activeChats.push(ci);
+          continue;
+        }
+        const t = chatToneIdx[ci];
+        chatAlpha[ci] = (0.2 + near * 0.8) * glowDim * glowScale;
+        chatGlowBuckets[t].push(ci);
+        if (x + r >= 0 && x - r <= width && y + r >= 0 && y - r <= height) {
+          const b = Math.min(DEPTH_BUCKETS - 1, Math.floor(near * DEPTH_BUCKETS));
+          chatDotBuckets[b * toneCount + t].push(ci);
+        }
+      }
+
+      for (let t = 0; t < toneCount; t++) {
+        const list = chatGlowBuckets[t];
+        if (list.length === 0) continue;
+        const sprite = toneSprites[t];
+        for (let k = 0; k < list.length; k++) {
+          const ci = list[k];
+          const i = chatNodeIdx[ci];
+          const glow = chatGlow[ci];
+          const half = glow * 0.5;
+          ctx.globalAlpha = chatAlpha[ci];
+          ctx.drawImage(sprite, sx[i] - half, sy[i] - half, glow, glow);
+        }
+      }
+
+      if (activeChats.length > 0) {
+        const activeSprite = toneSprites[0];
+        ctx.globalAlpha = glowScale;
+        for (let k = 0; k < activeChats.length; k++) {
+          const ci = activeChats[k];
+          const i = chatNodeIdx[ci];
+          const glow = chatGlow[ci];
+          const half = glow * 0.5;
+          ctx.drawImage(activeSprite, sx[i] - half, sy[i] - half, glow, glow);
+        }
+      }
+
+      for (let b = 0; b < DEPTH_BUCKETS; b++) {
+        const nearMid = (b + 0.5) / DEPTH_BUCKETS;
+        ctx.globalAlpha = (0.3 + nearMid * 0.7) * dotDim;
+        for (let t = 0; t < toneCount; t++) {
+          const list = chatDotBuckets[b * toneCount + t];
+          if (list.length === 0) continue;
+          ctx.fillStyle = tones[t];
+          ctx.beginPath();
+          for (let k = 0; k < list.length; k++) {
+            const ci = list[k];
+            const i = chatNodeIdx[ci];
+            const r = chatRadius[ci];
+            ctx.moveTo(sx[i] + r, sy[i]);
+            ctx.arc(sx[i], sy[i], r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+      }
+
+      if (activeChats.length > 0) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = tones[0];
         ctx.beginPath();
-        ctx.arc(sx[i], sy[i], r, 0, Math.PI * 2);
+        for (let k = 0; k < activeChats.length; k++) {
+          const ci = activeChats[k];
+          const i = chatNodeIdx[ci];
+          const r = chatRadius[ci];
+          ctx.moveTo(sx[i] + r, sy[i]);
+          ctx.arc(sx[i], sy[i], r, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
+
       ctx.globalAlpha = 1;
     };
 
@@ -452,14 +798,26 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         pitch += (0.16 - pitch) * Math.min(1, dt * 0.8);
       }
       const rate = live.current.isSyncing ? 4 : 1;
-      for (const p of pulses) {
+      for (let pi = 0; pi < pulses.length; pi++) {
+        const p = pulses[pi];
         p.t += p.speed * rate * dt;
         if (p.t < 1) continue;
-        const next = adjacency[p.b].filter((j) => j !== p.a);
+        const adj = adjacency[p.b];
+        const prev = p.a;
         flare[p.b] = 1;
-        const from = p.b;
-        p.b = next.length > 0 ? next[Math.floor(rng() * next.length)] : p.a;
-        p.a = from;
+        p.a = p.b;
+        const len = adj.length;
+        if (len === 0) {
+          p.b = prev;
+        } else if (len === 1) {
+          p.b = adj[0];
+        } else {
+          let next = adj[Math.floor(rng() * len)];
+          if (next === prev) {
+            next = adj[(Math.floor(rng() * (len - 1)) + adj.indexOf(prev) + 1) % len];
+          }
+          p.b = next;
+        }
         p.t = 0;
       }
       const fade = Math.exp(-dt * 2.2);
@@ -481,6 +839,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       last = performance.now();
       raf = requestAnimationFrame(loop);
     };
+    startLoopRef.current = startLoop;
 
     const onVisibility = () => {
       if (document.hidden) {
@@ -596,6 +955,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     startLoop();
 
     return () => {
+      startLoopRef.current = null;
       clearLongPress();
       if (raf) cancelAnimationFrame(raf);
       observer.disconnect();
@@ -608,7 +968,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       canvas.removeEventListener("pointerleave", onLeave);
       label.dataset.visible = "false";
     };
-  }, [scene, theme, visible, paused]);
+  }, [scene, theme, visible]);
 
   return (
     <div className="ct-brain">

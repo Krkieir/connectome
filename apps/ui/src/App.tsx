@@ -168,6 +168,7 @@ export function App() {
 
   // Archive data
   const [chats, setChats] = useState<ChatSummaryItem[]>([]);
+  const [chatsLoaded, setChatsLoaded] = useState(false);
   const [tags, setTags] = useState<TagCount[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [refreshSignal, setRefreshSignal] = useState(0);
@@ -280,6 +281,8 @@ export function App() {
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(errorText(err));
+    } finally {
+      setChatsLoaded(true);
     }
   }, [client]);
 
@@ -331,13 +334,17 @@ export function App() {
       .then((cfg) => {
         setConfig(cfg);
         if (!cfg.archive_dir) {
+          setChatsLoaded(true);
           setSettingsTab("general");
           return;
         }
         void refreshLists();
         void refreshSources();
       })
-      .catch((err) => setErrorMsg(errorText(err)));
+      .catch((err) => {
+        setChatsLoaded(true);
+        setErrorMsg(errorText(err));
+      });
   }, [client, refreshLists, refreshSources]);
 
   useEffect(() => {
@@ -1454,6 +1461,7 @@ export function App() {
       messagesCount={config?.total_messages ?? 0}
       isSyncing={syncBusy}
       paused={covered}
+      waiting={!chatsLoaded && chats.length === 0}
       chats={chats}
       tags={tags}
       onSync={() => void syncAll()}

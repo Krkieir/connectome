@@ -133,18 +133,18 @@ const PROVIDER_TONES: Record<string, number> = {
   other: 6,
 };
 
-function providerToneIndex(id: string): number {
+export function getProviderToneIndex(id: string): number {
   return PROVIDER_TONES[id.toLowerCase()] ?? PROVIDER_TONES.other;
 }
 
 /** Тон провайдера для DOM */
 export function getProviderColor(id: string): string {
-  return toneVar(providerToneIndex(id));
+  return toneVar(getProviderToneIndex(id));
 }
 
 /** Тон провайдера для canvas и WebGL */
 export function getProviderTone(id: string, theme: ThemeMode): string {
-  return TONES[theme][providerToneIndex(id)];
+  return TONES[theme][getProviderToneIndex(id)];
 }
 
 export function getFilterableProviderIds(
