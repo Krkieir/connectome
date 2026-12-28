@@ -605,6 +605,129 @@ export function App() {
     else openArchive();
   };
 
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    const dispatchEscape = () => {
+      const target = document.activeElement instanceof HTMLElement ? document.activeElement : document;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    };
+
+    // 1. Floating menus, dropdowns, and media/chat lightboxes.
+    if (document.querySelector(".ct-select-list, .ct-menu-popover")) {
+      dispatchEscape();
+      return true;
+    }
+    if (document.querySelector(".media-lightbox-backdrop")) {
+      dispatchEscape();
+      return true;
+    }
+    const chatLightboxClose = document.querySelector<HTMLButtonElement>(".lightbox-wrap .lightbox-close");
+    if (chatLightboxClose) {
+      chatLightboxClose.click();
+      return true;
+    }
+    const previewClose = document.querySelector<HTMLButtonElement>(
+      '.gem-preview-sheet button[aria-label="Закрыть превью"]',
+    );
+    if (previewClose) {
+      previewClose.click();
+      return true;
+    }
+
+    // 2. Sidebar, dialogs, report viewer, and side panel.
+    if (mobileSidebarOpen) {
+      setMobileSidebarOpen(false);
+      return true;
+    }
+    if (palette !== null) {
+      setPalette(null);
+      return true;
+    }
+    if (settingsTab !== null) {
+      setSettingsTab(null);
+      return true;
+    }
+    if (showSources) {
+      setShowSources(false);
+      return true;
+    }
+    if (showSynthesis) {
+      setShowSynthesis(false);
+      return true;
+    }
+    if (newProjectName !== null) {
+      setNewProjectName(null);
+      return true;
+    }
+    if (editedProjectId !== null) {
+      setEditedProjectId(null);
+      return true;
+    }
+    if (authPromptOpen) {
+      setAuthPromptOpen(false);
+      return true;
+    }
+    if (updatePromptOpen) {
+      setUpdatePromptOpen(false);
+      return true;
+    }
+    if (activeReport !== null) {
+      setActiveReport(null);
+      return true;
+    }
+    if (document.querySelector(".gem-modal-backdrop")) {
+      dispatchEscape();
+      return true;
+    }
+    if (panelOpen) {
+      setPanelOpen(false);
+      return true;
+    }
+
+    // 3. Section and view navigation back toward Home.
+    if (section === "gemini") {
+      goHome();
+      return true;
+    }
+    if (section === "archive") {
+      if (archiveMode !== "list") {
+        setArchiveMode("list");
+        return true;
+      }
+      if (
+        archiveFilter.provider ||
+        archiveFilter.account ||
+        archiveFilter.tag ||
+        archiveFilter.project ||
+        archiveFilter.period !== "all"
+      ) {
+        archiveScroll.current = 0;
+        setArchiveFilter(EMPTY_FILTER);
+        return true;
+      }
+      goHome();
+      return true;
+    }
+    if (activeChatData?.chat) {
+      if (backTo) goBack();
+      else goHome();
+      return true;
+    }
+    if (activeAiSessionId !== null) {
+      goHome();
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    const win = window as unknown as { __connectomeHandleBack?: () => boolean };
+    win.__connectomeHandleBack = () => backHandlerRef.current();
+    return () => {
+      delete win.__connectomeHandleBack;
+    };
+  }, []);
+
   const togglePanel = (open: boolean, tab?: ChatPanelTab) => {
     setPanelOpen(open);
     if (tab) setPanelTab(tab);
