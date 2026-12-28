@@ -201,3 +201,57 @@ impl<R: Runtime> Drop for ForegroundGuard<R> {
         });
     }
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncNotificationPayload {
+    pub active: bool,
+    pub title: String,
+    pub text: String,
+    pub badge: String,
+    pub stage_label: String,
+    pub lines: Vec<String>,
+    pub progress: usize,
+    pub max: usize,
+    pub indeterminate: bool,
+    pub stages: Vec<String>,
+    pub stage_weights: Vec<usize>,
+    pub stage_index: usize,
+}
+
+pub async fn update_sync_notification<R: Runtime>(
+    app: &AppHandle<R>,
+    payload: SyncNotificationPayload,
+) {
+    let Some(state) = app.try_state::<AndroidLinuxState<R>>() else {
+        return;
+    };
+    let _ = state
+        .0
+        .run_mobile_plugin_async::<()>("updateSyncNotification", payload)
+        .await;
+}
+
+pub async fn show_sync_result<R: Runtime>(
+    app: &AppHandle<R>,
+    id: i32,
+    title: &str,
+    text: &str,
+    is_error: bool,
+) {
+    let Some(state) = app.try_state::<AndroidLinuxState<R>>() else {
+        return;
+    };
+    let _ = state
+        .0
+        .run_mobile_plugin_async::<()>(
+            "showSyncResult",
+            json!({
+                "id": id,
+                "title": title,
+                "text": text,
+                "isError": is_error,
+            }),
+        )
+        .await;
+}

@@ -461,6 +461,68 @@ class LinuxRuntimePlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   @Command
+  fun updateSyncNotification(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val active = args.getBoolean("active", false)
+    if (!active) {
+      SyncForegroundService.stop(activity)
+      invoke.resolve()
+      return
+    }
+    val lines = ArrayList<String>()
+    val linesArr = args.optJSONArray("lines")
+    if (linesArr != null) {
+      for (i in 0 until linesArr.length()) {
+        val line = linesArr.optString(i, "")
+        if (line.isNotBlank()) lines.add(line)
+      }
+    }
+    val stages = ArrayList<String>()
+    val stagesArr = args.optJSONArray("stages")
+    if (stagesArr != null) {
+      for (i in 0 until stagesArr.length()) {
+        val stage = stagesArr.optString(i, "")
+        if (stage.isNotBlank()) stages.add(stage)
+      }
+    }
+    val weightsArr = args.optJSONArray("stageWeights")
+    val stageWeights = if (weightsArr != null && weightsArr.length() > 0) {
+      IntArray(weightsArr.length()) { i -> weightsArr.optInt(i, 25).coerceAtLeast(1) }
+    } else {
+      intArrayOf(100)
+    }
+    val max = args.optInt("max", 100)
+    val payload = SyncNotificationPayload(
+      title = args.getString("title", "Синхронизация Connectome").orEmpty(),
+      text = args.getString("text", "Выполняется синхронизация…").orEmpty(),
+      badge = args.getString("badge", "").orEmpty(),
+      stageLabel = args.getString("stageLabel", "").orEmpty(),
+      lines = lines,
+      progress = args.optInt("progress", 0),
+      max = max,
+      indeterminate = args.getBoolean("indeterminate", false),
+      stages = stages,
+      stageWeights = stageWeights,
+      stageIndex = args.optInt("stageIndex", 0),
+    )
+    SyncForegroundService.update(activity, payload)
+    invoke.resolve()
+  }
+
+  @Command
+  fun showSyncResult(invoke: Invoke) {
+    val args = invoke.getArgs()
+    val id = args.optInt("id", 4203)
+    val title = args.getString("title", "Синхронизация").orEmpty()
+    val text = args.getString("text", "").orEmpty()
+    val isError = args.getBoolean("isError", false)
+    if (text.isNotBlank()) {
+      SyncForegroundService.showResult(activity, id, title, text, isError)
+    }
+    invoke.resolve()
+  }
+
+  @Command
   fun openTerminal(invoke: Invoke) {
     val args = invoke.getArgs()
     val title = args.getString("title", "Bionic (Termux)").orEmpty()

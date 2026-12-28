@@ -337,7 +337,13 @@ pub async fn start_deepseek_sync(
 
     let session = load_deepseek_session_file(&cache_dir)
         .ok_or_else(|| "Сессия DeepSeek не настроена. Войдите через WebView или вставьте Cookie/Token.".to_string())?;
-    run_desktop_deepseek_sync(
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация DeepSeek",
+        "Подготовка…",
+    );
+    let res = run_desktop_deepseek_sync(
         &app,
         &state,
         &cache_dir,
@@ -348,8 +354,13 @@ pub async fn start_deepseek_sync(
         session.user_agent.as_deref(),
         full,
     )
-    .await
-    .map(|_| ())
+    .await;
+    match &res {
+        Ok(Some(err)) => _sync_notify.set_result("Синхронизация DeepSeek", err.clone(), false),
+        Ok(None) => _sync_notify.set_result("Синхронизация DeepSeek", "Готово", false),
+        Err(err) => _sync_notify.set_result("Синхронизация DeepSeek", err.clone(), true),
+    }
+    res.map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -528,23 +539,22 @@ pub async fn run_desktop_deepseek_sync(
                 last_error = Some(je.to_string());
             }
         }
-        let _ = app.emit(
-            "gemini-sync-progress",
-            GeminiSyncProgress {
-                phase: "syncing".to_string(),
-                current: processed.min(total),
-                total,
-                imported,
-                updated,
-                skipped,
-                errors,
-                media_downloaded,
-                chat_title: last_title,
-                last_error: last_error.clone(),
-                provider: Some("deepseek".to_string()),
-                ..Default::default()
-            },
-        );
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: processed.min(total),
+            total,
+            imported,
+            updated,
+            skipped,
+            errors,
+            media_downloaded,
+            chat_title: last_title,
+            last_error: last_error.clone(),
+            provider: Some("deepseek".to_string()),
+            ..Default::default()
+        };
+        crate::sync_notify::report_chat_progress(app, &prog);
+        let _ = app.emit("gemini-sync-progress", prog);
         if fatal_abort || state.sync_cancel.load(Ordering::Relaxed) {
             join_set.abort_all();
             break;
@@ -745,7 +755,13 @@ pub async fn start_perplexity_sync(
 
     let session = load_perplexity_session_file(&cache_dir)
         .ok_or_else(|| "Сессия Perplexity не настроена. Войдите через WebView или вставьте Cookie.".to_string())?;
-    run_desktop_perplexity_sync(
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация Perplexity",
+        "Подготовка…",
+    );
+    let res = run_desktop_perplexity_sync(
         &app,
         &state,
         &cache_dir,
@@ -755,8 +771,13 @@ pub async fn start_perplexity_sync(
         session.user_agent.as_deref(),
         full,
     )
-    .await
-    .map(|_| ())
+    .await;
+    match &res {
+        Ok(Some(err)) => _sync_notify.set_result("Синхронизация Perplexity", err.clone(), false),
+        Ok(None) => _sync_notify.set_result("Синхронизация Perplexity", "Готово", false),
+        Err(err) => _sync_notify.set_result("Синхронизация Perplexity", err.clone(), true),
+    }
+    res.map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -939,23 +960,22 @@ pub async fn run_desktop_perplexity_sync(
                 last_error = Some(je.to_string());
             }
         }
-        let _ = app.emit(
-            "gemini-sync-progress",
-            GeminiSyncProgress {
-                phase: "syncing".to_string(),
-                current: processed.min(total),
-                total,
-                imported,
-                updated,
-                skipped,
-                errors,
-                media_downloaded,
-                chat_title: last_title,
-                last_error: last_error.clone(),
-                provider: Some("perplexity".to_string()),
-                ..Default::default()
-            },
-        );
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: processed.min(total),
+            total,
+            imported,
+            updated,
+            skipped,
+            errors,
+            media_downloaded,
+            chat_title: last_title,
+            last_error: last_error.clone(),
+            provider: Some("perplexity".to_string()),
+            ..Default::default()
+        };
+        crate::sync_notify::report_chat_progress(app, &prog);
+        let _ = app.emit("gemini-sync-progress", prog);
         if fatal_abort || state.sync_cancel.load(Ordering::Relaxed) {
             join_set.abort_all();
             break;
@@ -1014,21 +1034,20 @@ async fn finish_desktop_sync(
     } else {
         "done"
     };
-    let _ = app.emit(
-        "gemini-sync-progress",
-        GeminiSyncProgress {
-            phase: phase.to_string(),
-            current: total,
-            total,
-            imported,
-            updated,
-            skipped,
-            errors,
-            media_downloaded,
-            provider: Some(provider.to_string()),
-            last_error: last_error.clone(),
-            ..Default::default()
-        },
-    );
+    let prog = GeminiSyncProgress {
+        phase: phase.to_string(),
+        current: total,
+        total,
+        imported,
+        updated,
+        skipped,
+        errors,
+        media_downloaded,
+        provider: Some(provider.to_string()),
+        last_error: last_error.clone(),
+        ..Default::default()
+    };
+    crate::sync_notify::report_chat_progress(app, &prog);
+    let _ = app.emit("gemini-sync-progress", prog);
     Ok(last_error)
 }

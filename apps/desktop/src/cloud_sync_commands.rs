@@ -182,6 +182,12 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
     let guard = DesktopCloudSyncGuard {
         app_handle: app_handle.clone(),
     };
+    let notify_guard = crate::sync_notify::SyncNotifyGuard::start(
+        &app_handle,
+        crate::sync_notify::SyncSlot::Cloud,
+        "Синхронизация Filen",
+        "Подготовка…",
+    );
 
     let Some(store) = store_opt else {
         drop(guard);
@@ -222,6 +228,7 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
 
     tokio::spawn(async move {
         let _guard = guard;
+        let mut notify_guard = notify_guard;
         let engine = CloudSyncEngine::new(
             service_id,
             store.clone(),
@@ -237,6 +244,7 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
             .unwrap_or_else(std::time::Instant::now);
         let result = engine
             .run(&cancel, |prog: CloudSyncProgress| {
+                crate::sync_notify::report_cloud_progress(&handle_clone, &prog);
                 let is_terminal = prog.phase == "done" || prog.phase == "listing_local";
                 if is_terminal || last_emit.elapsed() >= Duration::from_millis(200) {
                     last_emit = std::time::Instant::now();
@@ -252,6 +260,8 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
         persisted.last_sync_ms = Some(Utc::now().timestamp_millis());
         match result {
             Ok(run) => {
+                let (title, text, is_err) = crate::sync_notify::format_cloud_result(&run.summary);
+                notify_guard.set_result(title, text, is_err);
                 persisted.last_error = None;
                 persisted.file_count = run.file_count;
                 persisted.conflicts = run.summary.conflict_notes.clone();
@@ -282,6 +292,7 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
             }
             Err(err) => {
                 let msg = err.to_string();
+                notify_guard.set_result("Синхронизация Filen", msg.clone(), true);
                 persisted.last_error = Some(msg.clone());
                 persisted.recent_log.push(format!("Ошибка: {msg}"));
                 let _ = save_cloud_persisted_status(&cache_dir, &persisted);

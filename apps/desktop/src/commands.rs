@@ -1371,6 +1371,12 @@ async fn run_desktop_unified_sync(
         return Err("Синхронизация уже выполняется".to_string());
     }
     let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация Gemini",
+        "Подготовка…",
+    );
     state.sync_cancel.store(false, Ordering::Release);
 
     let (local_cache_dir, db, store) = {
@@ -1412,6 +1418,7 @@ async fn run_desktop_unified_sync(
     let accounts_total = accounts.len();
 
     let emit_progress = |p: &GeminiSyncProgress| {
+        crate::sync_notify::report_chat_progress(&app, p);
         let _ = app.emit("gemini-sync-progress", p);
     };
 
@@ -1553,6 +1560,8 @@ async fn run_desktop_unified_sync(
         last_error: counters.last_error,
         ..Default::default()
     };
+    let (res_title, res_text, res_err) = crate::sync_notify::format_chat_result(&done);
+    _sync_notify.set_result(res_title, res_text, res_err);
     emit_progress(&done);
     Ok(done)
 }
@@ -1595,6 +1604,7 @@ async fn sync_single_desktop_gemini_account(
     }
 
     let emit_progress = |p: &GeminiSyncProgress| {
+        crate::sync_notify::report_chat_progress(app, p);
         let _ = app.emit("gemini-sync-progress", p);
     };
 
@@ -1915,6 +1925,7 @@ async fn sync_desktop_myactivity_for_account(
     counters: &mut DesktopSyncCounters,
 ) {
     let emit_progress = |p: &GeminiSyncProgress| {
+        crate::sync_notify::report_chat_progress(app, p);
         let _ = app.emit("gemini-sync-progress", p);
     };
 
@@ -3078,6 +3089,13 @@ pub async fn start_chatgpt_sync(
         return Err("Сессия ChatGPT не настроена".to_string());
     };
 
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация ChatGPT",
+        "Подготовка…",
+    );
+
     let res = run_desktop_chatgpt_sync(
         &app,
         &state,
@@ -3105,7 +3123,12 @@ pub async fn start_chatgpt_sync(
             provider: Some("chatgpt".to_string()),
             ..Default::default()
         };
+        _sync_notify.set_result("Синхронизация ChatGPT", err_msg.clone(), true);
         let _ = app.emit("gemini-sync-progress", &err_prog);
+    } else if let Ok(Some(ref last_err)) = res {
+        _sync_notify.set_result("Синхронизация ChatGPT", last_err.clone(), false);
+    } else {
+        _sync_notify.set_result("Синхронизация ChatGPT", "Готово", false);
     }
 
     res.map(|_| ())
@@ -3123,15 +3146,14 @@ async fn run_desktop_chatgpt_sync(
     user_agent: Option<&str>,
     full_resync: bool,
 ) -> Result<Option<String>, String> {
-    let _ = app.emit(
-        "gemini-sync-progress",
-        GeminiSyncProgress {
-            phase: "listing".to_string(),
-            chat_title: Some("Загрузка списка чатов ChatGPT...".to_string()),
-            provider: Some("chatgpt".to_string()),
-            ..Default::default()
-        },
-    );
+    let prog = GeminiSyncProgress {
+        phase: "listing".to_string(),
+        chat_title: Some("Загрузка списка чатов ChatGPT...".to_string()),
+        provider: Some("chatgpt".to_string()),
+        ..Default::default()
+    };
+    crate::sync_notify::report_chat_progress(app, &prog);
+    let _ = app.emit("gemini-sync-progress", prog);
 
     let client = ChatGptSyncClient::new(cookie_header, access_token, user_agent)
         .map_err(|e| e.to_string())?;
@@ -3362,24 +3384,23 @@ async fn run_desktop_chatgpt_sync(
                     break;
                 }
                 if let Some(wait_secs) = client.cooldown_remaining_secs() {
-                    let _ = app.emit(
-                        "gemini-sync-progress",
-                        GeminiSyncProgress {
-                            phase: "syncing".to_string(),
-                            current: processed.min(total),
-                            total,
-                            imported: synced,
-                            skipped,
-                            errors,
-                            chat_title: Some(format!(
-                                "Ожидание лимита ChatGPT (~{wait_secs} с, интервал {} мс)...",
-                                client.current_request_interval_ms()
-                            )),
-                            last_error: last_error.clone(),
-                            provider: Some("chatgpt".to_string()),
-                            ..Default::default()
-                        },
-                    );
+                    let prog = GeminiSyncProgress {
+                        phase: "syncing".to_string(),
+                        current: processed.min(total),
+                        total,
+                        imported: synced,
+                        skipped,
+                        errors,
+                        chat_title: Some(format!(
+                            "Ожидание лимита ChatGPT (~{wait_secs} с, интервал {} мс)...",
+                            client.current_request_interval_ms()
+                        )),
+                        last_error: last_error.clone(),
+                        provider: Some("chatgpt".to_string()),
+                        ..Default::default()
+                    };
+                    crate::sync_notify::report_chat_progress(app, &prog);
+                    let _ = app.emit("gemini-sync-progress", prog);
                 }
                 continue;
             }
@@ -3413,21 +3434,20 @@ async fn run_desktop_chatgpt_sync(
             }
         }
 
-        let _ = app.emit(
-            "gemini-sync-progress",
-            GeminiSyncProgress {
-                phase: "syncing".to_string(),
-                current: processed.min(total),
-                total,
-                imported: synced,
-                skipped,
-                errors,
-                chat_title: last_title,
-                last_error: last_error.clone(),
-                provider: Some("chatgpt".to_string()),
-                ..Default::default()
-            },
-        );
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: processed.min(total),
+            total,
+            imported: synced,
+            skipped,
+            errors,
+            chat_title: last_title,
+            last_error: last_error.clone(),
+            provider: Some("chatgpt".to_string()),
+            ..Default::default()
+        };
+        crate::sync_notify::report_chat_progress(app, &prog);
+        let _ = app.emit("gemini-sync-progress", prog);
 
         if abort_remaining || state.sync_cancel.load(Ordering::Acquire) {
             join_set.abort_all();
@@ -3460,21 +3480,20 @@ async fn run_desktop_chatgpt_sync(
     } else {
         "done"
     };
-    let _ = app.emit(
-        "gemini-sync-progress",
-        GeminiSyncProgress {
-            phase: done_phase.to_string(),
-            current: total,
-            total,
-            imported: synced,
-            skipped,
-            errors,
-            chat_title: None,
-            last_error: last_error.clone(),
-            provider: Some("chatgpt".to_string()),
-            ..Default::default()
-        },
-    );
+    let prog = GeminiSyncProgress {
+        phase: done_phase.to_string(),
+        current: total,
+        total,
+        imported: synced,
+        skipped,
+        errors,
+        chat_title: None,
+        last_error: last_error.clone(),
+        provider: Some("chatgpt".to_string()),
+        ..Default::default()
+    };
+    crate::sync_notify::report_chat_progress(app, &prog);
+    let _ = app.emit("gemini-sync-progress", prog);
 
     Ok(last_error)
 }
@@ -3702,6 +3721,12 @@ pub async fn start_antigravity_sync(
         return Err("Синхронизация уже выполняется".to_string());
     }
     let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация Gemini",
+        "Подготовка…",
+    );
     state.sync_cancel.store(false, Ordering::Release);
 
     let (db, store) = {
@@ -3729,7 +3754,15 @@ pub async fn start_antigravity_sync(
 
     let ag_dir = connectome_core::default_antigravity_dir()
         .ok_or_else(|| "Папка Antigravity (~/.gemini/antigravity) не найдена".to_string())?;
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация Antigravity",
+        "Сканирование…",
+    );
     let prog = run_desktop_antigravity_sync(&app, &db, &store, ag_dir, full).await;
+    let (res_title, res_text, res_err) = crate::sync_notify::format_chat_result(&prog);
+    _sync_notify.set_result(res_title, res_text, res_err);
     let _ = app.emit("gemini-sync-progress", &prog);
     Ok(prog)
 }
@@ -3916,6 +3949,12 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
         return Ok(());
     }
     let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        &app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация Gemini",
+        "Подготовка…",
+    );
     state.sync_cancel.store(false, Ordering::Release);
 
     let (db, store) = {
@@ -3944,6 +3983,12 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
         }
     }
     let _unpause = WatcherUnpause(app);
+    let mut _sync_notify = crate::sync_notify::SyncNotifyGuard::start(
+        app,
+        crate::sync_notify::SyncSlot::Chats,
+        "Синхронизация чатов",
+        "Авто-синхронизация…",
+    );
 
     {
         let mut s = state.auto_sync_status.write().await;
@@ -4124,6 +4169,7 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
     let mut s = state.auto_sync_status.write().await;
     s.running = false;
     if let Some(err) = pause_err {
+        _sync_notify.set_result("Синхронизация чатов", format!("Авто-пауза: {err}"), true);
         s.paused_reason = Some(err.clone());
         s.last_result = Some(format!("Авто-пауза: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);
@@ -4131,15 +4177,20 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
         // After a manual run the scheduler may be waiting for its next tick; make it re-check.
         state.auto_sync_notify.notify_waiters();
     } else if let Some(err) = any_err {
+        _sync_notify.set_result("Синхронизация чатов", format!("Ошибка: {err}"), true);
         s.last_result = Some(format!("Ошибка: {err}"));
         s.consecutive_errors = s.consecutive_errors.saturating_add(1);
     } else {
         s.consecutive_errors = 0;
-        s.last_result = if summary_parts.is_empty() {
-            Some("Нет подключённых источников для авто-синка".to_string())
+        let result_text = if summary_parts.is_empty() {
+            "Нет подключённых источников для авто-синка".to_string()
         } else {
-            Some(summary_parts.join(" · "))
+            summary_parts.join(" · ")
         };
+        if manual || !summary_parts.is_empty() {
+            _sync_notify.set_result("Синхронизация чатов", result_text.clone(), false);
+        }
+        s.last_result = Some(result_text);
     }
 
     Ok(())

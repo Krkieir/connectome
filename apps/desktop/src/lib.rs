@@ -12,6 +12,7 @@ mod gemini_pane;
 mod gemini_pane;
 mod projects_commands;
 mod state;
+mod sync_notify;
 mod updater;
 
 use std::fs;
