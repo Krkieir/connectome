@@ -109,7 +109,7 @@ class SyncForegroundService : Service() {
       val notification = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(
           if (isError) android.R.drawable.stat_notify_error
-          else R.drawable.ic_sync_tracker,
+          else R.drawable.ic_sync_notify,
         )
         .setContentTitle(title)
         .setContentText(text)
@@ -200,11 +200,15 @@ class SyncForegroundService : Service() {
         .toInt()
         .coerceIn(0, totalWeight)
 
+      val trackerIcon = Icon.createWithResource(context, R.drawable.ic_sync_tracker).apply {
+        setTint(doneColor)
+      }
+
       val style = Notification.ProgressStyle()
         .setStyledByProgress(true)
         .setProgressIndeterminate(payload.indeterminate)
         .setProgress(scaledProgress)
-        .setProgressTrackerIcon(Icon.createWithResource(context, R.drawable.ic_sync_tracker))
+        .setProgressTrackerIcon(trackerIcon)
 
       var acc = 0
       for (i in weights.indices) {
@@ -229,7 +233,7 @@ class SyncForegroundService : Service() {
       }
 
       val builder = Notification.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_sync_tracker)
+        .setSmallIcon(R.drawable.ic_sync_notify)
         .setContentTitle(payload.title)
         .setContentText(bodyText)
         .setContentIntent(openAppIntent(context))
@@ -331,7 +335,7 @@ class SyncForegroundService : Service() {
       }
 
       return NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_sync_tracker)
+        .setSmallIcon(R.drawable.ic_sync_notify)
         .setContentTitle(payload.title)
         .setContentText(payload.text)
         .setContentIntent(openAppIntent(context))
