@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ui:
+    name: UI (i18n, typecheck, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - run: npm --prefix apps/ui ci
+      - run: npm --prefix apps/ui run check:i18n
+      - run: npm --prefix apps/ui run typecheck
+      - run: npm --prefix apps/ui run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+          retention-days: 1
+
+  extractor:
+    name: Extractor (bulk-cdp)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extractors/bulk-cdp/package-lock.json
+      - run: npm --prefix extractors/bulk-cdp ci
+      - run: npm --prefix extractors/bulk-cdp run typecheck
+      - run: npm --prefix extractors/bulk-cdp run build
+      - run: npm --prefix extractors/bulk-cdp test
+
+  rust:
+    name: Rust (tests, clippy, desktop check)
+    needs: ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+      - name: Install Linux dependencies for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -q --workspace --exclude connectome-desktop
+      - run: cargo check -q -p connectome-desktop
+      - run: cargo clippy --workspace --exclude connectome-desktop --all-targets -- -D warnings
+        continue-on-error: true
+
+  smoke-ui:
+    name: UI Smoke (Playwright)
+    needs: [ui, rust]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extractors/bulk-cdp/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm --prefix extractors/bulk-cdp ci
+      - run: npx --prefix extractors/bulk-cdp playwright install --with-deps chromium
+      - run: cargo build -q -p connectome-server
+      - run: node extractors/bulk-cdp/scripts/smoke-ui.mjs
