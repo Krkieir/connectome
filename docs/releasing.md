@@ -4,7 +4,12 @@ How to bump versions, build, sign, verify, and publish **Connectome** releases (
 
 ## Rules & Compatibility
 
-- **Keep signing keys consistent** for Android upgrades: previous Android builds are signed with the local debug keystore (`$env:USERPROFILE\.android\debug.keystore`, alias `androiddebugkey`, pass `android`, SHA-256 `4633c97da291db097108a070d4ca14d918e535b741e01b10eaae3da222da32b5`). Switching keys breaks in-place updates.
+- **Keep signing keys consistent** for Android upgrades: as of `0.3.1-android.3`, Android builds use **APK Signature Scheme v3/v3.1 key rotation** from the legacy local debug keystore to the dedicated RSA-4096 release keystore:
+  - Release keystore: `$env:USERPROFILE\.android\connectome-release.jks` (alias `connectome`, public cert SHA-256 `9ef406cefbb5642a6f164bc65067f6813ba6c86e87d6aab5bd400d3a453309f3`, Android 13+ / API 33+ `v3.1`).
+  - Rotation lineage: `$env:USERPROFILE\.android\connectome-release.lineage` (links the legacy signer to the release signer so upgrades install in place without data loss).
+  - Legacy debug keystore: `$env:USERPROFILE\.android\debug.keystore` (alias `androiddebugkey`, pass `android`, public cert SHA-256 `4633c97da291db097108a070d4ca14d918e535b741e01b10eaae3da222da32b5`, used for `v2`/`v3.0` on API 24–32).
+  - Passwords live only in gitignored `apps/desktop/gen/android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`, `lineageFile`). Back up all 4 files securely outside git.
+  - Note: never use `--debug` when building release APKs (debug builds bundle ~297 MB of unstripped symbols instead of ~37 MB).
 - **Keep `versionCode` strictly increasing** in `apps/desktop/tauri.android.conf.json` (e.g. `0.2.1-android.20` -> `20120`, `0.3.0` -> `30000`).
 - **Keep `targetSdk = 28` and `REQUEST_INSTALL_PACKAGES`** in Android builds (direct Bionic `execve()` and in-app APK updates depend on them).
 - **Do not replace `Latest`** with an Android-only pre-release: pass `--prerelease` for Android-only builds; pass `--latest` only when publishing a unified release containing **both** Windows zip and Android APK.
@@ -69,19 +74,43 @@ $buildExit = $LASTEXITCODE
 Pop-Location
 if ($buildExit -ne 0) { exit $buildExit }
 
-$bt = "D:\AndroidSdk\build-tools\36.0.0"
+$bt = Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
 $unsigned = "apps\desktop\gen\android\app\build\outputs\apk\universal\release\app-universal-release-unsigned.apk"
 $aligned = Join-Path $outDir "aligned.apk"
 $signed = Join-Path $outDir "connectome-v$ver-arm64.apk"
 
-& "$bt\zipalign.exe" -p -f 4 $unsigned $aligned
-$ks = Join-Path $env:USERPROFILE ".android\debug.keystore"
-& "$bt\apksigner.bat" sign --ks $ks --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out $signed $aligned
-& "$bt\apksigner.bat" verify --print-certs $signed
+# Read signing settings from gitignored apps/desktop/gen/android/keystore.properties
+$props = @{}
+Get-Content "apps\desktop\gen\android\keystore.properties" | ForEach-Object {
+  if ($_ -match '^([^=]+)=(.*)$') { $props[$matches[1].Trim()] = $matches[2].Trim() }
+}
+$debugKs = Join-Path $env:USERPROFILE ".android\debug.keystore"
+$relKs = $props["storeFile"]
+$lineage = $props["lineageFile"]
+$alias = $props["keyAlias"]
+$env:CONNECTOME_REL_PW = $props["storePassword"]
+
+try {
+  & "$bt\zipalign.exe" -p -f 4 $unsigned $aligned
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  & "$bt\apksigner.bat" sign `
+    --v1-signing-enabled false `
+    --v2-signing-enabled true `
+    --v3-signing-enabled true `
+    --lineage $lineage `
+    --ks $debugKs --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android `
+    --next-signer --ks $relKs --ks-key-alias $alias --ks-pass env:CONNECTOME_REL_PW --key-pass env:CONNECTOME_REL_PW `
+    --out $signed $aligned
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+  Remove-Item Env:CONNECTOME_REL_PW -ErrorAction SilentlyContinue
+}
+
+& "$bt\apksigner.bat" verify --verbose --print-certs $signed | Select-String "Verifies|Verified using|Signer|SHA-256"
 & "$bt\aapt2.exe" dump badging $signed | Select-String "package:|sdkVersion:|targetSdkVersion:|REQUEST_INSTALL_PACKAGES"
 
 $hash = (Get-FileHash -Path $signed -Algorithm SHA256).Hash.ToLower()
-Set-Content -Path "$signed.sha256" -Value "$hash  connectome-v$ver-arm64.apk" -Encoding ASCII
+Set-Content -Path "$signed.sha256" -Value "$hash  connectome-v$ver-arm64.apk" -Encoding ASCII -NoNewline
 Remove-Item -Force $aligned -ErrorAction SilentlyContinue
 ```
 
