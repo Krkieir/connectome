@@ -1,5 +1,7 @@
 pub mod antigravity;
 pub mod chatgpt;
+pub mod claude;
+pub mod cli_sessions;
 pub mod deepseek;
 pub mod gemini;
 pub mod myactivity;
@@ -9,6 +11,8 @@ pub use antigravity::{
     AntigravityArtifactRef, AntigravitySummaryMeta, parse_antigravity_legacy_summary,
     parse_antigravity_timestamp, parse_antigravity_transcript,
 };
+pub use claude::{parse_claude_conversation, parse_claude_export};
+pub use cli_sessions::{parse_claude_code_jsonl, parse_codex_jsonl, parse_opencode_json};
 pub use chatgpt::{
     ChatGptAssetRef, ChatGptChatSummary, ChatGptListPage, ParsedChatGptConversation,
     extract_chatgpt_file_id, parse_chatgpt_conversation, parse_chatgpt_conversation_list,
