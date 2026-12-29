@@ -234,6 +234,133 @@ mod imp {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+mod imp_desktop {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use tauri::window::{ProgressBarState, ProgressBarStatus};
+    use tauri::{AppHandle, Manager};
+
+    use super::SyncSlot;
+
+    const THROTTLE: Duration = Duration::from_millis(350);
+
+    #[derive(Clone, Copy)]
+    struct DesktopSlot {
+        progress: u64,
+        indeterminate: bool,
+    }
+
+    #[derive(Default)]
+    struct Hub {
+        chats: Option<DesktopSlot>,
+        cloud: Option<DesktopSlot>,
+        last_push: Option<Instant>,
+    }
+
+    fn hub() -> &'static Mutex<Hub> {
+        static HUB: OnceLock<Mutex<Hub>> = OnceLock::new();
+        HUB.get_or_init(|| Mutex::new(Hub::default()))
+    }
+
+    fn apply_state(app: &AppHandle, state: &Hub) {
+        // Use `get_window` (not `get_webview_window`) because the Gemini child webview may be open.
+        let Some(win) = app.get_window("main") else {
+            return;
+        };
+        let bar = match (state.chats, state.cloud) {
+            (None, None) => ProgressBarState {
+                status: Some(ProgressBarStatus::None),
+                progress: None,
+            },
+            (Some(c), None) => ProgressBarState {
+                status: Some(if c.indeterminate {
+                    ProgressBarStatus::Indeterminate
+                } else {
+                    ProgressBarStatus::Normal
+                }),
+                progress: (!c.indeterminate).then_some(c.progress.min(100)),
+            },
+            (None, Some(f)) => ProgressBarState {
+                status: Some(if f.indeterminate {
+                    ProgressBarStatus::Indeterminate
+                } else {
+                    ProgressBarStatus::Normal
+                }),
+                progress: (!f.indeterminate).then_some(f.progress.min(100)),
+            },
+            (Some(c), Some(f)) => {
+                let both_indet = c.indeterminate && f.indeterminate;
+                let avg = ((c.progress + f.progress) / 2).min(100);
+                ProgressBarState {
+                    status: Some(if both_indet {
+                        ProgressBarStatus::Indeterminate
+                    } else {
+                        ProgressBarStatus::Normal
+                    }),
+                    progress: (!both_indet).then_some(avg),
+                }
+            }
+        };
+        let _ = win.set_progress_bar(bar);
+    }
+
+    pub fn set_slot(app: &AppHandle, slot: SyncSlot, progress: u64, indeterminate: bool) {
+        if let Ok(mut g) = hub().lock() {
+            let entry = Some(DesktopSlot {
+                progress,
+                indeterminate,
+            });
+            match slot {
+                SyncSlot::Chats => g.chats = entry,
+                SyncSlot::Cloud => g.cloud = entry,
+            }
+            g.last_push = Some(Instant::now());
+            apply_state(app, &g);
+        }
+    }
+
+    pub fn update_slot_if_active(
+        app: &AppHandle,
+        slot: SyncSlot,
+        progress: u64,
+        indeterminate: bool,
+        force: bool,
+    ) {
+        if let Ok(mut g) = hub().lock() {
+            let target = match slot {
+                SyncSlot::Chats => &mut g.chats,
+                SyncSlot::Cloud => &mut g.cloud,
+            };
+            if target.is_none() {
+                return;
+            }
+            *target = Some(DesktopSlot {
+                progress,
+                indeterminate,
+            });
+            let due = g.last_push.is_none_or(|t| t.elapsed() >= THROTTLE);
+            if !force && !due {
+                return;
+            }
+            g.last_push = Some(Instant::now());
+            apply_state(app, &g);
+        }
+    }
+
+    pub fn clear_slot(app: &AppHandle, slot: SyncSlot) {
+        if let Ok(mut g) = hub().lock() {
+            match slot {
+                SyncSlot::Chats => g.chats = None,
+                SyncSlot::Cloud => g.cloud = None,
+            }
+            g.last_push = Some(Instant::now());
+            apply_state(app, &g);
+        }
+    }
+}
+
 pub struct SyncNotifyGuard {
     app: AppHandle,
     slot: SyncSlot,
@@ -268,7 +395,10 @@ impl SyncNotifyGuard {
             );
         }
         #[cfg(not(target_os = "android"))]
-        let _ = (slot, title, text);
+        {
+            let _ = (title, text);
+            imp_desktop::set_slot(app, slot, 5, true);
+        }
 
         Self {
             app: app.clone(),
@@ -287,7 +417,10 @@ impl Drop for SyncNotifyGuard {
         #[cfg(target_os = "android")]
         imp::clear_slot(&self.app, self.slot, self.result.take());
         #[cfg(not(target_os = "android"))]
-        let _ = (&self.app, self.slot, self.result.take());
+        {
+            let _ = self.result.take();
+            imp_desktop::clear_slot(&self.app, self.slot);
+        }
     }
 }
 
@@ -388,7 +521,26 @@ pub fn report_chat_progress(app: &AppHandle, p: &GeminiSyncProgress) {
         );
     }
     #[cfg(not(target_os = "android"))]
-    let _ = (app, p);
+    {
+        let (progress, indeterminate, force) = match p.phase.as_str() {
+            "auth" => (5u64, true, true),
+            "listing" => (18u64, true, true),
+            "myactivity" => (55u64, false, false),
+            "syncing" => {
+                let pct = if p.total > 0 {
+                    25 + (63 * p.current.min(p.total)) / p.total
+                } else {
+                    45
+                };
+                (pct as u64, p.total == 0, false)
+            }
+            "indexing" => (93u64, true, true),
+            "done" => (100u64, false, true),
+            "cancelled" | "error" => (0u64, false, true),
+            _ => (50u64, false, false),
+        };
+        imp_desktop::update_slot_if_active(app, SyncSlot::Chats, progress, indeterminate, force);
+    }
 }
 
 pub fn report_cloud_progress(app: &AppHandle, p: &CloudSyncProgress) {
@@ -467,7 +619,25 @@ pub fn report_cloud_progress(app: &AppHandle, p: &CloudSyncProgress) {
         );
     }
     #[cfg(not(target_os = "android"))]
-    let _ = (app, p);
+    {
+        let (progress, indeterminate, force) = match p.phase.as_str() {
+            "listing_local" => (8u64, true, true),
+            "listing_remote" => (25u64, true, true),
+            "folders" => (40u64, true, true),
+            "syncing" => {
+                let pct = if p.total > 0 {
+                    45 + (55 * p.done.min(p.total)) / p.total
+                } else {
+                    68
+                };
+                (pct as u64, p.total == 0, false)
+            }
+            "done" => (100u64, false, true),
+            "error" => (0u64, false, true),
+            _ => (50u64, false, false),
+        };
+        imp_desktop::update_slot_if_active(app, SyncSlot::Cloud, progress, indeterminate, force);
+    }
 }
 
 pub fn format_chat_result(p: &GeminiSyncProgress) -> (String, String, bool) {
