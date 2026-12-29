@@ -1697,7 +1697,10 @@ export type DoctorIssueKind =
   | "missing_widget"
   | "missing_vendor"
   | "hash_mismatch"
-  | "orphaned_annotation";
+  | "content_hash_mismatch"
+  | "orphaned_annotation"
+  | "orphaned_passport"
+  | "missing_project_ref";
 
 export interface DoctorIssue {
   kind: DoctorIssueKind;
@@ -1729,7 +1732,10 @@ export interface ArchiveDoctorCounts {
   missing_widgets: number;
   missing_vendor: number;
   hash_mismatches: number;
+  content_hash_mismatches?: number;
   orphaned_annotations: number;
+  orphaned_passports?: number;
+  missing_project_refs?: number;
   unreferenced_media: number;
   unreferenced_vendor: number;
   unknown_blocks_total: number;
@@ -1740,6 +1746,8 @@ export interface ArchiveDoctorReport {
   counts: ArchiveDoctorCounts;
   issues: DoctorIssue[];
   truncated_issues: number;
+  unreferenced_media?: string[];
+  unreferenced_vendor?: string[];
   unknown_blocks: UnknownBlockSummary[];
 }
 

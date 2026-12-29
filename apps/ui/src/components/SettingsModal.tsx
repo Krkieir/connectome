@@ -6,7 +6,6 @@ import {
   Moon,
   Plug,
   RefreshCw,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -29,6 +28,7 @@ import {
   type LocaleSetting,
 } from "../i18n";
 import { settingsDict } from "../i18n/locales/settings";
+import { ArchiveDoctorPanel } from "./ArchiveDoctorPanel";
 import { AiSettingsSection } from "./AiSettingsSection";
 import { AppUpdateSection } from "./AppUpdate";
 import { CloudSyncSection } from "./CloudSyncSection";
@@ -144,8 +144,8 @@ export function SettingsModal({
       return t("archiveDoctorIssues", {
         invalid: c.invalid_json + c.invalid_paths,
         missing: c.missing_media + c.missing_widgets + c.missing_vendor,
-        hash: c.hash_mismatches,
-        orphans: c.orphaned_annotations,
+        hash: c.hash_mismatches + (c.content_hash_mismatches ?? 0),
+        orphans: c.orphaned_annotations + (c.orphaned_passports ?? 0),
       });
     });
 
@@ -308,36 +308,11 @@ export function SettingsModal({
                     <span>{t("rebuildIndex")}</span>
                   </button>
                 </div>
-                <div className="ct-setting">
-                  <h3>{t("archiveDoctor")}</h3>
-                  <p>{t("archiveDoctorDesc")}</p>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => void runDoctor()}
-                    disabled={busy}
-                  >
-                    <ShieldCheck size={15} />
-                    <span>{t("archiveDoctorRun")}</span>
-                  </button>
-                  {doctorReport && doctorReport.unknown_blocks.length > 0 && (
-                    <dl className="ct-facts" style={{ marginTop: 10 }}>
-                      <div>
-                        <dt>
-                          {t("archiveDoctorUnknownTitle", {
-                            count: doctorReport.counts.unknown_blocks_total,
-                          })}
-                        </dt>
-                        <dd>
-                          {doctorReport.unknown_blocks
-                            .slice(0, 8)
-                            .map((ub) => `${ub.provider}/${ub.context}: ${ub.count}`)
-                            .join(" · ")}
-                        </dd>
-                      </div>
-                    </dl>
-                  )}
-                </div>
+                <ArchiveDoctorPanel
+                  report={doctorReport}
+                  busy={busy}
+                  onRun={() => void runDoctor()}
+                />
                 <div className="ct-setting">
                   <h3>{t("developer")}</h3>
                   <button
