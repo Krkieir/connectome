@@ -8,6 +8,7 @@ import {
   Square,
   Upload,
 } from "lucide-react";
+import { ProviderAccountsBar } from "./ProviderAccountsBar";
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { ChatGptAuthStatus, GeminiSyncProgress } from "../api/types";
@@ -113,12 +114,8 @@ export function ChatGptSyncWidget({
     setError(null);
     try {
       await client.logoutChatGpt();
-      setAuth({
-        authenticated: false,
-        has_access_token: false,
-        source: null,
-        updated_at: null,
-      });
+      await refreshAuth();
+      onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -182,6 +179,20 @@ export function ChatGptSyncWidget({
           <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
+
+      <ProviderAccountsBar
+        client={client}
+        provider="chatgpt"
+        supportsToken
+        cookiePlaceholder={t("widgetChatGptCookiePlaceholder")}
+        tokenPlaceholder={t("widgetChatGptTokenPlaceholder")}
+        refreshKey={auth?.updated_at ?? String(auth?.authenticated ?? false)}
+        onChanged={() => {
+          void refreshAuth();
+          onSyncFinished?.();
+        }}
+        onError={(msg) => setError(msg)}
+      />
 
       <div className="gemini-sync-actions">
         <button

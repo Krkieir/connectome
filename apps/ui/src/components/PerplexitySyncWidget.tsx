@@ -8,6 +8,7 @@ import {
   Square,
   Upload,
 } from "lucide-react";
+import { ProviderAccountsBar } from "./ProviderAccountsBar";
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { GeminiSyncProgress, PerplexityAuthStatus } from "../api/types";
@@ -107,13 +108,7 @@ export function PerplexitySyncWidget({
     setError(null);
     try {
       await client.logoutPerplexity();
-      setAuth({
-        authenticated: false,
-        email: null,
-        label: null,
-        source: null,
-        updated_at: null,
-      });
+      await refreshAuth();
       onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -174,6 +169,18 @@ export function PerplexitySyncWidget({
           <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
+
+      <ProviderAccountsBar
+        client={client}
+        provider="perplexity"
+        cookiePlaceholder={t("widgetPerplexityCookiePlaceholder")}
+        refreshKey={auth?.updated_at ?? String(auth?.authenticated ?? false)}
+        onChanged={() => {
+          void refreshAuth();
+          onSyncFinished?.();
+        }}
+        onError={(msg) => setError(msg)}
+      />
 
       <div className="gemini-sync-actions">
         <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>

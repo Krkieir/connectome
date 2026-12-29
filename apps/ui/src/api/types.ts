@@ -1757,3 +1757,23 @@ export interface ProjectExportResult {
   included_media: number;
   target_path?: string;
 }
+
+export interface ProviderAccountSummary {
+  id: string;
+  provider: string;
+  label: string;
+  email?: string | null;
+  has_token: boolean;
+  source: string;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface UpsertProviderAccountInput {
+  account_id?: string;
+  label?: string;
+  cookie_header: string;
+  token?: string;
+  user_agent?: string;
+  set_active?: boolean;
+}

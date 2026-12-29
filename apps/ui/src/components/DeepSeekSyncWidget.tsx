@@ -8,6 +8,7 @@ import {
   Square,
   Upload,
 } from "lucide-react";
+import { ProviderAccountsBar } from "./ProviderAccountsBar";
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { DeepSeekAuthStatus, GeminiSyncProgress } from "../api/types";
@@ -112,14 +113,7 @@ export function DeepSeekSyncWidget({
     setError(null);
     try {
       await client.logoutDeepSeek();
-      setAuth({
-        authenticated: false,
-        has_bearer_token: false,
-        email: null,
-        label: null,
-        source: null,
-        updated_at: null,
-      });
+      await refreshAuth();
       onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -180,6 +174,20 @@ export function DeepSeekSyncWidget({
           <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
+
+      <ProviderAccountsBar
+        client={client}
+        provider="deepseek"
+        supportsToken
+        cookiePlaceholder={t("widgetDeepSeekCookiePlaceholder")}
+        tokenPlaceholder={t("widgetDeepSeekTokenPlaceholder")}
+        refreshKey={auth?.updated_at ?? String(auth?.authenticated ?? false)}
+        onChanged={() => {
+          void refreshAuth();
+          onSyncFinished?.();
+        }}
+        onError={(msg) => setError(msg)}
+      />
 
       <div className="gemini-sync-actions">
         <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>

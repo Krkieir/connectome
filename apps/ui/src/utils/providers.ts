@@ -34,7 +34,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_webview_login: true,
     supports_manual_auth: true,
     supports_json_import: true,
-    supports_multi_account: false,
+    supports_multi_account: true,
     coming_soon: false,
     sync_sources: [
       {
@@ -53,7 +53,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_webview_login: true,
     supports_manual_auth: true,
     supports_json_import: true,
-    supports_multi_account: false,
+    supports_multi_account: true,
     coming_soon: false,
     sync_sources: [
       {
@@ -72,7 +72,7 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_webview_login: true,
     supports_manual_auth: true,
     supports_json_import: true,
-    supports_multi_account: false,
+    supports_multi_account: true,
     coming_soon: false,
     sync_sources: [
       {

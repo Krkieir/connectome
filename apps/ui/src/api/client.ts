@@ -7,6 +7,8 @@ import { coreDict } from "../i18n/locales/core";
 const tCore = createTranslator(coreDict);
 import type {
   AccountHealthStatus,
+  ProviderAccountSummary,
+  UpsertProviderAccountInput,
   AgentRequest,
   AgentResponse,
   AiConfig,
@@ -155,6 +157,24 @@ export interface ApiClient {
     accountId: string,
     label: string,
   ): Promise<GoogleAccountSummary[]>;
+  listProviderAccounts(provider: string): Promise<ProviderAccountSummary[]>;
+  upsertProviderAccount(
+    provider: string,
+    input: UpsertProviderAccountInput,
+  ): Promise<ProviderAccountSummary>;
+  activateProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]>;
+  renameProviderAccount(
+    provider: string,
+    accountId: string,
+    label: string,
+  ): Promise<ProviderAccountSummary[]>;
+  removeProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]>;
   logoutGemini(): Promise<void>;
   startGeminiSync(options?: boolean | StartSyncOptions): Promise<GeminiSyncProgress>;
   startMyActivitySync(): Promise<GeminiSyncProgress>;
@@ -575,6 +595,59 @@ export class TauriApiClient implements ApiClient {
     return invoke<GoogleAccountSummary[]>("rename_google_account", {
       accountId,
       label,
+    });
+  }
+
+  listProviderAccounts(provider: string): Promise<ProviderAccountSummary[]> {
+    return invoke<ProviderAccountSummary[]>("list_provider_accounts_cmd", {
+      provider,
+    });
+  }
+
+  upsertProviderAccount(
+    provider: string,
+    input: UpsertProviderAccountInput,
+  ): Promise<ProviderAccountSummary> {
+    return invoke<ProviderAccountSummary>("upsert_provider_account_cmd", {
+      provider,
+      accountId: input.account_id,
+      label: input.label,
+      cookieHeader: input.cookie_header,
+      token: input.token,
+      userAgent: input.user_agent,
+      setActive: input.set_active ?? true,
+    });
+  }
+
+  activateProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return invoke<ProviderAccountSummary[]>("set_active_provider_account_cmd", {
+      provider,
+      accountId,
+    });
+  }
+
+  renameProviderAccount(
+    provider: string,
+    accountId: string,
+    label: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return invoke<ProviderAccountSummary[]>("rename_provider_account_cmd", {
+      provider,
+      accountId,
+      label,
+    });
+  }
+
+  removeProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return invoke<ProviderAccountSummary[]>("remove_provider_account_cmd", {
+      provider,
+      accountId,
     });
   }
 
@@ -1541,6 +1614,59 @@ export class HttpApiClient implements ApiClient {
         method: "POST",
         body: JSON.stringify({ account_id: accountId, label }),
       },
+    );
+  }
+
+  listProviderAccounts(provider: string): Promise<ProviderAccountSummary[]> {
+    return this.request<ProviderAccountSummary[]>(
+      `/api/v1/sync/providers/${encodeURIComponent(provider)}/accounts`,
+    );
+  }
+
+  upsertProviderAccount(
+    provider: string,
+    input: UpsertProviderAccountInput,
+  ): Promise<ProviderAccountSummary> {
+    return this.request<ProviderAccountSummary>(
+      `/api/v1/sync/providers/${encodeURIComponent(provider)}/accounts`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  }
+
+  activateProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return this.request<ProviderAccountSummary[]>(
+      `/api/v1/sync/providers/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}/activate`,
+      { method: "POST" },
+    );
+  }
+
+  renameProviderAccount(
+    provider: string,
+    accountId: string,
+    label: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return this.request<ProviderAccountSummary[]>(
+      `/api/v1/sync/providers/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ label }),
+      },
+    );
+  }
+
+  removeProviderAccount(
+    provider: string,
+    accountId: string,
+  ): Promise<ProviderAccountSummary[]> {
+    return this.request<ProviderAccountSummary[]>(
+      `/api/v1/sync/providers/${encodeURIComponent(provider)}/accounts/${encodeURIComponent(accountId)}`,
+      { method: "DELETE" },
     );
   }
 
