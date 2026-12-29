@@ -214,7 +214,7 @@ const ru = {
   onlyMyMessages: "Только по моим сообщениям",
   chatBackendAria: "Где вести чат",
   providerLabel: "Провайдер",
-  providerModelCount: "{count} мод.",
+  providerModelCount: "{count} {unit}",
   addProvider: "Добавить провайдера",
   customModelLabel: "Своя модель",
   enterModelNamePlaceholder: "Введите имя модели",
