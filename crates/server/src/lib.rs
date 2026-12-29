@@ -213,6 +213,20 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sync/antigravity", post(sync::start_antigravity_sync))
         .route("/providers", get(sync::get_providers))
         .route("/providers/health", get(sync::get_providers_health))
+        .route(
+            "/sync/providers/{provider}/accounts",
+            get(sync_ext::list_provider_accounts_route)
+                .post(sync_ext::upsert_provider_account_route),
+        )
+        .route(
+            "/sync/providers/{provider}/accounts/{account_id}/activate",
+            post(sync_ext::activate_provider_account_route),
+        )
+        .route(
+            "/sync/providers/{provider}/accounts/{account_id}",
+            axum::routing::patch(sync_ext::rename_provider_account_route)
+                .delete(sync_ext::remove_provider_account_route),
+        )
         .route("/sync/provider/{provider}", post(sync::start_provider_sync))
         .route(
             "/sync/provider/{provider}/cancel",

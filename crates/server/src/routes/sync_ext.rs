@@ -16,7 +16,11 @@ use connectome_core::{
     save_chatgpt_session_file, save_deepseek_session_file, save_perplexity_session_file,
     set_sync_history_complete, update_account_label_if_default, update_chatgpt_session_identity,
     update_deepseek_session_identity, update_perplexity_session_identity, upsert_google_account_cookies,
-    load_google_accounts,
+    load_google_accounts, ProviderAccountSummary, list_provider_accounts as core_list_provider_accounts,
+    remove_provider_account as core_remove_provider_account,
+    rename_provider_account as core_rename_provider_account,
+    set_active_provider_account as core_set_active_provider_account,
+    upsert_provider_account as core_upsert_provider_account,
 };
 use connectome_index::{GraphConfig, IndexDb, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::{Deserialize, Serialize};
@@ -1142,6 +1146,93 @@ async fn finish_provider_sync(
     *state.last_sync_progress.write().await = Some(done.clone());
     let _ = state.events_tx.send(ServerEvent::SyncProgress(done));
     Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertProviderAccountRequest {
+    #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub cookie_header: String,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default = "default_true")]
+    pub set_active: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameProviderAccountRequest {
+    pub label: String,
+}
+
+pub async fn list_provider_accounts_route(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+) -> ApiResult<Vec<ProviderAccountSummary>> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_list_provider_accounts(&cache_dir, &provider)
+        .map(Json)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+pub async fn upsert_provider_account_route(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    Json(req): Json<UpsertProviderAccountRequest>,
+) -> ApiResult<ProviderAccountSummary> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_upsert_provider_account(
+        &cache_dir,
+        &provider,
+        req.account_id.as_deref(),
+        req.label.as_deref(),
+        &req.cookie_header,
+        req.token.as_deref(),
+        req.user_agent.as_deref(),
+        "manual",
+        req.set_active,
+    )
+    .map(Json)
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+pub async fn activate_provider_account_route(
+    State(state): State<AppState>,
+    Path((provider, account_id)): Path<(String, String)>,
+) -> ApiResult<Vec<ProviderAccountSummary>> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_set_active_provider_account(&cache_dir, &provider, &account_id)
+        .map(Json)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+pub async fn rename_provider_account_route(
+    State(state): State<AppState>,
+    Path((provider, account_id)): Path<(String, String)>,
+    Json(req): Json<RenameProviderAccountRequest>,
+) -> ApiResult<Vec<ProviderAccountSummary>> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_rename_provider_account(&cache_dir, &provider, &account_id, &req.label)
+        .map(Json)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
+}
+
+pub async fn remove_provider_account_route(
+    State(state): State<AppState>,
+    Path((provider, account_id)): Path<(String, String)>,
+) -> ApiResult<Vec<ProviderAccountSummary>> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_remove_provider_account(&cache_dir, &provider, &account_id)
+        .map(Json)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e))
 }
 
 #[cfg(test)]
