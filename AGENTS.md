@@ -20,6 +20,7 @@ Run from the repository root.
 - Desktop release: `cargo build --release -p connectome-desktop --features tauri/custom-protocol`
 - One test: `cargo test -q -p <crate> <test_name>`; one suite: `cargo test -q -p <crate> --test <file in crates/*/tests>`
 - Extractor: `extractors/bulk-cdp/README.md`
+- Releases & Android pre-releases (version bumps, signing, zip/APK packaging, `gh release create`): `docs/releasing.md`
 
 ### Full Verification
 There is no CI, linter or UI test runner. Before finishing, run the rows that match your change (docs only: none):
