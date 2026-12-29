@@ -16,7 +16,12 @@ use connectome_core::{
     load_perplexity_session_file,
     remove_deepseek_session_file, remove_perplexity_session_file, save_deepseek_session_file,
     save_perplexity_session_file, set_sync_history_complete, update_deepseek_session_identity,
-    update_perplexity_session_identity,
+    update_perplexity_session_identity, ProviderAccountSummary,
+    list_provider_accounts as core_list_provider_accounts,
+    remove_provider_account as core_remove_provider_account,
+    rename_provider_account as core_rename_provider_account,
+    set_active_provider_account as core_set_active_provider_account,
+    upsert_provider_account as core_upsert_provider_account,
 };
 #[cfg(any(not(mobile), target_os = "android"))]
 use connectome_core::parse_deepseek_user_token;
@@ -1050,4 +1055,70 @@ async fn finish_desktop_sync(
     crate::sync_notify::report_chat_progress(app, &prog);
     let _ = app.emit("gemini-sync-progress", prog);
     Ok(last_error)
+}
+
+#[tauri::command]
+pub async fn list_provider_accounts_cmd(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<Vec<ProviderAccountSummary>, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_list_provider_accounts(&cache_dir, &provider)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn upsert_provider_account_cmd(
+    state: State<'_, AppState>,
+    provider: String,
+    account_id: Option<String>,
+    label: Option<String>,
+    cookie_header: String,
+    token: Option<String>,
+    user_agent: Option<String>,
+    set_active: Option<bool>,
+) -> Result<ProviderAccountSummary, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_upsert_provider_account(
+        &cache_dir,
+        &provider,
+        account_id.as_deref(),
+        label.as_deref(),
+        &cookie_header,
+        token.as_deref(),
+        user_agent.as_deref(),
+        "manual",
+        set_active.unwrap_or(true),
+    )
+}
+
+#[tauri::command]
+pub async fn set_active_provider_account_cmd(
+    state: State<'_, AppState>,
+    provider: String,
+    account_id: String,
+) -> Result<Vec<ProviderAccountSummary>, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_set_active_provider_account(&cache_dir, &provider, &account_id)
+}
+
+#[tauri::command]
+pub async fn rename_provider_account_cmd(
+    state: State<'_, AppState>,
+    provider: String,
+    account_id: String,
+    label: String,
+) -> Result<Vec<ProviderAccountSummary>, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_rename_provider_account(&cache_dir, &provider, &account_id, &label)
+}
+
+#[tauri::command]
+pub async fn remove_provider_account_cmd(
+    state: State<'_, AppState>,
+    provider: String,
+    account_id: String,
+) -> Result<Vec<ProviderAccountSummary>, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    core_remove_provider_account(&cache_dir, &provider, &account_id)
 }

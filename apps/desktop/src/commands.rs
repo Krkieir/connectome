@@ -4094,29 +4094,33 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
     if cfg.sync_chatgpt
         && pause_err.is_none()
         && !state.sync_cancel.load(Ordering::Relaxed)
-        && let Some(session) = load_chatgpt_session_file(&cache_dir)
     {
-        match run_desktop_chatgpt_sync(
-            app,
-            &state,
-            &cache_dir,
-            &store,
-            &session.cookie_header,
-            session.access_token.as_deref(),
-            session.user_agent.as_deref(),
-            false,
-        )
-        .await
-        {
-            Ok(last_error) => {
-                pause_err = last_error.filter(|e| is_auto_pause_error(e));
-                summary_parts.push("ChatGPT: ok".to_string());
+        for session in connectome_core::collect_provider_sync_accounts(&cache_dir, "chatgpt") {
+            if pause_err.is_some() || state.sync_cancel.load(Ordering::Relaxed) {
+                break;
             }
-            Err(e) => {
-                if is_auto_pause_error(&e) {
-                    pause_err = Some(e.clone());
+            match run_desktop_chatgpt_sync(
+                app,
+                &state,
+                &cache_dir,
+                &store,
+                &session.cookie_header,
+                session.token.as_deref(),
+                session.user_agent.as_deref(),
+                false,
+            )
+            .await
+            {
+                Ok(last_error) => {
+                    pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                    summary_parts.push(format!("ChatGPT ({}): ok", session.label));
                 }
-                any_err = Some(e);
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
             }
         }
     }
@@ -4136,30 +4140,34 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
     if cfg.sync_deepseek
         && pause_err.is_none()
         && !state.sync_cancel.load(Ordering::Relaxed)
-        && let Some(ds) = connectome_core::load_deepseek_session_file(&cache_dir)
     {
-        match crate::commands_ext::run_desktop_deepseek_sync(
-            app,
-            &state,
-            &cache_dir,
-            &db,
-            &store,
-            &ds.cookie_header,
-            ds.bearer_token.as_deref(),
-            ds.user_agent.as_deref(),
-            false,
-        )
-        .await
-        {
-            Ok(last_error) => {
-                pause_err = last_error.filter(|e| is_auto_pause_error(e));
-                summary_parts.push("DeepSeek: ok".to_string());
+        for ds in connectome_core::collect_provider_sync_accounts(&cache_dir, "deepseek") {
+            if pause_err.is_some() || state.sync_cancel.load(Ordering::Relaxed) {
+                break;
             }
-            Err(e) => {
-                if is_auto_pause_error(&e) {
-                    pause_err = Some(e.clone());
+            match crate::commands_ext::run_desktop_deepseek_sync(
+                app,
+                &state,
+                &cache_dir,
+                &db,
+                &store,
+                &ds.cookie_header,
+                ds.token.as_deref(),
+                ds.user_agent.as_deref(),
+                false,
+            )
+            .await
+            {
+                Ok(last_error) => {
+                    pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                    summary_parts.push(format!("DeepSeek ({}): ok", ds.label));
                 }
-                any_err = Some(e);
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
             }
         }
     }
@@ -4167,29 +4175,33 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
     if cfg.sync_perplexity
         && pause_err.is_none()
         && !state.sync_cancel.load(Ordering::Relaxed)
-        && let Some(px) = connectome_core::load_perplexity_session_file(&cache_dir)
     {
-        match crate::commands_ext::run_desktop_perplexity_sync(
-            app,
-            &state,
-            &cache_dir,
-            &db,
-            &store,
-            &px.cookie_header,
-            px.user_agent.as_deref(),
-            false,
-        )
-        .await
-        {
-            Ok(last_error) => {
-                pause_err = last_error.filter(|e| is_auto_pause_error(e));
-                summary_parts.push("Perplexity: ok".to_string());
+        for px in connectome_core::collect_provider_sync_accounts(&cache_dir, "perplexity") {
+            if pause_err.is_some() || state.sync_cancel.load(Ordering::Relaxed) {
+                break;
             }
-            Err(e) => {
-                if is_auto_pause_error(&e) {
-                    pause_err = Some(e.clone());
+            match crate::commands_ext::run_desktop_perplexity_sync(
+                app,
+                &state,
+                &cache_dir,
+                &db,
+                &store,
+                &px.cookie_header,
+                px.user_agent.as_deref(),
+                false,
+            )
+            .await
+            {
+                Ok(last_error) => {
+                    pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                    summary_parts.push(format!("Perplexity ({}): ok", px.label));
                 }
-                any_err = Some(e);
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
             }
         }
     }
