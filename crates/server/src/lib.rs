@@ -5,7 +5,7 @@ pub mod routes;
 pub mod state;
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
 use axum::middleware;
@@ -51,6 +51,7 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
     let mut store_opt = None;
     let mut widget_opt = None;
     let mut watcher_opt = None;
+    let mut initial_change_rx = None;
 
     if let Some(ref archive_dir) = persisted.archive_dir {
         let store = ArchiveStore::new(archive_dir);
@@ -72,6 +73,7 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
             && let Ok(w) = ArchiveWatcher::start(watcher_db, store.clone())
         {
             let mut rx = w.subscribe();
+            initial_change_rx = Some(w.subscribe_changes());
             let tx = events_tx.clone();
             tokio::spawn(async move {
                 while let Ok(evt) = rx.recv().await {
@@ -113,6 +115,8 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         auto_sync_notify: Arc::new(Notify::new()),
         cloud_sync_in_progress: Arc::new(AtomicBool::new(false)),
         cloud_sync_cancel: Arc::new(AtomicBool::new(false)),
+        cloud_sync_change_pending: Arc::new(AtomicBool::new(false)),
+        cloud_sync_last_finished_ms: Arc::new(AtomicU64::new(0)),
         last_cloud_sync_progress: Arc::new(RwLock::new(None)),
         cloud_sync_notify: Arc::new(Notify::new()),
         auth_token,
@@ -122,6 +126,19 @@ pub async fn init_app_state(opts: ServerInitOptions) -> Result<AppState, IndexEr
         mcp_allow_stdio_config: env_flag("CONNECTOME_MCP_ALLOW_STDIO_CONFIG"),
         http_client: reqwest::Client::new(),
     };
+    if let Some(mut change_rx) = initial_change_rx {
+        let state_for_changes = state.clone();
+        tokio::spawn(async move {
+            loop {
+                match change_rx.recv().await {
+                    Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        cloud_sync::request_cloud_sync_on_change(&state_for_changes);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+    }
     sync::spawn_auto_sync_scheduler(state.clone());
     cloud_sync::spawn_cloud_sync_scheduler(state.clone());
     Ok(state)

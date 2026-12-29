@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 
 use connectome_ai::McpGateway;
@@ -69,6 +69,8 @@ pub struct AppState {
     pub auto_sync_notify: Arc<Notify>,
     pub cloud_sync_in_progress: Arc<AtomicBool>,
     pub cloud_sync_cancel: Arc<AtomicBool>,
+    pub cloud_sync_change_pending: Arc<AtomicBool>,
+    pub cloud_sync_last_finished_ms: Arc<AtomicU64>,
     pub last_cloud_sync_progress: Arc<RwLock<Option<CloudSyncProgress>>>,
     pub cloud_sync_notify: Arc<Notify>,
     pub auth_token: Option<String>,

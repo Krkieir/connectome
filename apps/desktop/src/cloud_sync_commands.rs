@@ -14,6 +14,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::AppState;
 
+const CHANGE_SYNC_DEBOUNCE: Duration = Duration::from_secs(10);
+const CHANGE_SYNC_MAX_WAIT: Duration = Duration::from_secs(30);
+const POST_SYNC_COOLDOWN_MS: u64 = 3_000;
+
 struct DesktopCloudSyncGuard {
     app_handle: AppHandle,
 }
@@ -21,6 +25,10 @@ struct DesktopCloudSyncGuard {
 impl Drop for DesktopCloudSyncGuard {
     fn drop(&mut self) {
         let state = self.app_handle.state::<AppState>();
+        let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+        state
+            .cloud_sync_last_finished_ms
+            .store(now_ms, Ordering::Release);
         state.cloud_sync_in_progress.store(false, Ordering::Release);
         if let Ok(rt) = state.runtime.try_read()
             && let Some(ref w) = rt.watcher
@@ -28,6 +36,43 @@ impl Drop for DesktopCloudSyncGuard {
             w.set_paused(false);
         }
     }
+}
+
+fn is_cloud_configured(cache_dir: &std::path::Path, config: &CloudSyncConfig) -> bool {
+    find_cloud_service(&config.provider).is_some_and(|s| {
+        s.account(cache_dir).is_some()
+            && config
+                .folders
+                .get(s.id())
+                .is_some_and(|f| !f.id.trim().is_empty())
+    })
+}
+
+/// Requests a debounced cloud upload after a local chat/annotation change.
+pub fn request_cloud_sync_on_change(app_handle: &AppHandle) {
+    let state = app_handle.state::<AppState>();
+    if state.cloud_sync_in_progress.load(Ordering::Acquire) {
+        return;
+    }
+    let last_ms = state.cloud_sync_last_finished_ms.load(Ordering::Acquire);
+    let now_ms = Utc::now().timestamp_millis().max(0) as u64;
+    if last_ms > 0 && now_ms.saturating_sub(last_ms) < POST_SYNC_COOLDOWN_MS {
+        return;
+    }
+    let Ok(rt) = state.runtime.try_read() else {
+        return;
+    };
+    let config = load_cloud_sync_config(&rt.local_cache_dir);
+    if !config.sync_on_change
+        || !config.direction.allows_up()
+        || !is_cloud_configured(&rt.local_cache_dir, &config)
+    {
+        return;
+    }
+    state
+        .cloud_sync_change_pending
+        .store(true, Ordering::Release);
+    state.cloud_sync_notify.notify_one();
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -167,6 +212,9 @@ async fn spawn_cloud_sync_job(app_handle: AppHandle) -> Result<bool, String> {
     {
         return Ok(false);
     }
+    state
+        .cloud_sync_change_pending
+        .store(false, Ordering::Release);
 
     let (cache_dir, store_opt, db) = {
         let rt = state.runtime.read().await;
@@ -315,15 +363,40 @@ pub fn spawn_cloud_sync_scheduler(app_handle: AppHandle) {
     tokio::spawn(async move {
         loop {
             let state = app_handle.state::<AppState>();
+            if state
+                .cloud_sync_change_pending
+                .swap(false, Ordering::AcqRel)
+            {
+                let started = tokio::time::Instant::now();
+                loop {
+                    let elapsed = started.elapsed();
+                    if elapsed >= CHANGE_SYNC_MAX_WAIT {
+                        break;
+                    }
+                    let wait = CHANGE_SYNC_DEBOUNCE.min(CHANGE_SYNC_MAX_WAIT - elapsed);
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => break,
+                        _ = state.cloud_sync_notify.notified() => {
+                            if !state.cloud_sync_change_pending.swap(false, Ordering::AcqRel) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+                let config = load_cloud_sync_config(&cache_dir);
+                if config.sync_on_change
+                    && config.direction.allows_up()
+                    && is_cloud_configured(&cache_dir, &config)
+                {
+                    let _ = spawn_cloud_sync_job(app_handle.clone()).await;
+                }
+                continue;
+            }
+
             let cache_dir = state.runtime.read().await.local_cache_dir.clone();
             let config = load_cloud_sync_config(&cache_dir);
-            let configured = find_cloud_service(&config.provider).is_some_and(|s| {
-                s.account(&cache_dir).is_some()
-                    && config
-                        .folders
-                        .get(s.id())
-                        .is_some_and(|f| !f.id.trim().is_empty())
-            });
+            let configured = is_cloud_configured(&cache_dir, &config);
 
             if !configured
                 || config.direction == CloudSyncDirection::Off

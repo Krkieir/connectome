@@ -176,10 +176,26 @@ pub async fn set_config(
         && let Ok(w) = ArchiveWatcher::start(watcher_db, store.clone())
     {
         let mut rx = w.subscribe();
+        let mut change_rx = w.subscribe_changes();
         let tx = state.events_tx.clone();
+        let state_for_changes = state.clone();
         tokio::spawn(async move {
-            while let Ok(evt) = rx.recv().await {
-                let _ = tx.send(ServerEvent::ArchiveUpdated(evt));
+            loop {
+                tokio::select! {
+                    res = rx.recv() => match res {
+                        Ok(evt) => {
+                            let _ = tx.send(ServerEvent::ArchiveUpdated(evt));
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    },
+                    res = change_rx.recv() => match res {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            crate::routes::cloud_sync::request_cloud_sync_on_change(&state_for_changes);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    },
+                }
             }
         });
         Some(w)

@@ -156,6 +156,9 @@ pub struct CloudSyncConfig {
     /// Periodic auto-sync interval in minutes (0 = manual only).
     #[serde(default)]
     pub interval_minutes: u32,
+    /// Automatically trigger a debounced cloud sync whenever local chats/annotations change.
+    #[serde(default = "default_true")]
+    pub sync_on_change: bool,
     #[serde(default)]
     pub folders: BTreeMap<String, CloudFolderSelection>,
 }
@@ -164,12 +167,17 @@ fn default_provider() -> String {
     CLOUD_PROVIDER_NONE.to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for CloudSyncConfig {
     fn default() -> Self {
         Self {
             provider: default_provider(),
             direction: CloudSyncDirection::Both,
             interval_minutes: 0,
+            sync_on_change: true,
             folders: BTreeMap::new(),
         }
     }

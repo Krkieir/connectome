@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use connectome_ai::McpGateway;
 use connectome_core::cloud::CloudSyncProgress;
@@ -50,6 +50,8 @@ pub struct AppState {
     pub auto_sync_notify: Arc<Notify>,
     pub cloud_sync_in_progress: Arc<AtomicBool>,
     pub cloud_sync_cancel: Arc<AtomicBool>,
+    pub cloud_sync_change_pending: Arc<AtomicBool>,
+    pub cloud_sync_last_finished_ms: Arc<AtomicU64>,
     pub last_cloud_sync_progress: Arc<RwLock<Option<CloudSyncProgress>>>,
     pub cloud_sync_notify: Arc<Notify>,
     pub login_window_target: RwLock<Option<(String, String)>>,
@@ -90,6 +92,8 @@ impl AppState {
             auto_sync_notify: Arc::new(Notify::new()),
             cloud_sync_in_progress: Arc::new(AtomicBool::new(false)),
             cloud_sync_cancel: Arc::new(AtomicBool::new(false)),
+            cloud_sync_change_pending: Arc::new(AtomicBool::new(false)),
+            cloud_sync_last_finished_ms: Arc::new(AtomicU64::new(0)),
             last_cloud_sync_progress: Arc::new(RwLock::new(None)),
             cloud_sync_notify: Arc::new(Notify::new()),
             login_window_target: RwLock::new(None),
@@ -141,11 +145,29 @@ impl AppState {
 
         let watcher = ArchiveWatcher::start(db.clone(), store.clone()).map_err(|e| e.to_string())?;
         let mut rx = watcher.subscribe();
+        let mut change_rx = watcher.subscribe_changes();
         let app_clone = app_handle.clone();
         let forwarder = tokio::spawn(async move {
-            while let Ok(evt) = rx.recv().await {
-                if let Err(err) = app_clone.emit("archive-updated", &evt) {
-                    warn!("Failed to emit archive-updated event: {err}");
+            loop {
+                tokio::select! {
+                    res = rx.recv() => match res {
+                        Ok(evt) => {
+                            if let Err(err) = app_clone.emit("archive-updated", &evt) {
+                                warn!("Failed to emit archive-updated event: {err}");
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    },
+                    res = change_rx.recv() => match res {
+                        Ok(()) => {
+                            crate::cloud_sync_commands::request_cloud_sync_on_change(&app_clone);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            crate::cloud_sync_commands::request_cloud_sync_on_change(&app_clone);
+                        }
+                    },
                 }
             }
         });

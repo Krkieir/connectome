@@ -32,6 +32,7 @@ impl IndexUpdateEvent {
 pub struct ArchiveWatcher {
     _watcher: RecommendedWatcher,
     events_tx: broadcast::Sender<IndexUpdateEvent>,
+    changes_tx: broadcast::Sender<()>,
     paused: Arc<AtomicBool>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     join_handle: Option<JoinHandle<()>>,
@@ -57,6 +58,8 @@ impl ArchiveWatcher {
         let (raw_tx, mut raw_rx) = mpsc::unbounded_channel::<()>();
         let (events_tx, _) = broadcast::channel::<IndexUpdateEvent>(64);
         let events_tx_clone = events_tx.clone();
+        let (changes_tx, _) = broadcast::channel::<()>(64);
+        let changes_tx_clone = changes_tx.clone();
         let paused = Arc::new(AtomicBool::new(false));
         let paused_clone = paused.clone();
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
@@ -104,6 +107,9 @@ impl ArchiveWatcher {
                             continue;
                         }
 
+                        // Emit raw change signal even if the app already called sync_from_archive synchronously.
+                        let _ = changes_tx_clone.send(());
+
                         let db_clone = db.clone();
                         let store_clone = store.clone();
                         match tokio::task::spawn_blocking(move || sync_from_archive(&db_clone, &store_clone)).await {
@@ -128,6 +134,7 @@ impl ArchiveWatcher {
         Ok(Self {
             _watcher: watcher,
             events_tx,
+            changes_tx,
             paused,
             shutdown_tx: Some(shutdown_tx),
             join_handle: Some(join_handle),
@@ -140,6 +147,12 @@ impl ArchiveWatcher {
 
     pub fn subscribe(&self) -> broadcast::Receiver<IndexUpdateEvent> {
         self.events_tx.subscribe()
+    }
+
+    /// Fires on every unpaused filesystem change in watched archive folders,
+    /// including edits that the app already indexed synchronously.
+    pub fn subscribe_changes(&self) -> broadcast::Receiver<()> {
+        self.changes_tx.subscribe()
     }
 
     pub async fn shutdown(mut self) {
