@@ -70,6 +70,7 @@ impl McpContext {
             store: self.store.clone(),
             db: self.db.clone(),
             allow_write: self.allow_write,
+            scope_project_id: None,
         }
     }
 }

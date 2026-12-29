@@ -7,9 +7,11 @@ use connectome_core::{
     fork_chat, write_atomic,
 };
 use connectome_index::{
-    EmbeddingRecord, IndexDb, SearchHit, SearchQuery, VerifiedCitation, get_cached_ai_summary,
-    get_embedding_status, get_related_chats, hybrid_search, list_pending_embedding_chats,
-    load_active_messages_for_ai, load_chat_chunks_for_embedding, replace_chat_embeddings,
+    EmbeddingRecord, IndexDb, ProjectLinkRole, SearchHit, SearchQuery, VerifiedCitation,
+    export_chat_passport_and_links_to_archive, export_project_to_archive, get_cached_ai_summary,
+    get_embedding_status, get_project, get_related_chats, hybrid_search,
+    list_pending_embedding_chats, list_project_chats, load_active_messages_for_ai,
+    load_chat_chunks_for_embedding, pin_chat_to_project, replace_chat_embeddings,
     sync_from_archive, upsert_ai_summary, verify_citation,
 };
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,63 @@ pub enum AskScope {
     AroundChat {
         chat_id: String,
     },
+}
+
+impl AskScope {
+    /// Returns the trimmed project ID when the scope is filtered to a specific project.
+    pub fn project_id(&self) -> Option<&str> {
+        match self {
+            AskScope::Filtered { project_id, .. } => project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            _ => None,
+        }
+    }
+}
+
+/// Manually pins a chat to a project and exports both contour and passport files to the archive.
+pub fn attach_chat_to_project(
+    store: &ArchiveStore,
+    db: &IndexDb,
+    chat_id: &str,
+    project_id: &str,
+) -> Result<(), AiError> {
+    let pid = project_id.trim();
+    if pid.is_empty() {
+        return Ok(());
+    }
+    pin_chat_to_project(db, pid, chat_id, ProjectLinkRole::Primary, None, true)?;
+    let _ = export_project_to_archive(db, store, pid);
+    let _ = export_chat_passport_and_links_to_archive(db, store, chat_id);
+    Ok(())
+}
+
+pub(crate) fn attach_project_if_scoped(
+    store: &ArchiveStore,
+    db: &IndexDb,
+    chat_id: &str,
+    scope: &AskScope,
+) {
+    if let Some(pid) = scope.project_id() {
+        if let Err(err) = attach_chat_to_project(store, db, chat_id, pid) {
+            tracing::warn!("Failed to attach chat {chat_id} to project {pid}: {err}");
+        }
+    }
+}
+
+fn project_scope_prompt_note(db: &IndexDb, project_id: Option<&str>) -> String {
+    let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let name = get_project(db, pid)
+        .ok()
+        .flatten()
+        .map(|p| p.name)
+        .unwrap_or_else(|| pid.to_string());
+    format!(
+        "\nIMPORTANT: This request is strictly scoped to project «{name}» (id: {pid}). Use ONLY chats belonging to this project."
+    )
 }
 
 impl Default for AskScope {
@@ -314,7 +373,18 @@ where
     let (profile, model) = config.resolve_chat_target()?;
     let client = LlmClient::new(profile.clone())?;
 
-    let hits = retrieve_hits_for_scope(config, db, &req.question, &req.scope, req.only_user_messages, req.max_context_chats).await?;
+    let mut hits = retrieve_hits_for_scope(
+        config,
+        db,
+        &req.question,
+        &req.scope,
+        req.only_user_messages,
+        req.max_context_chats + usize::from(req.chat_id.is_some()),
+    )
+    .await?;
+    if let Some(exclude_id) = req.chat_id.as_deref() {
+        hits.retain(|h| h.chat_id != exclude_id);
+    }
 
     let mut context_blocks = Vec::new();
     let mut used_chat_ids = Vec::new();
@@ -325,11 +395,14 @@ where
         context_blocks.push(excerpt);
     }
 
-    let system_prompt = "You are Connectome AI, an assistant answering questions grounded strictly in the user's local chat archive.\n\
+    let project_note = project_scope_prompt_note(db, req.scope.project_id());
+    let system_prompt = format!(
+        "You are Connectome AI, an assistant answering questions grounded strictly in the user's local chat archive.{project_note}\n\
         Rules:\n\
         1. Cite specific facts or quotes using exact links in the format [[chat_id|node_id]] (or [[chat_id]] if general).\n\
         2. Never invent chat_ids or node_ids. Only cite IDs present in the provided context.\n\
-        3. Answer in the same language as the user's question.";
+        3. Answer in the same language as the user's question."
+    );
 
     let context_text = if context_blocks.is_empty() {
         "No matching chats were found in the selected scope.".to_string()
@@ -583,7 +656,18 @@ where
     let chat_client = LlmClient::new(chat_profile.clone())?;
 
     let query_text = req.query_hint.as_deref().unwrap_or(&req.prompt);
-    let hits = retrieve_hits_for_scope(config, db, query_text, &req.scope, true, req.max_chats).await?;
+    let mut hits = retrieve_hits_for_scope(
+        config,
+        db,
+        query_text,
+        &req.scope,
+        true,
+        req.max_chats + usize::from(req.chat_id.is_some()),
+    )
+    .await?;
+    if let Some(exclude_id) = req.chat_id.as_deref() {
+        hits.retain(|h| h.chat_id != exclude_id);
+    }
 
     let chat_hashes: HashMap<String, String> = db
         .get_chat_sync_markers()?
@@ -648,11 +732,14 @@ where
     }
 
     // REDUCE phase
-    let reduce_system = "You are Connectome AI performing deep longitudinal synthesis across multiple extracted chat cards.\n\
+    let project_note = project_scope_prompt_note(db, req.scope.project_id());
+    let reduce_system = format!(
+        "You are Connectome AI performing deep longitudinal synthesis across multiple extracted chat cards.{project_note}\n\
         Rules:\n\
         1. Synthesize patterns, evolution over time (using dates), and concrete insights.\n\
         2. Every key claim MUST cite its source using [[chat_id|node_id]] (when node_id is present) or [[chat_id]].\n\
-        3. Never invent IDs or quotes. Answer in the language of the user's prompt.";
+        3. Never invent IDs or quotes. Answer in the language of the user's prompt."
+    );
 
     let reduce_req = LlmRequest {
         model: chat_model.clone(),
@@ -1321,6 +1408,25 @@ async fn smart_search(
     let mut out: Vec<SearchHit> = merged.into_values().collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out.truncate(limit.clamp(1, 200));
+
+    // Broad questions inside a selected project (e.g. "о чём этот проект?") should still see project chats.
+    if out.is_empty() && project_id.is_some_and(|p| !p.trim().is_empty()) {
+        let fallback_sq = SearchQuery {
+            query: String::new(),
+            provider: provider.map(str::to_string),
+            account_id: account_id.map(str::to_string),
+            project_id: project_id.map(str::to_string),
+            tags: tags.to_vec(),
+            date_from: date_from.map(str::to_string),
+            date_to: date_to.map(str::to_string),
+            only_active_branch: true,
+            include_thinking: false,
+            limit: limit.clamp(1, 200),
+            offset: 0,
+        };
+        out = search_archive_safe(db, &fallback_sq)?;
+    }
+
     Ok(out)
 }
 
@@ -1437,6 +1543,8 @@ where
         .map(|t| format!("#{} ({})", t.tag, t.count))
         .collect();
 
+    let scoped_pid = req.scope.project_id().map(str::to_string);
+    let scoped_project_note = project_scope_prompt_note(db, scoped_pid.as_deref());
     let scope_desc = match &req.scope {
         AskScope::All => "entire archive".to_string(),
         AskScope::Filtered {
@@ -1445,10 +1553,22 @@ where
             project_id,
             tags,
             ..
-        } => format!(
-            "filtered (provider={:?}, account_id={:?}, project_id={:?}, tags={:?})",
-            provider, account_id, project_id, tags
-        ),
+        } => {
+            if let Some(pid) = project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let name = get_project(db, pid)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.name)
+                    .unwrap_or_else(|| pid.to_string());
+                format!(
+                    "STRICTLY project «{name}» (project_id={pid}, provider={provider:?}, account_id={account_id:?}, tags={tags:?}) — ONLY chats in this project may be searched or cited"
+                )
+            } else {
+                format!(
+                    "filtered (provider={provider:?}, account_id={account_id:?}, tags={tags:?})"
+                )
+            }
+        }
         AskScope::AroundChat { chat_id } => format!("around chat {chat_id}"),
     };
 
@@ -1637,13 +1757,30 @@ where
                     .filter(|s| !s.is_empty())
                     .collect();
                 let scope = if !syn_tags.is_empty() {
-                    AskScope::Filtered {
-                        provider: None,
-                        account_id: None,
-                        project_id: None,
-                        tags: syn_tags,
-                        date_from: None,
-                        date_to: None,
+                    match &req.scope {
+                        AskScope::Filtered {
+                            provider,
+                            account_id,
+                            project_id,
+                            date_from,
+                            date_to,
+                            ..
+                        } => AskScope::Filtered {
+                            provider: provider.clone(),
+                            account_id: account_id.clone(),
+                            project_id: project_id.clone(),
+                            tags: syn_tags,
+                            date_from: date_from.clone(),
+                            date_to: date_to.clone(),
+                        },
+                        _ => AskScope::Filtered {
+                            provider: None,
+                            account_id: None,
+                            project_id: None,
+                            tags: syn_tags,
+                            date_from: None,
+                            date_to: None,
+                        },
                     }
                 } else {
                     req.scope.clone()
@@ -1668,23 +1805,24 @@ where
                 .await?;
 
                 let saved_chat_id = if req.persist {
-                    Some(
-                        persist_connectome_exchange_auto_title(
-                            config,
-                            store,
-                            db,
-                            req.chat_id.as_deref(),
-                            &req.message,
-                            &res.answer,
-                            &res.model,
-                            serde_json::json!({
-                                "model": res.model,
-                                "tool_steps": tool_steps,
-                                "citations": res.citations,
-                            }),
-                        )
-                        .await?,
+                    let cid = persist_connectome_exchange_auto_title(
+                        config,
+                        store,
+                        db,
+                        req.chat_id.as_deref(),
+                        &req.message,
+                        &res.answer,
+                        &res.model,
+                        serde_json::json!({
+                            "model": res.model,
+                            "tool_steps": tool_steps,
+                            "citations": res.citations,
+                            "project_id": scoped_pid,
+                        }),
                     )
+                    .await?;
+                    attach_project_if_scoped(store, db, &cid, &req.scope);
+                    Some(cid)
                 } else {
                     None
                 };
@@ -1739,18 +1877,23 @@ where
         }
     }
 
-    // Fallback if planner ran 0 tool steps for a non-trivial query: run smart_search automatically
-    if observations.is_empty() && !extract_search_keywords(&req.message).is_empty() {
+    // Fallback if planner ran 0 tool steps for a non-trivial query (or any query inside a scoped project)
+    if observations.is_empty()
+        && (!extract_search_keywords(&req.message).is_empty() || scoped_pid.is_some())
+    {
         on_status("Ищу релевантные чаты в архиве...");
-        let hits = retrieve_hits_for_scope(
+        let mut hits = retrieve_hits_for_scope(
             config,
             db,
             &req.message,
             &req.scope,
             req.only_user_messages,
-            12,
+            12 + usize::from(req.chat_id.is_some()),
         )
         .await?;
+        if let Some(exclude_id) = req.chat_id.as_deref() {
+            hits.retain(|h| h.chat_id != exclude_id);
+        }
         let mut excerpts = Vec::new();
         for h in hits.iter().take(10) {
             used_chat_ids.push(h.chat_id.clone());
@@ -1774,7 +1917,7 @@ where
 
     on_status("Формулирую ответ...");
     let answer_system = format!(
-        "You are Connectome Agent answering the user based strictly on the verified tool observations from their local chat archive and connected external tools ({} total chats, {} total messages).\n\
+        "You are Connectome Agent answering the user based strictly on the verified tool observations from their local chat archive and connected external tools ({} total chats, {} total messages).{scoped_project_note}\n\
         Rules:\n\
         1. Cite specific chats or messages using [[chat_id|node_id]] (or [[chat_id]] when referring to a whole chat).\n\
         2. Never invent chat_ids, node_ids, or counts not present in the observations.\n\
@@ -1807,23 +1950,24 @@ where
     let resp = chat_client.stream_complete(&final_req, &mut on_delta).await?;
     let citations = extract_and_verify_citations(db, &resp.content)?;
     let saved_chat_id = if req.persist {
-        Some(
-            persist_connectome_exchange_auto_title(
-                config,
-                store,
-                db,
-                req.chat_id.as_deref(),
-                &req.message,
-                &resp.content,
-                &resp.model,
-                serde_json::json!({
-                    "model": resp.model,
-                    "tool_steps": tool_steps,
-                    "citations": citations,
-                }),
-            )
-            .await?,
+        let cid = persist_connectome_exchange_auto_title(
+            config,
+            store,
+            db,
+            req.chat_id.as_deref(),
+            &req.message,
+            &resp.content,
+            &resp.model,
+            serde_json::json!({
+                "model": resp.model,
+                "tool_steps": tool_steps,
+                "citations": citations,
+                "project_id": scoped_pid,
+            }),
         )
+        .await?;
+        attach_project_if_scoped(store, db, &cid, &req.scope);
+        Some(cid)
     } else {
         None
     };
@@ -2169,10 +2313,22 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
             let tag_filter = args["tag"].as_str().map(|s| s.trim_start_matches('#'));
             let prov_filter = args["provider"].as_str();
             let limit = args["limit"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+            let allowed_project_chats: Option<HashSet<String>> = default_scope
+                .project_id()
+                .map(|pid| {
+                    list_project_chats(db, pid)
+                        .map(|list| list.into_iter().map(|c| c.chat_id).collect())
+                })
+                .transpose()?;
             on_status("Читаю список чатов...");
             let all = db.list_chats(5000, 0)?;
             let filtered: Vec<_> = all
                 .into_iter()
+                .filter(|c| {
+                    allowed_project_chats
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(&c.chat_id))
+                })
                 .filter(|c| {
                     tag_filter
                         .map(|t| c.tags.iter().any(|ct| ct == t))
@@ -2202,6 +2358,17 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
         }
         "read_chat" => {
             let chat_id = args["chat_id"].as_str().unwrap_or("");
+            if let Some(pid) = default_scope.project_id() {
+                let allowed: HashSet<String> = list_project_chats(db, pid)?
+                    .into_iter()
+                    .map(|c| c.chat_id)
+                    .collect();
+                if !allowed.contains(chat_id) {
+                    return Ok(format!(
+                        "Tool error (read_chat): Chat '{chat_id}' is outside the selected project scope"
+                    ));
+                }
+            }
             let max_chars = args["max_chars"].as_u64().unwrap_or(7000).clamp(500, 20000) as usize;
             on_status(&format!("Читаю чат {chat_id}..."));
             if !chat_id.is_empty() && !used_chat_ids.contains(&chat_id.to_string()) {
@@ -2222,7 +2389,19 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
         "get_related_chats" => {
             let chat_id = args["chat_id"].as_str().unwrap_or("");
             on_status("Проверяю связи графа...");
-            let related = get_related_chats(db, chat_id, 20)?;
+            let mut related = get_related_chats(db, chat_id, 20)?;
+            if let Some(pid) = default_scope.project_id() {
+                let allowed: HashSet<String> = list_project_chats(db, pid)?
+                    .into_iter()
+                    .map(|c| c.chat_id)
+                    .collect();
+                if !allowed.contains(chat_id) {
+                    return Ok(format!(
+                        "Tool error (get_related_chats): Chat '{chat_id}' is outside the selected project scope"
+                    ));
+                }
+                related.retain(|r| allowed.contains(&r.chat_id));
+            }
             Ok(serde_json::to_string_pretty(&related)?)
         }
         "list_tags" => {
@@ -2275,6 +2454,7 @@ async fn execute_agent_tool<S: FnMut(&str) + Send>(
                 store: store.clone(),
                 db: std::sync::Arc::new(db.clone()),
                 allow_write: true,
+                scope_project_id: default_scope.project_id().map(str::to_string),
             };
             match crate::tools::execute_shared_tool(&ctx, other, args) {
                 Ok(val) => {

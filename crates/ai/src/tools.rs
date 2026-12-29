@@ -29,6 +29,49 @@ pub struct ToolContext {
     pub store: ArchiveStore,
     pub db: Arc<IndexDb>,
     pub allow_write: bool,
+    /// When set, every tool strictly operates within this project's chats.
+    pub scope_project_id: Option<String>,
+}
+
+fn scoped_project_id(ctx: &ToolContext) -> Option<&str> {
+    ctx.scope_project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn scoped_project_chat_ids(ctx: &ToolContext) -> Result<Option<HashSet<String>>, String> {
+    let Some(pid) = scoped_project_id(ctx) else {
+        return Ok(None);
+    };
+    let chats = list_project_chats(&ctx.db, pid).map_err(|e| e.to_string())?;
+    Ok(Some(chats.into_iter().map(|c| c.chat_id).collect()))
+}
+
+fn ensure_chat_in_scope(ctx: &ToolContext, chat_id: &str) -> Result<(), String> {
+    if let Some(allowed) = scoped_project_chat_ids(ctx)? {
+        if !allowed.contains(chat_id) {
+            return Err(format!(
+                "Chat '{chat_id}' is outside the selected project scope"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_project_in_scope<'a>(ctx: &'a ToolContext, requested: &'a str) -> Result<&'a str, String> {
+    if let Some(scoped) = scoped_project_id(ctx) {
+        if requested.is_empty() {
+            return Ok(scoped);
+        }
+        if requested != scoped {
+            return Err(format!(
+                "Project '{requested}' is outside the selected project scope"
+            ));
+        }
+        return Ok(scoped);
+    }
+    Ok(requested)
 }
 
 pub fn shared_tool_definitions(allow_write: bool) -> Value {
@@ -423,7 +466,9 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             let account_id = args.get("account_id").and_then(Value::as_str).map(ToString::to_string);
             let date_from = args.get("date_from").and_then(Value::as_str).map(ToString::to_string);
             let date_to = args.get("date_to").and_then(Value::as_str).map(ToString::to_string);
-            let project_id = args.get("project_id").and_then(Value::as_str).map(ToString::to_string);
+            let project_id = scoped_project_id(ctx)
+                .map(ToString::to_string)
+                .or_else(|| args.get("project_id").and_then(Value::as_str).map(ToString::to_string));
             let tags: Vec<String> = args
                 .get("tags")
                 .and_then(Value::as_array)
@@ -457,6 +502,7 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             if chat_id.is_empty() {
                 return Err("Missing 'chat_id' parameter".to_string());
             }
+            ensure_chat_in_scope(ctx, chat_id)?;
             let include_thinking = args.get("include_thinking").and_then(Value::as_bool).unwrap_or(false);
             let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(16000).clamp(500, 200_000) as usize;
             let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -512,38 +558,89 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 }))
             }
         }
-        "list_tags" => serde_json::to_value(ctx.db.list_tags().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string()),
+        "list_tags" => {
+            if let Some(allowed) = scoped_project_chat_ids(ctx)? {
+                let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+                for chat in ctx.db.list_chats(5000, 0).map_err(|e| e.to_string())? {
+                    if allowed.contains(&chat.chat_id) {
+                        for tag in chat.tags {
+                            *counts.entry(tag).or_insert(0) += 1;
+                        }
+                    }
+                }
+                let mut items: Vec<_> = counts
+                    .into_iter()
+                    .map(|(tag, count)| json!({ "tag": tag, "count": count }))
+                    .collect();
+                items.sort_by(|a, b| b["count"].as_u64().cmp(&a["count"].as_u64()));
+                Ok(Value::Array(items))
+            } else {
+                serde_json::to_value(ctx.db.list_tags().map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())
+            }
+        }
         "list_recent_chats" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
             let provider = args.get("provider").and_then(Value::as_str);
             let account_id = args.get("account_id").and_then(Value::as_str);
-            let chats = ctx
+            let allowed = scoped_project_chat_ids(ctx)?;
+            let fetch_limit = if allowed.is_some() { 5000 } else { limit };
+            let mut chats = ctx
                 .db
-                .list_chats_filtered(provider, account_id, limit, 0)
+                .list_chats_filtered(provider, account_id, fetch_limit, 0)
                 .map_err(|e| e.to_string())?;
+            if let Some(ref allowed) = allowed {
+                chats.retain(|c| allowed.contains(&c.chat_id));
+                chats.truncate(limit);
+            }
             serde_json::to_value(chats).map_err(|e| e.to_string())
         }
         "get_archive_stats" => {
-            let stats = ctx.db.get_stats().map_err(|e| e.to_string())?;
-            let projects = list_projects(&ctx.db).map_err(|e| e.to_string())?;
-            let inbox = list_inbox_chats(&ctx.db, 5000, 0).map_err(|e| e.to_string())?;
-            Ok(json!({
-                "total_chats": stats.total_chats,
-                "total_messages": stats.total_messages,
-                "total_projects": projects.len(),
-                "inbox_count": inbox.len(),
-            }))
+            if let Some(pid) = scoped_project_id(ctx) {
+                let proj_chats = list_project_chats(&ctx.db, pid).map_err(|e| e.to_string())?;
+                let total_messages: i64 = proj_chats.iter().map(|c| c.message_count).sum();
+                Ok(json!({
+                    "scoped_project_id": pid,
+                    "total_chats": proj_chats.len(),
+                    "total_messages": total_messages,
+                    "total_projects": 1,
+                    "inbox_count": 0,
+                }))
+            } else {
+                let stats = ctx.db.get_stats().map_err(|e| e.to_string())?;
+                let projects = list_projects(&ctx.db).map_err(|e| e.to_string())?;
+                let inbox = list_inbox_chats(&ctx.db, 5000, 0).map_err(|e| e.to_string())?;
+                Ok(json!({
+                    "total_chats": stats.total_chats,
+                    "total_messages": stats.total_messages,
+                    "total_projects": projects.len(),
+                    "inbox_count": inbox.len(),
+                }))
+            }
         }
         "get_related_chats" => {
             let chat_id = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 100) as usize;
-            let related = get_related_chats(&ctx.db, chat_id, limit).map_err(|e| e.to_string())?;
+            ensure_chat_in_scope(ctx, chat_id)?;
+            let mut related = get_related_chats(&ctx.db, chat_id, if scoped_project_id(ctx).is_some() { 100 } else { limit })
+                .map_err(|e| e.to_string())?;
+            if let Some(allowed) = scoped_project_chat_ids(ctx)? {
+                related.retain(|r| allowed.contains(&r.chat_id));
+                related.truncate(limit);
+            }
             serde_json::to_value(related).map_err(|e| e.to_string())
         }
         "get_graph_overview" => {
             let max_edges = args.get("max_edges").and_then(Value::as_u64).unwrap_or(30).clamp(1, 200) as usize;
-            let graph = get_graph(&ctx.db, None).map_err(|e| e.to_string())?;
+            let mut graph = get_graph(&ctx.db, None).map_err(|e| e.to_string())?;
+            if let Some(pid) = scoped_project_id(ctx) {
+                let allowed = scoped_project_chat_ids(ctx)?.unwrap_or_default();
+                graph.nodes.retain(|n| allowed.contains(&n.chat_id));
+                graph.edges.retain(|e| {
+                    allowed.contains(&e.source_chat_id) && allowed.contains(&e.target_chat_id)
+                });
+                graph.projects.retain(|p| p.id == pid);
+            }
             let bridges: Vec<_> = graph
                 .nodes
                 .iter()
@@ -567,10 +664,16 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 "top_edges": top_edges,
             }))
         }
-        "list_projects" => serde_json::to_value(list_projects(&ctx.db).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string()),
+        "list_projects" => {
+            let mut projects = list_projects(&ctx.db).map_err(|e| e.to_string())?;
+            if let Some(pid) = scoped_project_id(ctx) {
+                projects.retain(|p| p.id == pid);
+            }
+            serde_json::to_value(projects).map_err(|e| e.to_string())
+        }
         "get_project" => {
-            let pid = args.get("project_id").and_then(Value::as_str).unwrap_or("").trim();
+            let raw_pid = args.get("project_id").and_then(Value::as_str).unwrap_or("").trim();
+            let pid = ensure_project_in_scope(ctx, raw_pid)?;
             let project = get_project(&ctx.db, pid)
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Project not found: {pid}"))?;
@@ -578,11 +681,15 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             Ok(json!({ "project": project, "chats": chats }))
         }
         "list_project_chats" => {
-            let pid = args.get("project_id").and_then(Value::as_str).unwrap_or("").trim();
+            let raw_pid = args.get("project_id").and_then(Value::as_str).unwrap_or("").trim();
+            let pid = ensure_project_in_scope(ctx, raw_pid)?;
             let chats = list_project_chats(&ctx.db, pid).map_err(|e| e.to_string())?;
             serde_json::to_value(chats).map_err(|e| e.to_string())
         }
         "list_inbox_chats" => {
+            if scoped_project_id(ctx).is_some() {
+                return Ok(json!([]));
+            }
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100).clamp(1, 5000) as usize;
             let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let items = list_inbox_chats(&ctx.db, limit, offset).map_err(|e| e.to_string())?;
@@ -590,20 +697,30 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
         }
         "get_chat_project_context" => {
             let cid = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
+            ensure_chat_in_scope(ctx, cid)?;
             let context = get_chat_project_context(&ctx.db, cid).map_err(|e| e.to_string())?;
             serde_json::to_value(context).map_err(|e| e.to_string())
         }
         "list_all_passports" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100).clamp(1, 5000) as usize;
             let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let all = list_all_chat_passports(&ctx.db).map_err(|e| e.to_string())?;
+            let mut all = list_all_chat_passports(&ctx.db).map_err(|e| e.to_string())?;
+            if let Some(allowed) = scoped_project_chat_ids(ctx)? {
+                all.retain(|p| allowed.contains(&p.chat_id));
+            }
             let page: Vec<_> = all.into_iter().skip(offset).take(limit).collect();
             serde_json::to_value(page).map_err(|e| e.to_string())
         }
         "list_chats_needing_passport" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
             let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-            let pending = list_chats_needing_passport(&ctx.db, limit, force).map_err(|e| e.to_string())?;
+            let allowed = scoped_project_chat_ids(ctx)?;
+            let fetch_limit = if allowed.is_some() { 200 } else { limit };
+            let mut pending = list_chats_needing_passport(&ctx.db, fetch_limit, force).map_err(|e| e.to_string())?;
+            if let Some(ref allowed) = allowed {
+                pending.retain(|(cid, _, _, _)| allowed.contains(cid));
+                pending.truncate(limit);
+            }
             let mut items = Vec::with_capacity(pending.len());
             for (chat_id, content_hash, title, updated_at) in pending {
                 let msgs = load_active_messages_for_ai(&ctx.db, &chat_id).unwrap_or_default();

@@ -43,9 +43,9 @@ pub use pipelines::{
     BatchTagApplyRequest, BatchTagCandidate, BatchTagPreviewRequest, ChatActionKind,
     ChatActionRequest, ChatActionResponse, ContinueChatRequest, ContinueChatResponse,
     SuggestedLink, SynthesizeRequest, agent_turn, apply_batch_tag, ask_archive,
-    continue_connectome_chat, extract_and_verify_citations, persist_connectome_exchange,
-    persist_connectome_exchange_auto_title, preview_batch_tag, rebuild_embeddings, run_chat_action,
-    synthesize_scope,
+    attach_chat_to_project, continue_connectome_chat, extract_and_verify_citations,
+    persist_connectome_exchange, persist_connectome_exchange_auto_title, preview_batch_tag,
+    rebuild_embeddings, run_chat_action, synthesize_scope,
 };
 pub use projects_pipeline::{
     ApplySynthesisReport, ApplySynthesisRequest, ExtractPassportsReport, ProjectCandidateScore,

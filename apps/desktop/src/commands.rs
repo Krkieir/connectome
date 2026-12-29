@@ -2598,9 +2598,15 @@ pub async fn ai_ask(
                 serde_json::json!({
                     "model": resp.model,
                     "citations": resp.citations,
+                    "project_id": req.scope.project_id(),
                 }),
             )
             .await {
+                if let Some(pid) = req.scope.project_id() {
+                    if let Err(err) = connectome_ai::attach_chat_to_project(store, &db, &saved_id, pid) {
+                        tracing::warn!("Failed to attach chat {saved_id} to project {pid}: {err}");
+                    }
+                }
                 resp.saved_chat_id = Some(saved_id);
             }
         }
@@ -2644,9 +2650,15 @@ pub async fn ai_synthesize(
                 serde_json::json!({
                     "model": resp.model,
                     "citations": resp.citations,
+                    "project_id": req.scope.project_id(),
                 }),
             )
             .await {
+                if let Some(pid) = req.scope.project_id() {
+                    if let Err(err) = connectome_ai::attach_chat_to_project(store, &db, &saved_id, pid) {
+                        tracing::warn!("Failed to attach chat {saved_id} to project {pid}: {err}");
+                    }
+                }
                 resp.saved_chat_id = Some(saved_id);
             }
         }

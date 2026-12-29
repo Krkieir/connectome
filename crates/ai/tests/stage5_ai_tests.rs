@@ -161,6 +161,7 @@ fn shared_tools_wiki_and_plan_quality_validation() {
         store: store.clone(),
         db: db.clone(),
         allow_write: false,
+        scope_project_id: None,
     };
     assert!(execute_shared_tool(&ro_ctx, "add_tags", &json!({ "chat_id": "gemini_1", "tags": ["x"] })).is_err());
     let ro_defs = shared_tool_definitions(false);
@@ -178,6 +179,7 @@ fn shared_tools_wiki_and_plan_quality_validation() {
         store: store.clone(),
         db: db.clone(),
         allow_write: true,
+        scope_project_id: None,
     };
     execute_shared_tool(
         &rw_ctx,

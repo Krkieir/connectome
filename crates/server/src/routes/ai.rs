@@ -12,7 +12,7 @@ use connectome_ai::{
     AgentRequest, AiConfig, AiProviderProfile, AskRequest, BatchTagApplyRequest, BatchTagCandidate,
     BatchTagPreviewRequest, ChatActionRequest, ChatActionResponse, CliAgentsView, CliChatRequest,
     ContinueChatRequest, LlmClient, SynthesizeRequest, agent_turn, apply_batch_tag, ask_archive,
-    cli_agent_chat, continue_connectome_chat, list_cli_agents,
+    attach_chat_to_project, cli_agent_chat, continue_connectome_chat, list_cli_agents,
     persist_connectome_exchange_auto_title, preview_batch_tag, rebuild_embeddings, run_chat_action,
     synthesize_scope,
 };
@@ -249,9 +249,15 @@ pub async fn ai_ask_sse(
                             serde_json::json!({
                                 "model": resp.model,
                                 "citations": resp.citations,
+                                "project_id": req.scope.project_id(),
                             }),
                         )
                         .await {
+                            if let Some(pid) = req.scope.project_id() {
+                                if let Err(err) = attach_chat_to_project(store, &db, &saved_id, pid) {
+                                    tracing::warn!("Failed to attach chat {saved_id} to project {pid}: {err}");
+                                }
+                            }
                             resp.saved_chat_id = Some(saved_id);
                         }
                     }
@@ -308,9 +314,15 @@ pub async fn ai_synthesize_sse(
                             serde_json::json!({
                                 "model": resp.model,
                                 "citations": resp.citations,
+                                "project_id": req.scope.project_id(),
                             }),
                         )
                         .await {
+                            if let Some(pid) = req.scope.project_id() {
+                                if let Err(err) = attach_chat_to_project(store, &db, &saved_id, pid) {
+                                    tracing::warn!("Failed to attach chat {saved_id} to project {pid}: {err}");
+                                }
+                            }
                             resp.saved_chat_id = Some(saved_id);
                         }
                     }
