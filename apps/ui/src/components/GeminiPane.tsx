@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { ApiClient } from "../api/client";
 import type { GeminiPaneBounds, GeminiPaneHole, GeminiPaneRequest } from "../api/types";
+import { useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 import { geminiPaneDecor } from "../utils/geminiDecor";
 
 interface GeminiPaneProps {
@@ -56,6 +58,7 @@ export function GeminiPane({
   openMenus,
   onError,
 }: GeminiPaneProps) {
+  const t = useTranslator(chatDict);
   const ref = useRef<HTMLDivElement>(null);
   const latest = useRef({ light, covered, onError });
   latest.current = { light, covered, onError };
@@ -109,7 +112,7 @@ export function GeminiPane({
     <div
       ref={ref}
       className={`ct-gemini-pane ${rowOnly ? "ct-over-row" : ""}`}
-      aria-label="Чат с Gemini"
+      aria-label={t("geminiChatAria")}
     />
   );
 }

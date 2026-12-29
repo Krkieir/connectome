@@ -1238,6 +1238,8 @@ export interface CliChatRequest {
   use_archive?: boolean;
   /** Also allow archive write tools (tags, notes, links, projects). Effective only with `use_archive`. */
   allow_write?: boolean;
+  /** Optional project scope: restrict tools to this project's chats and attach the chat to it. */
+  project_id?: string | null;
 }
 
 export interface EmbeddingStatus {
@@ -1606,6 +1608,7 @@ export interface CloudSyncConfig {
   provider: string;
   direction: CloudSyncDirection;
   interval_minutes: number;
+  sync_on_change?: boolean;
   folders: Record<string, CloudFolderSelection>;
 }
 

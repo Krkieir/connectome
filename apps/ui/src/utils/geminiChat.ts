@@ -1,4 +1,8 @@
 import type { ChatDocument, ChatSummaryItem, MessageNode } from "../api/types";
+import { createTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+
+const tCore = createTranslator(coreDict);
 
 const GEMINI_CHAT_ID = /^(?:c_)?([0-9a-f]{8,64})$/i;
 
@@ -38,6 +42,6 @@ export function chatAsContext(chat: ChatDocument, title = chat.title): string {
   }
   const messages = branch
     .filter((n) => (n.role === "user" || n.role === "assistant") && n.content_md.trim())
-    .map((n) => `**${n.role === "user" ? "Я" : "ИИ"}:**\n${n.content_md.trim()}`);
-  return `Контекст из моего архива, чат «${title}»:\n\n${messages.join("\n\n")}\n`;
+    .map((n) => `**${tCore(n.role === "user" ? "contextRoleUser" : "contextRoleAi")}:**\n${n.content_md.trim()}`);
+  return `${tCore("contextHeader", { title })}\n\n${messages.join("\n\n")}\n`;
 }

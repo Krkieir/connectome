@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Download, ExternalLink, RefreshCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppUpdateInfo, AppUpdateProgress } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 const STARTUP_CHECK_KEY = "connectome.update.checkOnStartup";
 
@@ -23,22 +25,31 @@ export function saveCheckUpdatesOnStartup(enabled: boolean): void {
   }
 }
 
-function formatMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+function formatMb(bytes: number, t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>): string {
+  return t("updatesUnitMb", { value: (bytes / (1024 * 1024)).toFixed(1) });
 }
 
-function formatProgressText(p: AppUpdateProgress | null, totalHint: number | null): string {
-  if (!p) return "Подготовка загрузки…";
+function formatProgressText(
+  p: AppUpdateProgress | null,
+  totalHint: number | null,
+  t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>,
+): string {
+  if (!p) return t("updatesPreparing");
   const total = p.total_bytes ?? totalHint;
   if (p.percent !== null) {
     return total
-      ? `Загрузка: ${p.percent}% (${formatMb(p.downloaded_bytes)} / ${formatMb(total)})`
-      : `Загрузка: ${p.percent}%`;
+      ? t("updatesProgressWithTotal", {
+          percent: p.percent,
+          done: formatMb(p.downloaded_bytes, t),
+          total: formatMb(total, t),
+        })
+      : t("updatesProgressPercent", { percent: p.percent });
   }
-  return `Загрузка: ${formatMb(p.downloaded_bytes)}`;
+  return t("updatesProgressBytes", { done: formatMb(p.downloaded_bytes, t) });
 }
 
 function ReleaseNotes({ notes }: { notes: string }) {
+  const t = useTranslator(settingsDict);
   const [open, setOpen] = useState(false);
   if (!notes.trim()) return null;
   return (
@@ -49,7 +60,7 @@ function ReleaseNotes({ notes }: { notes: string }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <span>Что нового</span>
+        <span>{t("updatesWhatNew")}</span>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
       {open && <pre className="ct-update-notes-body">{notes}</pre>}
@@ -58,6 +69,7 @@ function ReleaseNotes({ notes }: { notes: string }) {
 }
 
 export function AppUpdateSection({ client }: { client: ApiClient }) {
+  const t = useTranslator(settingsDict);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const [checkOnStartup, setCheckOnStartup] = useState<boolean>(loadCheckUpdatesOnStartup);
   const [checking, setChecking] = useState(false);
@@ -134,9 +146,11 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
 
   return (
     <div className="ct-setting">
-      <h3>Обновления</h3>
+      <h3>{t("updatesTitle")}</h3>
       <p>
-        Установленная версия: <code>{currentVersion}</code>. Проверка идёт через релизы GitHub.
+        {t("updatesInstalledVersion")}
+        <code>{currentVersion}</code>
+        {t("updatesCheckSource")}
       </p>
 
       <label className="ct-update-check-row">
@@ -149,7 +163,7 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
             saveCheckUpdatesOnStartup(next);
           }}
         />
-        <span>Проверять обновления при запуске</span>
+        <span>{t("updatesCheckOnStartup")}</span>
       </label>
 
       <div className="ct-update-actions">
@@ -160,26 +174,27 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
           disabled={checking || downloading}
         >
           <RefreshCw size={15} className={checking ? "spin" : ""} />
-          <span>{checking ? "Проверка…" : "Проверить обновления"}</span>
+          <span>{checking ? t("updatesChecking") : t("updatesCheckNow")}</span>
         </button>
       </div>
 
       {info && !info.supported && (
-        <div className="status-banner">Проверка обновлений доступна только в приложении.</div>
+        <div className="status-banner">{t("updatesUnsupported")}</div>
       )}
 
       {info && info.supported && !info.update_available && (
         <div className="status-banner">
-          У вас актуальная версия ({info.current_version}).
+          {t("updatesUpToDate", { version: info.current_version })}
         </div>
       )}
 
       {info && info.supported && info.update_available && (
         <div className="ct-update-card">
           <div className="ct-update-card-title">
-            Доступна версия <strong>{info.latest_version}</strong>
-            {info.is_prerelease ? " (пререлиз)" : ""}
-            {info.apk_size_bytes ? ` · ${formatMb(info.apk_size_bytes)}` : ""}
+            {t("updatesAvailablePrefix")}
+            <strong>{info.latest_version}</strong>
+            {info.is_prerelease ? t("updatesPrerelease") : ""}
+            {info.apk_size_bytes ? ` · ${formatMb(info.apk_size_bytes, t)}` : ""}
           </div>
 
           <ReleaseNotes notes={info.release_notes} />
@@ -192,14 +207,12 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
                   style={{ width: `${progress?.percent ?? 5}%` }}
                 />
               </div>
-              <span>{formatProgressText(progress, info.apk_size_bytes)}</span>
+              <span>{formatProgressText(progress, info.apk_size_bytes, t)}</span>
             </div>
           )}
 
           {applying && (
-            <div className="status-banner">
-              Применение обновления и перезапуск приложения…
-            </div>
+            <div className="status-banner">{t("updatesApplying")}</div>
           )}
 
           <div className="ct-update-actions">
@@ -213,16 +226,16 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
                 <Download size={15} />
                 <span>
                   {downloading
-                    ? "Загрузка…"
+                    ? t("updatesDownloading")
                     : info.install_kind === "windows_zip"
-                      ? "Скачать и обновить"
-                      : "Скачать и установить"}
+                      ? t("updatesDownloadAndUpdate")
+                      : t("updatesDownloadAndInstall")}
                 </span>
               </button>
             )}
             <button type="button" className="btn-secondary" onClick={openRelease}>
               <ExternalLink size={15} />
-              <span>Открыть релиз</span>
+              <span>{t("openRelease")}</span>
             </button>
           </div>
         </div>
@@ -240,6 +253,7 @@ export function AppUpdatePrompt({
   client: ApiClient;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const t = useTranslator(settingsDict);
   const [info, setInfo] = useState<AppUpdateInfo | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -323,20 +337,20 @@ export function AppUpdatePrompt({
       className="gem-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Доступно обновление"
+      aria-label={t("updatesModalTitle")}
       onKeyDown={(e) => {
         if (e.key === "Escape") dismiss();
       }}
     >
       <div className="gem-modal ct-update-modal">
         <div className="gem-modal-header">
-          <h2>Доступно обновление</h2>
+          <h2>{t("updatesModalTitle")}</h2>
           <button
             type="button"
             className="gem-icon-btn"
             onClick={dismiss}
             disabled={downloading}
-            title="Закрыть"
+            title={t("close")}
           >
             <X size={18} />
           </button>
@@ -344,10 +358,17 @@ export function AppUpdatePrompt({
 
         <p className="gem-modal-text">
           {applying
-            ? "Применение обновления и перезапуск приложения…"
+            ? t("updatesApplying")
             : downloading
-              ? formatProgressText(progress, info.apk_size_bytes)
-              : `Вышла версия ${info.latest_version ?? ""}${info.is_prerelease ? " (пререлиз)" : ""}. Установлена ${info.current_version}.${info.apk_size_bytes ? ` Размер: ${formatMb(info.apk_size_bytes)}.` : ""}`}
+              ? formatProgressText(progress, info.apk_size_bytes, t)
+              : t("updatesModalText", {
+                  latest: info.latest_version ?? "",
+                  pre: info.is_prerelease ? t("updatesPrerelease") : "",
+                  current: info.current_version,
+                  size: info.apk_size_bytes
+                    ? t("updatesModalSize", { size: formatMb(info.apk_size_bytes, t) })
+                    : "",
+                })}
         </p>
 
         {downloading && (
@@ -370,7 +391,7 @@ export function AppUpdatePrompt({
             onClick={turnOff}
             disabled={downloading}
           >
-            Не проверять
+            {t("updatesDoNotCheck")}
           </button>
           <button
             type="button"
@@ -378,7 +399,7 @@ export function AppUpdatePrompt({
             onClick={dismiss}
             disabled={downloading}
           >
-            Позже
+            {t("updatesLater")}
           </button>
           <button
             type="button"
@@ -391,18 +412,18 @@ export function AppUpdatePrompt({
                 <Download size={15} />
                 <span>
                   {applying
-                    ? "Перезапуск…"
+                    ? t("updatesRestarting")
                     : downloading
-                      ? "Загрузка…"
+                      ? t("updatesDownloading")
                       : info.install_kind === "windows_zip"
-                        ? "Обновить"
-                        : "Скачать"}
+                        ? t("updatesUpdate")
+                        : t("updatesDownload")}
                 </span>
               </>
             ) : (
               <>
                 <ExternalLink size={15} />
-                <span>Открыть релиз</span>
+                <span>{t("openRelease")}</span>
               </>
             )}
           </button>

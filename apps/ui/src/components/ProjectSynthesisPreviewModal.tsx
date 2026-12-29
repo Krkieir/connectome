@@ -9,6 +9,8 @@ import type {
   ProjectNode,
   ProjectSynthesisPreview,
 } from "../api/types";
+import { useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 
 interface ProjectSynthesisPreviewModalProps {
   open: boolean;
@@ -27,6 +29,7 @@ export function ProjectSynthesisPreviewModal({
   onClose,
   onApplied,
 }: ProjectSynthesisPreviewModalProps) {
+  const t = useTranslator(projectsDict);
   const [extracting, setExtracting] = useState(false);
   const [extractProg, setExtractProg] = useState<ExtractPassportsProgress | null>(null);
   const [extractReport, setExtractReport] = useState<ExtractPassportsReport | null>(null);
@@ -165,13 +168,13 @@ export function ProjectSynthesisPreviewModal({
       <div
         className="proj-synth-modal"
         role="dialog"
-        aria-label="Разбор чатов по проектам"
+        aria-label={t("synthAria")}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="proj-synth-head">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} />
-            <strong>Разобрать чаты по проектам</strong>
+            <strong>{t("synthTitle")}</strong>
           </div>
           <button type="button" className="gem-icon-btn-xs" onClick={onClose}>
             <X size={16} />
@@ -187,7 +190,7 @@ export function ProjectSynthesisPreviewModal({
               onClick={() => void handleExtractPassports()}
             >
               {extracting ? <Loader2 size={14} className="spin" /> : null}
-              <span>1. Прочитать новые чаты</span>
+              <span>{t("synthStep1")}</span>
             </button>
 
             <button
@@ -197,14 +200,17 @@ export function ProjectSynthesisPreviewModal({
               onClick={() => void handleSynthesizePreview()}
             >
               {synthesizing ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-              <span>2. Предложить проекты</span>
+              <span>{t("synthStep2")}</span>
             </button>
           </div>
 
           {extracting && extractProg && (
             <div className="proj-synth-progress">
               <div className="proj-field-hint">
-                Прочитано чатов: {extractProg.processed} / {extractProg.total}
+                {t("synthProgress", {
+                  processed: extractProg.processed,
+                  total: extractProg.total,
+                })}
               </div>
               <div className="proj-progress-bar">
                 <div
@@ -222,8 +228,11 @@ export function ProjectSynthesisPreviewModal({
 
           {extractReport && (
             <div className="status-banner">
-              Чаты прочитаны: обработано {extractReport.processed}, пропущено{" "}
-              {extractReport.skipped}, ошибок {extractReport.errors}.
+              {t("synthExtractReport", {
+                processed: extractReport.processed,
+                skipped: extractReport.skipped,
+                errors: extractReport.errors,
+              })}
             </div>
           )}
 
@@ -231,9 +240,12 @@ export function ProjectSynthesisPreviewModal({
 
           {applyReport && (
             <div className="status-banner">
-              Применено: создано проектов {applyReport.created_projects.length}, привязано
-              чатов {applyReport.assigned_chats}, разовых {applyReport.marked_one_off},
-              не тронуто закреплённых вручную {applyReport.skipped_manual_chats}.
+              {t("synthApplyReport", {
+                created: applyReport.created_projects.length,
+                assigned: applyReport.assigned_chats,
+                oneOff: applyReport.marked_one_off,
+                skippedManual: applyReport.skipped_manual_chats,
+              })}
               {applyReport.warnings && applyReport.warnings.length > 0 && (
                 <ul style={{ margin: "6px 0 0 16px", color: "#f59e0b", fontSize: 12 }}>
                   {applyReport.warnings.map((w, i) => (
@@ -244,16 +256,13 @@ export function ProjectSynthesisPreviewModal({
             </div>
           )}
 
-          <div className="proj-field-hint">
-            Чаты, которые вы сами отнесли к проекту, и проекты, которые вы правили вручную,
-            не изменятся.
-          </div>
+          <div className="proj-field-hint">{t("synthManualHint")}</div>
 
           {preview && (
             <div className="proj-synth-preview">
               {preview.new_projects.length > 0 && (
                 <section className="proj-synth-section">
-                  <h4>Новые проекты ({preview.new_projects.length})</h4>
+                  <h4>{t("synthNewProjects", { count: preview.new_projects.length })}</h4>
                   {preview.new_projects.map((np) => {
                     const checked = selectedNewTempIds.has(np.temp_id);
                     const edited = editedNewProjects[np.temp_id] ?? {
@@ -292,10 +301,10 @@ export function ProjectSynthesisPreviewModal({
                           {(np as { kind?: string }).kind && (
                             <span className="badge" style={{ flexShrink: 0 }}>
                               {(np as { kind?: string }).kind === "sphere"
-                                ? "Сфера"
+                                ? t("kindSphere")
                                 : (np as { kind?: string }).kind === "state"
-                                  ? "Состояние"
-                                  : "Проект"}
+                                  ? t("kindState")
+                                  : t("kindProject")}
                             </span>
                           )}
                         </label>
@@ -321,7 +330,7 @@ export function ProjectSynthesisPreviewModal({
                         )}
                         {assignedHere.length > 0 && (
                           <div className="proj-synth-subchats">
-                            Чаты ({assignedHere.length}):{" "}
+                            {t("synthChatsCount", { count: assignedHere.length })}
                             {assignedHere
                               .map((a) => chatTitleMap.get(a.chat_id) ?? a.chat_id)
                               .join(" · ")}
@@ -335,7 +344,7 @@ export function ProjectSynthesisPreviewModal({
 
               {existingAssignments.length > 0 && (
                 <section className="proj-synth-section">
-                  <h4>Чаты для существующих проектов ({existingAssignments.length})</h4>
+                  <h4>{t("synthExistingAssignments", { count: existingAssignments.length })}</h4>
                   {existingAssignments.map(({ a, idx }) => (
                     <label key={`${a.chat_id}_${idx}`} className="ai-batch-row">
                       <input
@@ -373,7 +382,7 @@ export function ProjectSynthesisPreviewModal({
                       onChange={(e) => setApplyMerges(e.target.checked)}
                     />
                     <strong>
-                      Предлагаю объединить ({preview.merge_suggestions.length})
+                      {t("synthMergeSuggestions", { count: preview.merge_suggestions.length })}
                     </strong>
                   </label>
                   {preview.merge_suggestions.map((m, i) => (
@@ -388,7 +397,7 @@ export function ProjectSynthesisPreviewModal({
 
               {preview.one_off_chat_ids.length > 0 && (
                 <section className="proj-synth-section">
-                  <h4>Разовые вопросы ({preview.one_off_chat_ids.length})</h4>
+                  <h4>{t("synthOneOff", { count: preview.one_off_chat_ids.length })}</h4>
                   {preview.one_off_chat_ids.map((cid) => (
                     <label key={cid} className="ai-batch-row">
                       <input
@@ -415,7 +424,7 @@ export function ProjectSynthesisPreviewModal({
         {preview && (
           <div className="proj-synth-foot">
             <button type="button" className="btn-secondary" onClick={onClose}>
-              Закрыть
+              {t("synthClose")}
             </button>
             <button
               type="button"
@@ -424,7 +433,7 @@ export function ProjectSynthesisPreviewModal({
               onClick={() => void handleApply()}
             >
               {applying ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
-              <span>Применить</span>
+              <span>{t("synthApply")}</span>
             </button>
           </div>
         )}

@@ -54,6 +54,8 @@ import type {
   WidgetRef,
   YoutubeVideoMeta,
 } from "../api/types";
+import { createTranslator, getIntlLocale, getLocale, plural, useI18n, useTranslator } from "../i18n";
+import { geminiCardsDict } from "../i18n/locales/geminiCards";
 import { MarkdownView } from "./MarkdownView";
 import { Menu } from "./Menu";
 import {
@@ -64,6 +66,7 @@ import {
 } from "./WidgetFrame";
 
 const SPEED_CYCLE = [1, 1.25, 1.5, 0.5, 0.75] as const;
+const tStatic = createTranslator(geminiCardsDict);
 
 function formatClock(secs: number): string {
   if (!Number.isFinite(secs) || secs < 0) return "0:00";
@@ -81,15 +84,18 @@ function formatChipTimestamp(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
+  const intlLocale = getIntlLocale();
   const day = d.getDate();
   const month = d
-    .toLocaleString("ru-RU", { month: "short" })
+    .toLocaleString(intlLocale, { month: "short" })
     .replace(/\.$/, "");
-  const time = d.toLocaleTimeString("ru-RU", {
+  const time = d.toLocaleTimeString(intlLocale, {
     hour: "2-digit",
     minute: "2-digit",
   });
-  return `${day} ${month}., ${time}`;
+  return getLocale() === "ru"
+    ? `${day} ${month}., ${time}`
+    : `${month} ${day}, ${time}`;
 }
 
 function hostFromUrl(url: string): string {
@@ -251,7 +257,10 @@ export function extractNodeAudioOverviews(
   for (const entry of rawList) {
     if (!entry || typeof entry !== "object") continue;
     const o = entry as Record<string, unknown>;
-    const title = typeof o.title === "string" && o.title.trim() ? o.title.trim() : "Аудиопересказ";
+    const title =
+      typeof o.title === "string" && o.title.trim()
+        ? o.title.trim()
+        : tStatic("audioDefaultTitle");
     const attId = typeof o.attachment_id === "string" ? o.attachment_id : null;
     if (attId) handledAttachmentIds.add(attId);
     items.push({
@@ -259,7 +268,7 @@ export function extractNodeAudioOverviews(
       subtitle:
         typeof o.subtitle === "string" && o.subtitle.trim()
           ? o.subtitle.trim()
-          : "Аудиопересказ, сгенерированный Gemini",
+          : tStatic("audioDefaultSubtitle"),
       filename: typeof o.filename === "string" ? o.filename : null,
       mime_type: typeof o.mime_type === "string" ? o.mime_type : null,
       duration_secs: typeof o.duration_secs === "number" ? o.duration_secs : null,
@@ -281,8 +290,8 @@ export function extractNodeAudioOverviews(
       handledAttachmentIds.add(audioAtt.id);
       const baseTitle = audioAtt.filename.replace(/\.(mp3|m4a|wav|ogg|aac|opus)$/i, "").trim();
       items.push({
-        title: baseTitle || "Аудиопересказ",
-        subtitle: "Аудиопересказ, сгенерированный Gemini",
+        title: baseTitle || tStatic("audioDefaultTitle"),
+        subtitle: tStatic("audioDefaultSubtitle"),
         filename: audioAtt.filename,
         mime_type: audioAtt.mime_type.startsWith("audio/") ? audioAtt.mime_type : "audio/mpeg",
         attachment_id: audioAtt.id,
@@ -316,8 +325,14 @@ export function extractNodeDeepResearchPlan(
     title: o.title,
     steps,
     time_estimate: typeof o.time_estimate === "string" ? o.time_estimate : null,
-    confirm_label: typeof o.confirm_label === "string" ? o.confirm_label : "Начать исследование",
-    edit_label: typeof o.edit_label === "string" ? o.edit_label : "Изменить план",
+    confirm_label:
+      typeof o.confirm_label === "string"
+        ? o.confirm_label
+        : tStatic("drPlanConfirmDefault"),
+    edit_label:
+      typeof o.edit_label === "string"
+        ? o.edit_label
+        : tStatic("drPlanEditDefault"),
     edit_tooltip: typeof o.edit_tooltip === "string" ? o.edit_tooltip : null,
     status: typeof o.status === "string" ? o.status : "finished",
   };
@@ -400,10 +415,9 @@ export function extractNodeDeepResearchReport(
     return {
       report: {
         id: "dr_legacy",
-        title: widgets[0]?.title || "Отчёт Deep Research",
+        title: widgets[0]?.title || tStatic("drReportDefaultTitle"),
         timestamp,
-        content_md:
-          "Полный текст отчёта Deep Research появится здесь после повторной синхронизации этого чата с Gemini.",
+        content_md: tStatic("drReportLegacyContent"),
         sources: [],
         widget_ids: widgets.map((w) => w.id),
       },
@@ -429,6 +443,7 @@ export function GeminiAudioOverviewCard({
   sourceUrl?: string | null;
   onMenuOpenChange?: (open: boolean) => void;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -454,7 +469,7 @@ export function GeminiAudioOverviewCard({
   const displaySubtitle =
     item.subtitle && item.subtitle !== "Аудиопересказ от Gemini"
       ? item.subtitle
-      : "Аудиопересказ, сгенерированный Gemini";
+      : t("audioDefaultSubtitle");
   const totalDuration = duration > 0 ? duration : item.duration_secs ?? 0;
   const progressPct =
     totalDuration > 0 ? Math.min(100, Math.max(0, (currentTime / totalDuration) * 100)) : 0;
@@ -550,7 +565,7 @@ export function GeminiAudioOverviewCard({
             {(!audioSrc || mediaError) && (
               <span className="gem-audio-offline-hint">
                 {" "}
-                · аудио не загружено локально
+                · {t("audioNotDownloaded")}
               </span>
             )}
           </div>
@@ -567,7 +582,7 @@ export function GeminiAudioOverviewCard({
             <input
               type="range"
               className="gem-audio-slider-input"
-              aria-label="Воспроизведение аудио"
+              aria-label={t("audioPlaybackAria")}
               min={0}
               max={totalDuration > 0 ? totalDuration : 1}
               step={0.01}
@@ -587,8 +602,8 @@ export function GeminiAudioOverviewCard({
             type="button"
             className="gem-audio-icon-btn"
             onClick={cycleSpeed}
-            aria-label={`Скорость воспроизведения: ${currentSpeed}`}
-            title={`Скорость: ${currentSpeed}×`}
+            aria-label={t("audioSpeedAria", { speed: currentSpeed })}
+            title={t("audioSpeedTitle", { speed: currentSpeed })}
           >
             <SpeedLabel speed={currentSpeed} />
           </button>
@@ -599,8 +614,8 @@ export function GeminiAudioOverviewCard({
               className="gem-audio-icon-btn"
               onClick={() => seekBy(-10)}
               disabled={!audioSrc || mediaError}
-              aria-label="Назад на 10 секунд"
-              title="Назад на 10 секунд"
+              aria-label={t("audioRewind10")}
+              title={t("audioRewind10")}
             >
               <IconReplay10 size={24} />
             </button>
@@ -610,13 +625,13 @@ export function GeminiAudioOverviewCard({
               className="gem-audio-play-btn"
               onClick={() => void togglePlay()}
               disabled={!audioSrc || mediaError}
-              aria-label={playing ? "Пауза" : "Воспроизвести аудио"}
+              aria-label={playing ? t("audioPause") : t("audioPlayAria")}
               title={
                 !audioSrc || mediaError
-                  ? "Синхронизируйте чат для загрузки аудио"
+                  ? t("audioSyncToDownload")
                   : playing
-                    ? "Пауза"
-                    : "Воспроизвести"
+                    ? t("audioPause")
+                    : t("audioPlay")
               }
             >
               {playing ? (
@@ -631,8 +646,8 @@ export function GeminiAudioOverviewCard({
               className="gem-audio-icon-btn"
               onClick={() => seekBy(10)}
               disabled={!audioSrc || mediaError}
-              aria-label="Вперед на 10 секунд"
-              title="Вперед на 10 секунд"
+              aria-label={t("audioForward10")}
+              title={t("audioForward10")}
             >
               <IconForward10 size={24} />
             </button>
@@ -640,7 +655,7 @@ export function GeminiAudioOverviewCard({
 
           <Menu
             trigger={<MoreVertical size={20} />}
-            title="Другие варианты"
+            title={t("audioMoreOptions")}
             align="right"
             buttonClassName="gem-audio-icon-btn"
             onOpenChange={onMenuOpenChange}
@@ -657,7 +672,7 @@ export function GeminiAudioOverviewCard({
                     onClick={close}
                   >
                     <Download size={16} />
-                    <span>Скачать</span>
+                    <span>{t("download")}</span>
                   </a>
                 )}
                 {sourceUrl && (
@@ -669,7 +684,7 @@ export function GeminiAudioOverviewCard({
                     onClick={close}
                   >
                     <Share2 size={16} />
-                    <span>Открыть в Gemini</span>
+                    <span>{t("openInGemini")}</span>
                   </a>
                 )}
                 <button
@@ -681,7 +696,9 @@ export function GeminiAudioOverviewCard({
                   }}
                 >
                   {copiedTitle ? <Check size={16} /> : <Copy size={16} />}
-                  <span>{copiedTitle ? "Скопировано" : "Копировать название"}</span>
+                  <span>
+                    {copiedTitle ? t("copied") : t("audioCopyTitle")}
+                  </span>
                 </button>
               </>
             )}
@@ -695,6 +712,7 @@ export function GeminiAudioOverviewCard({
 /* ---------- 2. Gemini Deep Research Confirmation Plan Card ---------- */
 
 export function GeminiDeepResearchPlanCard({ plan }: { plan: DeepResearchPlanMeta }) {
+  const t = useTranslator(geminiCardsDict);
   const [expandedSteps, setExpandedSteps] = useState<Record<number, boolean>>({});
   const isFinished = plan.status !== "pending";
 
@@ -734,7 +752,7 @@ export function GeminiDeepResearchPlanCard({ plan }: { plan: DeepResearchPlanMet
                             setExpandedSteps((prev) => ({ ...prev, [idx]: !isExpanded }))
                           }
                         >
-                          {isExpanded ? "Свернуть" : "Ещё"}
+                          {isExpanded ? t("drPlanShowLess") : t("drPlanShowMore")}
                         </button>
                       </div>
                     )}
@@ -789,6 +807,7 @@ export function GeminiDeepResearchChipCard({
   active: boolean;
   onOpen: () => void;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const tsLabel = formatChipTimestamp(report.timestamp);
   return (
     <div
@@ -818,7 +837,7 @@ export function GeminiDeepResearchChipCard({
               onOpen();
             }}
           >
-            Открыть
+            {t("open")}
           </button>
         </div>
       )}
@@ -939,13 +958,14 @@ function GeminiCiteGroupControl({
   onToggle: (key: string) => void;
   sourcesByIdx: Map<number, DeepResearchReportSource>;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const open = expandedKey === groupKey;
   const items = indices
     .map((n) => sourcesByIdx.get(n))
     .filter((s): s is DeepResearchReportSource => Boolean(s));
   if (items.length === 0) return null;
   const tip = open
-    ? "Свернуть"
+    ? t("collapse")
     : items.map((s) => `${s.index}. ${s.title || hostFromUrl(s.url)}`).join("\n");
 
   return (
@@ -954,7 +974,7 @@ function GeminiCiteGroupControl({
         type="button"
         className={`gem-dr-cite-pill ${open ? "open" : ""}`}
         aria-expanded={open}
-        aria-label={open ? "Свернуть источники" : "Показать источники"}
+        aria-label={open ? t("drSourcesCollapseAria") : t("drSourcesShowAria")}
         title={tip}
         onClick={(e) => {
           e.preventDefault();
@@ -965,7 +985,11 @@ function GeminiCiteGroupControl({
         {open ? <ChevronUp size={14} strokeWidth={2.2} /> : <ChevronDown size={14} strokeWidth={2.2} />}
       </button>
       {open && (
-        <span className="gem-dr-cite-carousel" role="region" aria-label="Источники фрагмента">
+        <span
+          className="gem-dr-cite-carousel"
+          role="region"
+          aria-label={t("drPassageSourcesAria")}
+        >
           {items.map((s) => (
             <a
               key={`${s.index}_${s.url}`}
@@ -1003,6 +1027,7 @@ function GeminiInlineVisualCard({
   chatId?: string;
   onReharvested?: () => void;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const [resolvedTitle, setResolvedTitle] = useState<string | null>(null);
   const rawBad = isCorruptedHtmlTitle(widget.title);
 
@@ -1025,7 +1050,7 @@ function GeminiInlineVisualCard({
   const cardTitle =
     veMeta?.title ??
     resolvedTitle ??
-    sanitizeWidgetTitle(widget.title, "Интерактивная диаграмма");
+    sanitizeWidgetTitle(widget.title, t("drInteractiveChartFallback"));
 
   return (
     <figure className="gem-dr-visual-card" id={`gem-ve-${veMeta?.marker ?? widget.id}`}>
@@ -1077,6 +1102,8 @@ export function GeminiDeepResearchPanel({
   onScrollToAudio?: () => void;
   onOpenFirstCanvas?: () => void;
 }) {
+  const { locale } = useI18n();
+  const t = useTranslator(geminiCardsDict);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [unusedSourcesOpen, setUnusedSourcesOpen] = useState(false);
@@ -1164,9 +1191,9 @@ export function GeminiDeepResearchPanel({
   const handleCopyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(report.content_md);
-      showToast("Контент скопирован");
+      showToast(t("drContentCopied"));
     } catch {
-      showToast("Не удалось скопировать");
+      showToast(t("copyFailed"));
     }
   };
 
@@ -1174,9 +1201,9 @@ export function GeminiDeepResearchPanel({
     const textToCopy = sourceUrl || report.content_md;
     try {
       await navigator.clipboard.writeText(textToCopy);
-      showToast(sourceUrl ? "Ссылка на отчёт скопирована" : "Текст отчёта скопирован");
+      showToast(sourceUrl ? t("drLinkCopied") : t("drTextCopied"));
     } catch {
-      showToast("Не удалось скопировать");
+      showToast(t("copyFailed"));
     }
   };
 
@@ -1189,13 +1216,13 @@ export function GeminiDeepResearchPanel({
     a.download = `${safeName}.md`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Файл .md сохранён");
+    showToast(t("drMarkdownSaved"));
   };
 
   const handleExportDocument = () => {
     const bodyHtml = scrollRef.current?.querySelector(".gem-dr-panel-content")?.innerHTML ?? "";
     const safeTitle = report.title.replace(/[<>&"]/g, "");
-    const docHtml = `<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:32px auto;padding:0 24px;line-height:1.55;color:#1f1f1f}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left}.gem-dr-cite-pill,.gem-table-footer,.gem-dr-panel-sources,.widget-toolbar{display:none!important}a{color:#0b57d0}</style></head><body>${bodyHtml}</body></html>`;
+    const docHtml = `<!DOCTYPE html><html lang="${locale}"><head><meta charset="UTF-8"><title>${safeTitle}</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:820px;margin:32px auto;padding:0 24px;line-height:1.55;color:#1f1f1f}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #d0d7de;padding:6px 10px;text-align:left}.gem-dr-cite-pill,.gem-table-footer,.gem-dr-panel-sources,.widget-toolbar{display:none!important}a{color:#0b57d0}</style></head><body>${bodyHtml}</body></html>`;
     const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1204,15 +1231,15 @@ export function GeminiDeepResearchPanel({
     a.download = `${safeName}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Документ .html сохранён (можно импортировать в Docs)");
+    showToast(t("drHtmlExportSaved"));
   };
 
   const openOriginalGemini = (label: string) => {
     if (sourceUrl) {
       window.open(sourceUrl, "_blank", "noopener,noreferrer");
-      showToast(`Открыт оригинал в Gemini для «${label}»`);
+      showToast(t("drOpenedOriginalFor", { label }));
     } else {
-      showToast(`«${label}» создаётся в веб-версии Gemini`);
+      showToast(t("drCreatedInGeminiWeb", { label }));
     }
   };
 
@@ -1221,7 +1248,7 @@ export function GeminiDeepResearchPanel({
     if (first) {
       first.scrollIntoView({ behavior: "smooth", block: "start" });
     } else {
-      openOriginalGemini("Инфографика");
+      openOriginalGemini(t("drCreateInfographic"));
     }
   };
 
@@ -1247,11 +1274,11 @@ export function GeminiDeepResearchPanel({
             <Menu
               trigger={
                 <>
-                  <span>Содержание</span>
+                  <span>{t("drContents")}</span>
                   <ChevronDown size={15} />
                 </>
               }
-              title="Содержание"
+              title={t("drContents")}
               align="right"
               buttonClassName="gem-dr-toolbar-btn"
               onOpenChange={onMenuOpenChange}
@@ -1279,12 +1306,12 @@ export function GeminiDeepResearchPanel({
           <Menu
             trigger={
               <>
-                <span className="gem-dr-btn-label-full">Поделиться и экспортировать</span>
-                <span className="gem-dr-btn-label-short">Экспорт</span>
+                <span className="gem-dr-btn-label-full">{t("drShareAndExport")}</span>
+                <span className="gem-dr-btn-label-short">{t("drExportShort")}</span>
                 <ChevronDown size={15} />
               </>
             }
-            title="Поделиться и экспортировать"
+            title={t("drShareAndExport")}
             align="right"
             buttonClassName="gem-dr-toolbar-btn gem-dr-toolbar-btn-filled"
             onOpenChange={onMenuOpenChange}
@@ -1300,7 +1327,7 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <Share2 size={15} />
-                  <span>Поделиться</span>
+                  <span>{t("share")}</span>
                 </button>
                 <button
                   type="button"
@@ -1311,7 +1338,7 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <FileText size={15} />
-                  <span>Экспортировать в Документы</span>
+                  <span>{t("drExportToDocs")}</span>
                 </button>
                 <button
                   type="button"
@@ -1322,7 +1349,7 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <Download size={15} />
-                  <span>Экспортировать в блокнот</span>
+                  <span>{t("drDownloadMarkdown")}</span>
                 </button>
                 <button
                   type="button"
@@ -1333,7 +1360,7 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <Copy size={15} />
-                  <span>Копировать контент</span>
+                  <span>{t("drCopyContents")}</span>
                 </button>
                 {sourceUrl && (
                   <button
@@ -1345,7 +1372,7 @@ export function GeminiDeepResearchPanel({
                     }}
                   >
                     <ExternalLink size={15} />
-                    <span>Открыть оригинал в Gemini</span>
+                    <span>{t("openOriginalInGemini")}</span>
                   </button>
                 )}
               </>
@@ -1355,11 +1382,11 @@ export function GeminiDeepResearchPanel({
           <Menu
             trigger={
               <>
-                <span>Создать</span>
+                <span>{t("drCreate")}</span>
                 <ChevronDown size={15} />
               </>
             }
-            title="Создать на основе отчёта"
+            title={t("drCreateFromReport")}
             align="right"
             buttonClassName="gem-dr-toolbar-btn gem-dr-toolbar-btn-accent"
             onOpenChange={onMenuOpenChange}
@@ -1371,12 +1398,12 @@ export function GeminiDeepResearchPanel({
                   className="ct-menu-item"
                   onClick={() => {
                     if (onOpenFirstCanvas) onOpenFirstCanvas();
-                    else openOriginalGemini("Веб-страница");
+                    else openOriginalGemini(t("drCreateWebPage"));
                     close();
                   }}
                 >
                   <Globe size={15} />
-                  <span>Веб-страница</span>
+                  <span>{t("drCreateWebPage")}</span>
                 </button>
                 <button
                   type="button"
@@ -1387,29 +1414,29 @@ export function GeminiDeepResearchPanel({
                   }}
                 >
                   <BarChart3 size={15} />
-                  <span>Инфографика</span>
+                  <span>{t("drCreateInfographic")}</span>
                 </button>
                 <button
                   type="button"
                   className="ct-menu-item"
                   onClick={() => {
-                    openOriginalGemini("Тест");
+                    openOriginalGemini(t("drCreateQuiz"));
                     close();
                   }}
                 >
                   <HelpCircle size={15} />
-                  <span>Тест</span>
+                  <span>{t("drCreateQuiz")}</span>
                 </button>
                 <button
                   type="button"
                   className="ct-menu-item"
                   onClick={() => {
-                    openOriginalGemini("Карточки");
+                    openOriginalGemini(t("drCreateFlashcards"));
                     close();
                   }}
                 >
                   <Layers size={15} />
-                  <span>Карточки</span>
+                  <span>{t("drCreateFlashcards")}</span>
                 </button>
                 <button
                   type="button"
@@ -1418,27 +1445,27 @@ export function GeminiDeepResearchPanel({
                     if (hasAudioOverview && onScrollToAudio) {
                       onScrollToAudio();
                     } else {
-                      openOriginalGemini("Аудиопересказ");
+                      openOriginalGemini(t("audioDefaultTitle"));
                     }
                     close();
                   }}
                 >
                   <Headphones size={15} />
-                  <span>Аудиопересказ</span>
+                  <span>{t("audioDefaultTitle")}</span>
                 </button>
                 <div className="gem-dr-create-divider" />
                 <label className="gem-dr-create-prompt-label">
-                  <span>Опишите свое приложение</span>
+                  <span>{t("drCreateDescribeApp")}</span>
                   <input
                     type="text"
                     className="gem-dr-create-prompt-input"
                     value={appPrompt}
-                    placeholder="Откроется в Gemini…"
+                    placeholder={t("drCreateAppPlaceholder")}
                     onChange={(e) => setAppPrompt(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        openOriginalGemini("Своё приложение");
+                        openOriginalGemini(t("drCreateCustomApp"));
                         close();
                       }
                     }}
@@ -1452,8 +1479,8 @@ export function GeminiDeepResearchPanel({
             type="button"
             className="gem-dr-close-btn"
             onClick={onClose}
-            aria-label="Закрыть панель"
-            title="Закрыть панель"
+            aria-label={t("closePanel")}
+            title={t("closePanel")}
           >
             <X size={20} />
           </button>
@@ -1523,7 +1550,7 @@ export function GeminiDeepResearchPanel({
                     className={`gem-dr-sources-toggle ${sourcesOpen ? "open" : ""}`}
                     onClick={() => setSourcesOpen((v) => !v)}
                   >
-                    <span>Источники, использованные в отчете</span>
+                    <span>{t("drSourcesUsed")}</span>
                     <span className="gem-dr-sources-count">{sources.length}</span>
                     <ChevronDown
                       size={16}
@@ -1558,7 +1585,7 @@ export function GeminiDeepResearchPanel({
                     className={`gem-dr-sources-toggle gem-dr-sources-toggle-pill ${unusedSourcesOpen ? "open" : ""}`}
                     onClick={() => setUnusedSourcesOpen((v) => !v)}
                   >
-                    <span>Просмотренные источники, которые не попали в отчет</span>
+                    <span>{t("drSourcesUnused")}</span>
                     <span className="gem-dr-sources-count">{unusedSources.length}</span>
                     <ChevronDown
                       size={16}
@@ -1606,6 +1633,7 @@ export function GeminiImmersiveEntryCard({
   widgetUrl?: string;
   onOpen: () => void;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const tsLabel = formatChipTimestamp(card.timestamp);
   const isDoc = card.kind === "document";
   const [inlineExpanded, setInlineExpanded] = useState(isDoc && Boolean(widgetUrl));
@@ -1635,7 +1663,7 @@ export function GeminiImmersiveEntryCard({
               type="button"
               className="gem-doc-inline-btn"
               onClick={handlePrint}
-              title="Печать / Сохранить в PDF"
+              title={t("docPrintSavePdf")}
             >
               <Printer size={14} />
               <span>PDF</span>
@@ -1644,7 +1672,7 @@ export function GeminiImmersiveEntryCard({
               href={widgetUrl}
               download={`${card.title}.html`}
               className="gem-doc-inline-btn"
-              title="Скачать HTML"
+              title={t("docDownloadHtml")}
             >
               <Download size={14} />
             </a>
@@ -1652,7 +1680,7 @@ export function GeminiImmersiveEntryCard({
               type="button"
               className="gem-doc-inline-btn"
               onClick={onOpen}
-              title="Открыть в боковой панели"
+              title={t("docOpenSidePanel")}
             >
               <Maximize2 size={14} />
             </button>
@@ -1660,7 +1688,7 @@ export function GeminiImmersiveEntryCard({
               type="button"
               className="gem-doc-inline-btn"
               onClick={() => setInlineExpanded(false)}
-              title="Свернуть превью"
+              title={t("docCollapsePreview")}
             >
               <ChevronUp size={15} />
             </button>
@@ -1705,7 +1733,7 @@ export function GeminiImmersiveEntryCard({
             onOpen();
           }}
         >
-          Открыть
+          {t("open")}
         </button>
       </div>
     </div>
@@ -1735,6 +1763,7 @@ export function GeminiWidgetSidePanel({
   onMenuOpenChange?: (open: boolean) => void;
   onClose: () => void;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const [mode, setMode] = useState<"preview" | "code">("preview");
   const [fullscreen, setFullscreen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -1747,7 +1776,12 @@ export function GeminiWidgetSidePanel({
   const onReharvestedRef = useRef(onReharvested);
   onReharvestedRef.current = onReharvested;
 
-  const safeTitle = sanitizeWidgetTitle(title, kind === "document" ? "Документ" : "Интерактивная страница");
+  const safeTitle = sanitizeWidgetTitle(
+    title,
+    kind === "document"
+      ? t("canvasDocumentFallback")
+      : t("canvasPageFallback"),
+  );
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -1823,9 +1857,9 @@ export function GeminiWidgetSidePanel({
     if (!html) return;
     try {
       await navigator.clipboard.writeText(html);
-      showToast("HTML скопирован");
+      showToast(t("canvasHtmlCopied"));
     } catch {
-      showToast("Не удалось скопировать");
+      showToast(t("copyFailed"));
     }
   };
 
@@ -1840,7 +1874,7 @@ export function GeminiWidgetSidePanel({
     a.download = fname.endsWith(".html") ? fname : `${fname}.html`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast("Файл .html сохранён");
+    showToast(t("canvasHtmlSaved"));
   };
 
   const handlePrint = () => {
@@ -1848,7 +1882,7 @@ export function GeminiWidgetSidePanel({
       iframeRef.current?.contentWindow?.focus();
       iframeRef.current?.contentWindow?.print();
     } catch {
-      showToast("Откройте предпросмотр для печати");
+      showToast(t("canvasSwitchToPreviewToPrint"));
     }
   };
 
@@ -1860,12 +1894,12 @@ export function GeminiWidgetSidePanel({
       if (res.harvested > 0) {
         onReharvested?.();
         setReloadKey((k) => k + 1);
-        showToast(`Закэшировано CDN-файлов: ${res.harvested}`);
+        showToast(t("canvasCdnCached", { count: res.harvested }));
       } else {
-        showToast("Внешних CDN-зависимостей не найдено");
+        showToast(t("canvasCdnNoneFound"));
       }
     } catch {
-      showToast("Не удалось закэшировать CDN");
+      showToast(t("canvasCdnCacheFailed"));
     } finally {
       setCaching(false);
     }
@@ -1875,7 +1909,7 @@ export function GeminiWidgetSidePanel({
     if (sourceUrl) {
       try {
         await navigator.clipboard.writeText(sourceUrl);
-        showToast("Ссылка скопирована");
+        showToast(t("canvasLinkCopied"));
       } catch {}
     } else {
       await handleCopyHtml();
@@ -1892,13 +1926,13 @@ export function GeminiWidgetSidePanel({
           <h2 className="gem-dr-panel-title" title={safeTitle}>
             {safeTitle}
           </h2>
-          <span className="gem-canvas-saved" title="Сохранено локально в архиве">
+          <span className="gem-canvas-saved" title={t("canvasSavedLocally")}>
             <CheckCircle2 size={16} strokeWidth={1.8} />
           </span>
         </div>
 
         <div className="gem-dr-panel-actions gem-canvas-actions">
-          <div className="gem-canvas-seg" role="radiogroup" aria-label="Режим просмотра">
+          <div className="gem-canvas-seg" role="radiogroup" aria-label={t("canvasViewModeAria")}>
             <button
               type="button"
               role="radio"
@@ -1906,7 +1940,7 @@ export function GeminiWidgetSidePanel({
               className={`gem-canvas-seg-btn ${mode === "code" ? "active" : ""}`}
               onClick={() => setMode("code")}
             >
-              Код
+              {t("canvasCode")}
             </button>
             <button
               type="button"
@@ -1915,18 +1949,18 @@ export function GeminiWidgetSidePanel({
               className={`gem-canvas-seg-btn ${mode === "preview" ? "active" : ""}`}
               onClick={() => setMode("preview")}
             >
-              Предпросмотр
+              {t("canvasPreview")}
             </button>
           </div>
 
           <Menu
             trigger={
               <>
-                <span>Экспортировать</span>
+                <span>{t("canvasExport")}</span>
                 <ChevronDown size={15} />
               </>
             }
-            title="Экспорт страницы"
+            title={t("canvasExportPage")}
             align="right"
             buttonClassName="gem-dr-toolbar-btn gem-dr-toolbar-btn-filled"
             onOpenChange={onMenuOpenChange}
@@ -1942,7 +1976,7 @@ export function GeminiWidgetSidePanel({
                   }}
                 >
                   <Download size={15} />
-                  <span>Скачать .html</span>
+                  <span>{t("canvasDownloadHtml")}</span>
                 </button>
                 <button
                   type="button"
@@ -1953,7 +1987,7 @@ export function GeminiWidgetSidePanel({
                   }}
                 >
                   <Copy size={15} />
-                  <span>Копировать код</span>
+                  <span>{t("canvasCopyCode")}</span>
                 </button>
                 <button
                   type="button"
@@ -1964,7 +1998,7 @@ export function GeminiWidgetSidePanel({
                   }}
                 >
                   <Printer size={15} />
-                  <span>Печать / PDF</span>
+                  <span>{t("canvasPrintPdf")}</span>
                 </button>
                 {sourceUrl && (
                   <button
@@ -1976,7 +2010,7 @@ export function GeminiWidgetSidePanel({
                     }}
                   >
                     <ExternalLink size={15} />
-                    <span>Открыть оригинал в Gemini</span>
+                    <span>{t("openOriginalInGemini")}</span>
                   </button>
                 )}
               </>
@@ -1989,8 +2023,8 @@ export function GeminiWidgetSidePanel({
               className="gem-dr-close-btn"
               disabled={caching}
               onClick={() => void handleCacheVendors()}
-              aria-label="Кешировать CDN"
-              title="Скачать и кешировать внешние скрипты/стили локально"
+              aria-label={t("canvasCacheCdnAria")}
+              title={t("canvasCacheCdnTitle")}
             >
               <DownloadCloud size={17} />
             </button>
@@ -1999,8 +2033,8 @@ export function GeminiWidgetSidePanel({
             type="button"
             className="gem-dr-close-btn"
             onClick={() => void handleShare()}
-            aria-label="Поделиться"
-            title={sourceUrl ? "Скопировать ссылку на оригинал" : "Скопировать HTML"}
+            aria-label={t("share")}
+            title={sourceUrl ? t("canvasCopyOriginalLink") : t("canvasCopyHtml")}
           >
             <Share2 size={17} />
           </button>
@@ -2008,8 +2042,8 @@ export function GeminiWidgetSidePanel({
             type="button"
             className="gem-dr-close-btn"
             onClick={() => setReloadKey((k) => k + 1)}
-            aria-label="Перезагрузить"
-            title="Перезагрузить предпросмотр"
+            aria-label={t("canvasReload")}
+            title={t("canvasReloadPreview")}
           >
             <RotateCw size={17} />
           </button>
@@ -2017,8 +2051,8 @@ export function GeminiWidgetSidePanel({
             type="button"
             className="gem-dr-close-btn"
             onClick={() => setFullscreen((f) => !f)}
-            aria-label={fullscreen ? "Свернуть" : "Во весь экран"}
-            title={fullscreen ? "Свернуть" : "Во весь экран"}
+            aria-label={fullscreen ? t("canvasExitFullscreen") : t("canvasFullscreen")}
+            title={fullscreen ? t("canvasExitFullscreen") : t("canvasFullscreen")}
           >
             {fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </button>
@@ -2026,8 +2060,8 @@ export function GeminiWidgetSidePanel({
             type="button"
             className="gem-dr-close-btn"
             onClick={onClose}
-            aria-label="Закрыть панель"
-            title="Закрыть панель"
+            aria-label={t("closePanel")}
+            title={t("closePanel")}
           >
             <X size={20} />
           </button>
@@ -2049,7 +2083,7 @@ export function GeminiWidgetSidePanel({
             />
           ) : (
             <div className="widget-unavailable">
-              Виджет-сервер не запущен или URL недоступен ({widget.relative_path}).
+              {t("canvasWidgetUnavailable", { path: widget.relative_path })}
             </div>
           )
         ) : (
@@ -2062,14 +2096,14 @@ export function GeminiWidgetSidePanel({
                 onClick={() => void handleCopyHtml()}
               >
                 <Copy size={14} />
-                <span>Копировать код</span>
+                <span>{t("canvasCopyCode")}</span>
               </button>
             </div>
             {sourceErr ? (
               <div className="error-banner">{sourceErr}</div>
             ) : (
               <pre className="gem-canvas-code">
-                <code>{sourceHtml ?? "Загрузка…"}</code>
+                <code>{sourceHtml ?? t("loading")}</code>
               </pre>
             )}
           </div>
@@ -2082,6 +2116,7 @@ export function GeminiWidgetSidePanel({
 /* ---------- 6. Gemini Interactive Checklist Widget (<TemplateWidget templateName="checklist">) ---------- */
 
 export function GeminiChecklistCard({ data }: { data: ChecklistWidgetData }) {
+  const t = useTranslator(geminiCardsDict);
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     for (const it of data.items) init[it.id] = Boolean(it.checked);
@@ -2116,7 +2151,7 @@ export function GeminiChecklistCard({ data }: { data: ChecklistWidgetData }) {
             className={`gem-checklist-pill ${activeCat === "__all__" ? "active" : ""}`}
             onClick={() => setActiveCat("__all__")}
           >
-            Все
+            {t("checklistAll")}
           </button>
           {categories.map((cat) => (
             <button
@@ -2189,15 +2224,23 @@ function formatIsoDuration(iso?: string | null): string {
 
 function formatViews(v?: number | null): string {
   if (!v || v <= 0) return "";
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")} млн`;
-  if (v >= 1_000) return `${Math.round(v / 1_000)} тыс.`;
-  return String(v);
+  if (v >= 1_000_000) {
+    const num = (v / 1_000_000).toFixed(1).replace(/\.0$/, "");
+    return tStatic("youtubeViewsMillions", { count: num });
+  }
+  if (v >= 1_000) {
+    const num = Math.round(v / 1_000);
+    return tStatic("youtubeViewsThousands", { count: num });
+  }
+  const unit = plural(v, ["просмотр", "просмотра", "просмотров"], ["view", "views"]);
+  return `${v} ${unit}`;
 }
 
 export function GeminiYoutubeCarousel({ videos }: { videos: YoutubeVideoMeta[] }) {
+  const t = useTranslator(geminiCardsDict);
   if (videos.length === 0) return null;
   return (
-    <div className="gem-yt-carousel" role="region" aria-label="Видео YouTube">
+    <div className="gem-yt-carousel" role="region" aria-label={t("youtubeVideosAria")}>
       {videos.map((v) => {
         const dur = formatIsoDuration(v.duration_iso);
         const views = formatViews(v.views);
@@ -2228,7 +2271,7 @@ export function GeminiYoutubeCarousel({ videos }: { videos: YoutubeVideoMeta[] }
               </div>
               {(views || v.published_date) && (
                 <div className="gem-yt-sub">
-                  {[views ? `${views} просмотров` : "", v.published_date ?? ""]
+                  {[views, v.published_date ?? ""]
                     .filter(Boolean)
                     .join(" · ")}
                 </div>
@@ -2334,6 +2377,8 @@ function GeminiMapsPreview({
   client: ApiClient;
   onRouteResolved?: (geom: MapRouteGeometry | null) => void;
 }) {
+  const { intlLocale } = useI18n();
+  const t = useTranslator(geminiCardsDict);
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 680, height: MAP_HEIGHT });
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -2540,7 +2585,7 @@ function GeminiMapsPreview({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       role="region"
-      aria-label="Превью карты"
+      aria-label={t("mapsPreviewAria")}
     >
       <div className="gem-map-tiles-layer">
         {tiles.map((t) => (
@@ -2635,7 +2680,13 @@ function GeminiMapsPreview({
 
       <div className="gem-map-head-pill">
         <MapPin size={14} />
-        <span>{validPlaces.length === 1 ? validPlaces[0]!.name : `Места (${validPlaces.length || routePoints.length})`}</span>
+        <span>
+          {validPlaces.length === 1
+            ? validPlaces[0]!.name
+            : t("mapsPlacesCount", {
+                count: validPlaces.length || routePoints.length,
+              })}
+        </span>
       </div>
 
       {selectedPlace && (
@@ -2646,7 +2697,7 @@ function GeminiMapsPreview({
               type="button"
               className="gem-map-popup-close"
               onClick={() => setSelectedId(null)}
-              aria-label="Закрыть подсказку"
+              aria-label={t("mapsClosePopupAria")}
             >
               <X size={14} />
             </button>
@@ -2659,7 +2710,7 @@ function GeminiMapsPreview({
               </span>
               {selectedPlace.review_count ? (
                 <span className="gem-maps-muted">
-                  ({selectedPlace.review_count.toLocaleString("ru-RU")})
+                  ({selectedPlace.review_count.toLocaleString(intlLocale)})
                 </span>
               ) : null}
               {selectedPlace.category && (
@@ -2677,7 +2728,7 @@ function GeminiMapsPreview({
               rel="noopener noreferrer"
               className="gem-map-popup-link"
             >
-              <span>Открыть в Google Картах</span>
+              <span>{t("mapsOpenInGoogleMaps")}</span>
               <ExternalLink size={11} />
             </a>
           )}
@@ -2686,7 +2737,7 @@ function GeminiMapsPreview({
 
       {allTilesFailed && (
         <div className="gem-map-offline-pill">
-          Тайлы карты недоступны офлайн
+          {t("mapsTilesOffline")}
         </div>
       )}
 
@@ -2695,8 +2746,8 @@ function GeminiMapsPreview({
           type="button"
           className="gem-map-ctrl-btn"
           onClick={resetView}
-          aria-label="Показать все точки"
-          title="Показать все точки"
+          aria-label={t("mapsFitAllMarkers")}
+          title={t("mapsFitAllMarkers")}
         >
           <LocateFixed size={15} />
         </button>
@@ -2706,8 +2757,8 @@ function GeminiMapsPreview({
             className="gem-map-ctrl-btn"
             onClick={() => zoomBy(1)}
             disabled={view.zoom >= MAX_MAP_ZOOM}
-            aria-label="Приблизить"
-            title="Приблизить"
+            aria-label={t("mapsZoomIn")}
+            title={t("mapsZoomIn")}
           >
             <Plus size={16} />
           </button>
@@ -2717,8 +2768,8 @@ function GeminiMapsPreview({
             className="gem-map-ctrl-btn"
             onClick={() => zoomBy(-1)}
             disabled={view.zoom <= MIN_MAP_ZOOM}
-            aria-label="Отдалить"
-            title="Отдалить"
+            aria-label={t("mapsZoomOut")}
+            title={t("mapsZoomOut")}
           >
             <Minus size={16} />
           </button>
@@ -2739,9 +2790,11 @@ function GeminiMapsPreview({
 
 function formatRouteStats(geom: MapRouteGeometry | null): string | null {
   if (!geom || geom.distance_m <= 0) return null;
-  const km = (geom.distance_m / 1000).toFixed(1).replace(".", ",");
+  const isRu = getLocale() === "ru";
+  const kmRaw = (geom.distance_m / 1000).toFixed(1);
+  const km = isRu ? kmRaw.replace(".", ",") : kmRaw;
   const mins = Math.max(1, Math.round(geom.duration_s / 60));
-  return `${km} км · ~${mins} мин`;
+  return tStatic("mapsRouteStats", { km, mins });
 }
 
 export function GeminiMapsSection({
@@ -2753,6 +2806,8 @@ export function GeminiMapsSection({
   route: MapsRouteMeta | null;
   client: ApiClient;
 }) {
+  const { intlLocale } = useI18n();
+  const t = useTranslator(geminiCardsDict);
   const [resolvedRoute, setResolvedRoute] = useState<MapRouteGeometry | null>(null);
   if (places.length === 0 && !route) return null;
   const routeStats = formatRouteStats(resolvedRoute);
@@ -2780,7 +2835,7 @@ export function GeminiMapsSection({
                         <Star size={12} fill="currentColor" stroke="none" />
                         <span>{pl.rating.toFixed(1)}</span>
                         {pl.review_count ? (
-                          <span className="gem-maps-muted">({pl.review_count.toLocaleString("ru-RU")})</span>
+                          <span className="gem-maps-muted">({pl.review_count.toLocaleString(intlLocale)})</span>
                         ) : null}
                       </span>
                     )}
@@ -2809,7 +2864,7 @@ export function GeminiMapsSection({
                     rel="noopener noreferrer"
                     className="gem-maps-btn"
                   >
-                    <span>Открыть в Картах</span>
+                    <span>{t("mapsOpenInMaps")}</span>
                     <ExternalLink size={12} />
                   </a>
                 </div>
@@ -2837,7 +2892,7 @@ export function GeminiMapsSection({
               </div>
             )}
           </div>
-          <span className="gem-dr-open-btn gem-maps-route-btn">Маршрут</span>
+          <span className="gem-dr-open-btn gem-maps-route-btn">{t("mapsDirections")}</span>
         </a>
       )}
     </div>
@@ -2847,6 +2902,7 @@ export function GeminiMapsSection({
 /* ---------- 9. Gemini Google Drive File Chips (Docs / Sheets / Slides) ---------- */
 
 export function GeminiDriveFilesRow({ files }: { files: DriveFileMeta[] }) {
+  const t = useTranslator(geminiCardsDict);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   if (files.length === 0) return null;
   const handleCopy = async (e: React.MouseEvent, url: string, idx: number) => {
@@ -2867,12 +2923,12 @@ export function GeminiDriveFilesRow({ files }: { files: DriveFileMeta[] }) {
         const isDoc = f.kind === "document";
         const isSlide = f.kind === "presentation";
         const label = isSheet
-          ? "Google Таблицы"
+          ? t("driveSheets")
           : isDoc
-            ? "Google Документы"
+            ? t("driveDocs")
             : isSlide
-              ? "Google Презентации"
-              : "Google Диск";
+              ? t("driveSlides")
+              : t("driveDefault");
         const badgeCls = isSheet
           ? "sheets"
           : isDoc
@@ -2905,13 +2961,13 @@ export function GeminiDriveFilesRow({ files }: { files: DriveFileMeta[] }) {
             <button
               type="button"
               className="gem-drive-copy-btn"
-              title="Копировать ссылку"
-              aria-label="Копировать ссылку"
+              title={t("driveCopyLink")}
+              aria-label={t("driveCopyLink")}
               onClick={(e) => void handleCopy(e, f.url, idx)}
             >
               {copiedIdx === idx ? <Check size={14} /> : <Copy size={14} />}
             </button>
-            <span className="gem-drive-open">Открыть</span>
+            <span className="gem-drive-open">{t("open")}</span>
           </a>
         );
       })}
@@ -2930,6 +2986,7 @@ export function GeminiVideoPlayerCard({
   attachment?: AttachmentRef;
   client: ApiClient;
 }) {
+  const t = useTranslator(geminiCardsDict);
   const isLocal =
     !!attachment &&
     !!attachment.relative_path &&
@@ -2948,7 +3005,7 @@ export function GeminiVideoPlayerCard({
           className="gem-video-el"
         />
       ) : (
-        <div className="gem-video-offline">Видео не загружено локально</div>
+        <div className="gem-video-offline">{t("videoNotDownloaded")}</div>
       )}
       <div className="gem-video-foot">
         <span className="gem-video-title" title={item.title}>
@@ -2963,7 +3020,7 @@ export function GeminiVideoPlayerCard({
             className="gem-maps-btn"
           >
             <Download size={13} />
-            <span>Скачать</span>
+            <span>{t("download")}</span>
           </a>
         )}
       </div>
@@ -2980,6 +3037,7 @@ export function GeminiMiniAppFallbackCard({
   templateName: string;
   sourceUrl?: string | null;
 }) {
+  const t = useTranslator(geminiCardsDict);
   return (
     <div className="gem-miniapp-fallback">
       <span className="gem-dr-chip-icon">
@@ -2988,7 +3046,7 @@ export function GeminiMiniAppFallbackCard({
       <div className="gem-miniapp-meta">
         <div className="gem-maps-title">{title}</div>
         <div className="gem-maps-muted">
-          Интерактивный виджет Gemini ({templateName}) недоступен вне веб-клиента
+          {t("miniAppUnavailable", { name: templateName })}
         </div>
       </div>
       {sourceUrl && (
@@ -2998,7 +3056,7 @@ export function GeminiMiniAppFallbackCard({
           rel="noopener noreferrer"
           className="gem-dr-open-btn gem-maps-route-btn"
         >
-          Открыть в Gemini
+          {t("openInGemini")}
         </a>
       )}
     </div>

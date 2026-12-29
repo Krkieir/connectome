@@ -32,7 +32,21 @@ import type {
 import { toneVar } from "../utils/palette";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 import { type ArchiveFilter, periodStart } from "../utils/archiveFilter";
-import { formatDeltaPct } from "./stats/statsFormat";
+import { useTranslator } from "../i18n";
+import { statsDict } from "../i18n/locales/stats";
+import {
+  type CostMode,
+  type Currency,
+  formatCompact,
+  formatDateRu,
+  formatDeltaPct,
+  formatDuration,
+  formatMoney,
+  formatNum,
+  getCostModeHint,
+  getCostModeLabel,
+  pickCost,
+} from "./stats/statsFormat";
 import { StatsCharts } from "./stats/StatsCharts";
 import { StatsInsights } from "./stats/StatsInsights";
 import { StatsWrappedModal } from "./stats/StatsWrappedModal";
@@ -50,8 +64,6 @@ type TimelineGranularity = "day" | "week" | "month";
 type TimelineMetric = "messages" | "chats" | "chars";
 type ProviderMetric = "chats" | "messages" | "chars" | "cost";
 type TopChatTab = "messages" | "chars" | "cost" | "duration" | "branches" | "media";
-type CostMode = "direct" | "cached" | "context";
-type Currency = "USD" | "RUB";
 
 const COST_STORAGE_KEY = "connectome.stats.costPrefs";
 
@@ -82,83 +94,10 @@ function loadCostPrefs(): { currency: Currency; rubRate: number; subUsd: number 
   return { currency: "USD", rubRate: 90, subUsd: 20 };
 }
 
-function formatMoney(usd: number, currency: Currency, rubRate: number): string {
-  if (!Number.isFinite(usd) || usd <= 0) {
-    return currency === "RUB" ? "0 ₽" : "$0.00";
-  }
-  if (currency === "RUB") {
-    const rub = usd * rubRate;
-    if (rub < 1) return `${rub.toFixed(2)} ₽`;
-    if (rub < 100) return `${rub.toFixed(1)} ₽`;
-    return `${Math.round(rub).toLocaleString("ru-RU")} ₽`;
-  }
-  return formatUsd(usd);
-}
-
-function formatDuration(secs: number): string {
-  if (!Number.isFinite(secs) || secs <= 0) return "—";
-  const total = Math.round(secs);
-  if (total < 60) return `${total}с`;
-  const mins = Math.floor(total / 60);
-  if (mins < 60) return `${mins}м`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hours < 48) return remMins > 0 ? `${hours}ч ${remMins}м` : `${hours}ч`;
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `${days}д ${remHours}ч` : `${days}д`;
-}
-
-const COST_MODE_LABELS: Record<CostMode, string> = {
-  direct: "1× прямые",
-  cached: "С кэшем",
-  context: "Полный API",
-};
-
-const COST_MODE_HINTS: Record<CostMode, string> = {
-  direct: "Каждый символ учтён 1 раз (вход + выход + thinking)",
-  cached: "История пересылается на каждый ответ с prompt cache",
-  context: "Вся история пересылается без кэша (верхняя граница)",
-};
-
-function pickCost(
-  mode: CostMode,
-  direct = 0,
-  cached = 0,
-  context = 0,
-): number {
-  return mode === "direct" ? direct : mode === "cached" ? cached : context;
-}
-
-function formatUsd(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "$0.00";
-  if (n < 0.001) return "<$0.001";
-  if (n < 0.01) return `$${n.toFixed(3)}`;
-  if (n < 100) return `$${n.toFixed(2)}`;
-  return `$${Math.round(n).toLocaleString("en-US")}`;
-}
-
 /** Соседние слои стопки контрастны друг другу */
 const MODEL_PALETTE = [0, 3, 1, 5, 2, 4, 6].map(toneVar);
 
-const WEEKDAYS_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
-
-function formatNum(n: number): string {
-  return n.toLocaleString("ru-RU");
-}
-
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-function formatDateRu(isoDay: string): string {
-  const parts = isoDay.slice(0, 10).split("-");
-  if (parts.length !== 3) return isoDay;
-  return `${parts[2]}.${parts[1]}.${parts[0]}`;
-}
+const OTHER_MODEL_KEY = "__other__";
 
 function getIsoWeekKey(isoDay: string): string {
   const d = new Date(`${isoDay}T00:00:00Z`);
@@ -179,6 +118,16 @@ export function StatsView({
   onFilterChange,
   onSelectChat,
 }: StatsViewProps) {
+  const t = useTranslator(statsDict);
+  const weekdays = [
+    t("weekdayMon"),
+    t("weekdayTue"),
+    t("weekdayWed"),
+    t("weekdayThu"),
+    t("weekdayFri"),
+    t("weekdaySat"),
+    t("weekdaySun"),
+  ];
   const [selectedDayDetail, setSelectedDayDetail] =
     useState<DailyActivityPoint | null>(null);
 
@@ -345,8 +294,8 @@ export function StatsView({
     const rows = new Map<string, Map<string, number>>();
     let hasOther = false;
     for (const pt of stats.monthly_by_model) {
-      const mKey = topSet.has(pt.model) ? pt.model : "Другие";
-      if (mKey === "Другие") hasOther = true;
+      const mKey = topSet.has(pt.model) ? pt.model : OTHER_MODEL_KEY;
+      if (mKey === OTHER_MODEL_KEY) hasOther = true;
       let monthMap = rows.get(pt.month);
       if (!monthMap) {
         monthMap = new Map<string, number>();
@@ -356,7 +305,7 @@ export function StatsView({
     }
 
     const months = Array.from(rows.keys()).sort();
-    const series = hasOther ? [...topModels, "Другие"] : topModels;
+    const series = hasOther ? [...topModels, OTHER_MODEL_KEY] : topModels;
     let maxTotal = 0;
     for (const month of months) {
       const mMap = rows.get(month)!;
@@ -379,7 +328,7 @@ export function StatsView({
       <div className="gem-stats-root">
         <div className="gem-stats-loading">
           <RefreshCw size={20} className="gem-spin" />
-          <span>Собираем статистику архива…</span>
+          <span>{t("loadingStats")}</span>
         </div>
       </div>
     );
@@ -389,13 +338,13 @@ export function StatsView({
     return (
       <div className="gem-stats-root">
         <div className="gem-stats-error">
-          <p>Не удалось загрузить статистику: {error}</p>
+          <p>{t("loadError", { error })}</p>
           <button
             type="button"
             className="gem-btn-secondary"
             onClick={() => void loadStats()}
           >
-            Повторить
+            {t("retry")}
           </button>
         </div>
       </div>
@@ -546,7 +495,11 @@ export function StatsView({
             const $Delta = formatDeltaPct(md.cost_cur_cached_usd, md.cost_prev_cached_usd);
             return (
               <span className="gem-stats-muted" style={{ fontSize: 12 }}>
-                {md.current_month} vs {md.previous_month}: {md.chats_cur} чат.
+                {t("monthVs", {
+                  cur: md.current_month,
+                  prev: md.previous_month,
+                  chats: md.chats_cur,
+                })}
                 {cDelta ? ` (${cDelta})` : ""} · {fmtMoney(md.cost_cur_cached_usd)}
                 { $Delta ? ` (${$Delta})` : "" }
               </span>
@@ -554,7 +507,7 @@ export function StatsView({
           })()}
           {stats.exact_usage && stats.exact_usage.chats_with_exact_tokens > 0 && (
             <span className="gem-top-badge">
-              Точный usage: {stats.exact_usage.chats_with_exact_tokens} чат.
+              {t("exactUsage", { count: stats.exact_usage.chats_with_exact_tokens })}
             </span>
           )}
         </div>
@@ -564,7 +517,7 @@ export function StatsView({
           onClick={() => setShowWrapped(true)}
         >
           <Sparkles size={14} />
-          <span>Итоги (Wrapped)</span>
+          <span>{t("wrappedBtn")}</span>
         </button>
       </div>
 
@@ -572,87 +525,114 @@ export function StatsView({
       <div className="gem-stats-kpi-grid">
         <div className="gem-stats-kpi-card">
           <div className="gem-stats-kpi-head">
-            <span>Чаты</span>
+            <span>{t("kpiChats")}</span>
             <MessageSquare size={16} />
           </div>
           <div className="gem-stats-kpi-value">{formatNum(ov.total_chats)}</div>
           <div className="gem-stats-kpi-sub">
-            {formatNum(ov.pinned_chats)} закреплено · {formatNum(ov.chats_with_code)} с кодом
+            {t("kpiChatsSub", {
+              pinned: formatNum(ov.pinned_chats),
+              withCode: formatNum(ov.chats_with_code),
+            })}
           </div>
         </div>
 
         <div className="gem-stats-kpi-card">
           <div className="gem-stats-kpi-head">
-            <span>Сообщения</span>
+            <span>{t("kpiMessages")}</span>
             <Bot size={16} />
           </div>
           <div className="gem-stats-kpi-value">
             {formatNum(ov.total_messages)}
           </div>
           <div className="gem-stats-kpi-sub">
-            Вы: {formatCompact(ov.user_messages)} · ИИ: {formatCompact(ov.assistant_messages)}
+            {t("kpiMessagesSub", {
+              user: formatCompact(ov.user_messages),
+              assistant: formatCompact(ov.assistant_messages),
+            })}
           </div>
         </div>
 
         <div
           className="gem-stats-kpi-card"
-          title={`С учётом кириллицы: ~${formatNum(ov.estimated_tokens)} ток. (наивный chars/4: ~${formatNum(ov.naive_estimated_tokens ?? Math.round(ov.total_chars / 4))} ток.)`}
+          title={t("kpiTextVolumeTitle", {
+            tokens: formatNum(ov.estimated_tokens),
+            naive: formatNum(ov.naive_estimated_tokens ?? Math.round(ov.total_chars / 4)),
+          })}
         >
           <div className="gem-stats-kpi-head">
-            <span>Объём текста</span>
+            <span>{t("kpiTextVolume")}</span>
             <FileText size={16} />
           </div>
           <div className="gem-stats-kpi-value">
-            {formatCompact(ov.total_chars)} симв.
+            {formatCompact(ov.total_chars)} {t("charsShort")}
           </div>
           <div className="gem-stats-kpi-sub">
-            ~{formatCompact(ov.estimated_tokens)} ток.{cyrPct > 0 ? ` · ${Math.round(cyrPct)}% кир.` : ""} · think: {formatCompact(ov.total_thinking_chars)}
+            {t("kpiTextVolumeSub", {
+              tokens: formatCompact(ov.estimated_tokens),
+              cyr: cyrPct > 0 ? t("kpiTextVolumeCyr", { pct: Math.round(cyrPct) }) : "",
+              thinking: formatCompact(ov.total_thinking_chars),
+            })}
           </div>
         </div>
 
         <div
           className="gem-stats-kpi-card"
-          title={`${COST_MODE_HINTS[costMode]}. Вход: ${formatCompact(
-            costMode === "direct"
-              ? ov.input_tokens ?? 0
-              : ov.context_input_tokens ?? 0,
-          )} ток. · Выход: ${formatCompact(ov.output_tokens ?? 0)} ток. (в т.ч. thinking: ${formatCompact(ov.thinking_tokens ?? 0)})`}
+          title={t("kpiApiEstimateTitle", {
+            hint: getCostModeHint(costMode),
+            inTok: formatCompact(
+              costMode === "direct"
+                ? ov.input_tokens ?? 0
+                : ov.context_input_tokens ?? 0,
+            ),
+            outTok: formatCompact(ov.output_tokens ?? 0),
+            thinkTok: formatCompact(ov.thinking_tokens ?? 0),
+          })}
         >
           <div className="gem-stats-kpi-head">
-            <span>Оценка в API</span>
+            <span>{t("kpiApiEstimate")}</span>
             <DollarSign size={16} />
           </div>
           <div className="gem-stats-kpi-value">
             {fmtMoney(totalCostUsd)}
           </div>
           <div className="gem-stats-kpi-sub">
-            ср. {fmtMoney(avgCostUsd)} · мед. {fmtMoney(medianCostUsd)} / чат
+            {t("kpiApiEstimateSub", {
+              avg: fmtMoney(avgCostUsd),
+              med: fmtMoney(medianCostUsd),
+            })}
           </div>
         </div>
 
         <div className="gem-stats-kpi-card">
           <div className="gem-stats-kpi-head">
-            <span>Медиа и виджеты</span>
+            <span>{t("kpiMediaWidgets")}</span>
             <ImageIcon size={16} />
           </div>
           <div className="gem-stats-kpi-value">
             {formatNum(ov.total_attachments + ov.total_widgets)}
           </div>
           <div className="gem-stats-kpi-sub">
-            {formatNum(ov.total_attachments)} вложений · {formatNum(ov.total_widgets)} виджетов
+            {t("kpiMediaWidgetsSub", {
+              attachments: formatNum(ov.total_attachments),
+              widgets: formatNum(ov.total_widgets),
+            })}
           </div>
         </div>
 
         <div className="gem-stats-kpi-card">
           <div className="gem-stats-kpi-head">
-            <span>Серия активности</span>
+            <span>{t("kpiStreak")}</span>
             <Flame size={16} />
           </div>
           <div className="gem-stats-kpi-value">
-            {ov.current_streak_days} дн.
+            {ov.current_streak_days} {t("daysShort")}
           </div>
           <div className="gem-stats-kpi-sub">
-            Рекорд: {ov.longest_streak_days} дн. · Активных дней: {ov.active_days_count}
+            {t("kpiStreakSub", {
+              longest: ov.longest_streak_days,
+              active: ov.active_days_count,
+            })}
           </div>
         </div>
       </div>
@@ -660,33 +640,37 @@ export function StatsView({
       {/* 2. Activity over time */}
       <div className="gem-stats-section-title">
         <Calendar size={16} />
-        <h3>Активность во времени</h3>
+        <h3>{t("activitySectionTitle")}</h3>
       </div>
 
       {/* Contribution Heatmap */}
       <div className="gem-stats-card gem-stats-full">
         <div className="gem-stats-card-head">
           <div>
-            <h4>Тепловая карта активности (53 недели)</h4>
+            <h4>{t("heatmapTitle")}</h4>
             <span className="gem-stats-muted">
               {ov.most_productive_day
-                ? `Самый продуктивный день: ${formatDateRu(ov.most_productive_day.date)} (${ov.most_productive_day.messages} сообщ., ${ov.most_productive_day.chats} чат.)`
-                : "Нет данных об активности"}
+                ? t("mostProductiveDay", {
+                    date: formatDateRu(ov.most_productive_day.date),
+                    messages: ov.most_productive_day.messages,
+                    chats: ov.most_productive_day.chats,
+                  })
+                : t("noActivityData")}
             </span>
           </div>
           <div className="gem-stats-heatmap-legend">
-            <span>Меньше</span>
+            <span>{t("less")}</span>
             {[0, 1, 2, 3, 4].map((lvl) => (
               <span key={lvl} className={`gem-hm-cell lvl-${lvl}`} />
             ))}
-            <span>Больше</span>
+            <span>{t("more")}</span>
           </div>
         </div>
 
         <div className="gem-stats-heatmap-wrap">
           <div className="gem-stats-heatmap-days">
-            {WEEKDAYS_RU.map((wd, idx) => (
-              <span key={wd} style={{ opacity: idx % 2 === 0 ? 1 : 0 }}>
+            {weekdays.map((wd, idx) => (
+              <span key={idx} style={{ opacity: idx % 2 === 0 ? 1 : 0 }}>
                 {wd}
               </span>
             ))}
@@ -710,8 +694,12 @@ export function StatsView({
                             ? 3
                             : 4;
                   const title = cell.point
-                    ? `${formatDateRu(cell.date)}: ${cell.point.messages} сообщ., ${cell.point.chats} чат.`
-                    : `${formatDateRu(cell.date)}: нет активности`;
+                    ? t("heatmapCellActivity", {
+                        date: formatDateRu(cell.date),
+                        messages: cell.point.messages,
+                        chats: cell.point.chats,
+                      })
+                    : t("heatmapCellEmpty", { date: formatDateRu(cell.date) });
                   return (
                     <button
                       key={cell.date}
@@ -742,14 +730,17 @@ export function StatsView({
           <div className="gem-stats-day-banner">
             <span>
               <strong>{formatDateRu(selectedDayDetail.date)}</strong>:{" "}
-              {selectedDayDetail.chats} чат., {selectedDayDetail.messages}{" "}
-              сообщ., {formatCompact(selectedDayDetail.chars)} симв.
+              {t("dayBanner", {
+                chats: selectedDayDetail.chats,
+                messages: selectedDayDetail.messages,
+                chars: formatCompact(selectedDayDetail.chars),
+              })}
             </span>
             <button
               type="button"
               className="gem-icon-btn"
               onClick={() => setSelectedDayDetail(null)}
-              title="Скрыть"
+              title={t("hide")}
             >
               <X size={14} />
             </button>
@@ -762,14 +753,14 @@ export function StatsView({
         {/* Timeline Bar/Area chart */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Динамика активности</h4>
+            <h4>{t("timelineTitle")}</h4>
             <div className="gem-stats-controls-inline">
               <div className="gem-stats-segmented small">
                 {(
                   [
-                    ["day", "День"],
-                    ["week", "Нед"],
-                    ["month", "Мес"],
+                    ["day", t("granDay")],
+                    ["week", t("granWeek")],
+                    ["month", t("granMonth")],
                   ] as [TimelineGranularity, string][]
                 ).map(([k, lbl]) => (
                   <button
@@ -785,9 +776,9 @@ export function StatsView({
               <div className="gem-stats-segmented small">
                 {(
                   [
-                    ["messages", "Сообщ."],
-                    ["chats", "Чаты"],
-                    ["chars", "Симв."],
+                    ["messages", t("metricMessages")],
+                    ["chats", t("metricChats")],
+                    ["chars", t("metricChars")],
                   ] as [TimelineMetric, string][]
                 ).map(([k, lbl]) => (
                   <button
@@ -804,7 +795,7 @@ export function StatsView({
           </div>
 
           {timelineSeries.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных за выбранный период</div>
+            <div className="gem-stats-empty">{t("noDataPeriod")}</div>
           ) : (
             <div className="gem-stats-bar-chart">
               <div className="gem-stats-bars">
@@ -817,7 +808,12 @@ export function StatsView({
                     <div
                       key={pt.label}
                       className="gem-stats-bar-col"
-                      title={`${pt.label}\nЧаты: ${pt.chats}\nСообщения: ${pt.messages}\nСимволы: ${formatNum(pt.chars)}`}
+                      title={t("timelineTooltip", {
+                        label: pt.label,
+                        chats: pt.chats,
+                        messages: pt.messages,
+                        chars: formatNum(pt.chars),
+                      })}
                     >
                       <div className="gem-stats-bar-track">
                         <div
@@ -847,8 +843,8 @@ export function StatsView({
         {/* 2D Hour x Weekday Rhythm */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Ритм по часам и дням недели</h4>
-            <span className="gem-stats-muted">Время сообщений (UTC)</span>
+            <h4>{t("rhythmTitle")}</h4>
+            <span className="gem-stats-muted">{t("rhythmUtc")}</span>
           </div>
 
           <div className="gem-stats-rhythm">
@@ -862,7 +858,7 @@ export function StatsView({
             </div>
             {rhythmGrid.grid.map((row, wd) => (
               <div key={wd} className="gem-stats-rhythm-row">
-                <span className="gem-rhythm-wd-lbl">{WEEKDAYS_RU[wd]}</span>
+                <span className="gem-rhythm-wd-lbl">{weekdays[wd]}</span>
                 {row.map((val, hr) => {
                   const ratio =
                     rhythmGrid.maxCell > 0 ? val / rhythmGrid.maxCell : 0;
@@ -880,7 +876,11 @@ export function StatsView({
                     <div
                       key={hr}
                       className={`gem-rhythm-cell lvl-${lvl}`}
-                      title={`${WEEKDAYS_RU[wd]}, ${String(hr).padStart(2, "0")}:00–${String(hr).padStart(2, "0")}:59 — ${val} сообщ.`}
+                      title={t("rhythmCellTitle", {
+                        weekday: weekdays[wd],
+                        hour: String(hr).padStart(2, "0"),
+                        val,
+                      })}
                     />
                   );
                 })}
@@ -897,7 +897,7 @@ export function StatsView({
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <DollarSign size={16} />
-          <h3>Стоимость токенов (оценка API)</h3>
+          <h3>{t("costSectionTitle")}</h3>
         </div>
         <div className="gem-stats-controls-inline" style={{ flexWrap: "wrap" }}>
           <div className="gem-stats-segmented small">
@@ -906,10 +906,10 @@ export function StatsView({
                 key={mode}
                 type="button"
                 className={costMode === mode ? "active" : ""}
-                title={COST_MODE_HINTS[mode]}
+                title={getCostModeHint(mode)}
                 onClick={() => setCostMode(mode)}
               >
-                {COST_MODE_LABELS[mode]}
+                {getCostModeLabel(mode)}
               </button>
             ))}
           </div>
@@ -927,7 +927,7 @@ export function StatsView({
           </div>
           {costPrefs.currency === "RUB" && (
             <label className="gem-stats-muted" style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 4 }}>
-              курс
+              {t("exchangeRate")}
               <input
                 type="number"
                 min={1}
@@ -955,13 +955,13 @@ export function StatsView({
       <div className="gem-stats-grid-2">
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Расходы по месяцам ({costPrefs.currency})</h4>
+            <h4>{t("monthlyCostTitle", { currency: costPrefs.currency })}</h4>
             <span className="gem-stats-muted">
               1×: {fmtMoney(ov.estimated_cost_direct_usd ?? 0)} · API: {fmtMoney(ov.estimated_cost_context_usd ?? 0)}
             </span>
           </div>
           {monthlyCostSeries.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-bar-chart">
               <div className="gem-stats-bars">
@@ -978,7 +978,16 @@ export function StatsView({
                     <div
                       key={pt.month}
                       className="gem-stats-bar-col"
-                      title={`${pt.month}\nЧаты: ${pt.chats}\n${COST_MODE_LABELS[costMode]}: ${fmtMoney(val)} (~${fmtMoney(perChat)}/чат)\n1×: ${fmtMoney(pt.direct_usd)} · С кэшем: ${fmtMoney(pt.cached_usd)} · Без кэша: ${fmtMoney(pt.context_usd)}`}
+                      title={t("monthlyCostTooltip", {
+                        month: pt.month,
+                        chats: pt.chats,
+                        mode: getCostModeLabel(costMode),
+                        val: fmtMoney(val),
+                        perChat: fmtMoney(perChat),
+                        direct: fmtMoney(pt.direct_usd),
+                        cached: fmtMoney(pt.cached_usd),
+                        context: fmtMoney(pt.context_usd),
+                      })}
                     >
                       <div className="gem-stats-bar-track">
                         <div
@@ -1005,7 +1014,7 @@ export function StatsView({
           {/* Subscription ROI comparison */}
           <div className="gem-stats-day-banner" style={{ marginTop: 10, flexWrap: "wrap", gap: 8 }}>
             <span style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              Подписка:
+              {t("subscription")}
               <input
                 type="number"
                 min={0}
@@ -1025,41 +1034,57 @@ export function StatsView({
                   fontSize: 12,
                 }}
               />
-              <span>$/мес · {activeCostMonths} мес. = {fmtMoney(totalSubUsd)}</span>
+              <span>
+                {t("perMonthEq", {
+                  months: activeCostMonths,
+                  total: fmtMoney(totalSubUsd),
+                })}
+              </span>
             </span>
             {totalSubUsd > 0 && (
               <strong style={{ fontSize: 12 }}>
                 {roiDeltaUsd >= 0
-                  ? `×${roiRatio.toFixed(1)} (экономия ${fmtMoney(roiDeltaUsd)})`
-                  : `×${roiRatio.toFixed(2)} (переплата ${fmtMoney(-roiDeltaUsd)})`}
+                  ? t("roiSavings", {
+                      ratio: roiRatio.toFixed(1),
+                      delta: fmtMoney(roiDeltaUsd),
+                    })
+                  : t("roiOverpay", {
+                      ratio: roiRatio.toFixed(2),
+                      delta: fmtMoney(-roiDeltaUsd),
+                    })}
               </strong>
             )}
           </div>
           {ov.most_expensive_day && (
             <div className="gem-stats-muted" style={{ fontSize: 11, marginTop: 6 }}>
-              Рекордный день: {formatDateRu(ov.most_expensive_day.date)} —{" "}
-              {fmtMoney(
-                pickCost(
-                  costMode,
-                  ov.most_expensive_day.direct_usd,
-                  ov.most_expensive_day.cached_usd,
-                  ov.most_expensive_day.context_usd,
+              {t("expensiveDay", {
+                date: formatDateRu(ov.most_expensive_day.date),
+                cost: fmtMoney(
+                  pickCost(
+                    costMode,
+                    ov.most_expensive_day.direct_usd,
+                    ov.most_expensive_day.cached_usd,
+                    ov.most_expensive_day.context_usd,
+                  ),
                 ),
-              )}{" "}
-              ({ov.most_expensive_day.chats} чат.)
+                chats: ov.most_expensive_day.chats,
+              })}
             </div>
           )}
         </div>
 
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Стоимость по моделям</h4>
+            <h4>{t("costByModelTitle")}</h4>
             <span className="gem-stats-muted">
-              {formatNum(ov.chats_with_known_model_pricing ?? 0)} точн. · {formatNum(ov.chats_with_fallback_pricing ?? 0)} по ср. тарифу
+              {t("costByModelSub", {
+                known: formatNum(ov.chats_with_known_model_pricing ?? 0),
+                fallback: formatNum(ov.chats_with_fallback_pricing ?? 0),
+              })}
             </span>
           </div>
           {modelsByCost.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-hbar-list">
               {modelsByCost.slice(0, 8).map((m) => {
@@ -1081,7 +1106,12 @@ export function StatsView({
                     <div className="gem-hbar-meta">
                       <span
                         className="gem-hbar-name"
-                        title={`Тариф: ${m.pricing_tier || "default"}${m.pricing_is_fallback ? " (средний тариф провайдера)" : ""}\nВход: ~${formatNum(tokIn)} ток. · Выход: ~${formatNum(tokOut)} ток.`}
+                        title={t("modelCostTooltip", {
+                          tier: m.pricing_tier || "default",
+                          fallback: m.pricing_is_fallback ? t("modelCostFallbackHint") : "",
+                          inTok: formatNum(tokIn),
+                          outTok: formatNum(tokOut),
+                        })}
                       >
                         <span
                           className="gem-legend-dot"
@@ -1091,7 +1121,7 @@ export function StatsView({
                         {m.pricing_is_fallback ? "*" : ""}
                       </span>
                       <span className="gem-hbar-val">
-                        {fmtMoney(val)} · ~{fmtMoney(perChat)}/чат · ~{formatCompact(tokIn + tokOut)} ток.
+                        {fmtMoney(val)} · ~{fmtMoney(perChat)}{t("perChat")} · ~{formatCompact(tokIn + tokOut)} {t("tokensShort")}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -1112,29 +1142,31 @@ export function StatsView({
       </div>
 
       <div className="gem-stats-muted" style={{ fontSize: 11, paddingInline: 4 }}>
-        {COST_MODE_HINTS[costMode]}. Оценка с учётом кириллицы (кир. ≈ 2.5 симв./ток., прочее ≈ 4 симв./ток.), thinking по цене выхода, по ориентировочным тарифам API.
+        {t("costFootnote", { hint: getCostModeHint(costMode) })}
         {(ov.chats_with_fallback_pricing ?? 0) > 0
-          ? ` * Для ${formatNum(ov.chats_with_fallback_pricing ?? 0)} чат. без указанной модели использован средний тариф провайдера.`
+          ? t("costFallbackNote", {
+              count: formatNum(ov.chats_with_fallback_pricing ?? 0),
+            })
           : ""}
       </div>
 
       {/* 3. Providers & Models */}
       <div className="gem-stats-section-title">
         <Sparkles size={16} />
-        <h3>Провайдеры и модели</h3>
+        <h3>{t("providersSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         {/* Providers Donut */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Провайдеры</h4>
+            <h4>{t("providersTitle")}</h4>
             <div className="gem-stats-segmented small">
               {(
                 [
-                  ["chats", "Чаты"],
-                  ["messages", "Сообщ."],
-                  ["chars", "Симв."],
+                  ["chats", t("metricChats")],
+                  ["messages", t("metricMessages")],
+                  ["chars", t("metricChars")],
                   ["cost", "$"],
                 ] as [ProviderMetric, string][]
               ).map(([k, lbl]) => (
@@ -1151,7 +1183,7 @@ export function StatsView({
           </div>
 
           {stats.providers.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-donut-wrap">
               <svg viewBox="0 0 120 120" className="gem-stats-donut-svg">
@@ -1216,11 +1248,11 @@ export function StatsView({
                   className="gem-donut-center-lbl"
                 >
                   {providerMetric === "chats"
-                    ? "чатов"
+                    ? t("donutChats")
                     : providerMetric === "messages"
-                      ? "сообщ."
+                      ? t("donutMsgs")
                       : providerMetric === "chars"
-                        ? "симв."
+                        ? t("donutChars")
                         : costPrefs.currency}
                 </text>
               </svg>
@@ -1274,11 +1306,11 @@ export function StatsView({
         {/* Models breakdown */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Модели и Thinking</h4>
-            <span className="gem-stats-muted">Топ моделей</span>
+            <h4>{t("modelsAndThinking")}</h4>
+            <span className="gem-stats-muted">{t("topModels")}</span>
           </div>
           {stats.models.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-hbar-list">
               {stats.models.slice(0, 10).map((m) => {
@@ -1295,7 +1327,7 @@ export function StatsView({
                         {m.model}
                       </span>
                       <span className="gem-hbar-val">
-                        {m.chats} чат. · {formatCompact(m.messages)} сообщ.
+                        {m.chats} {t("chatsShort")} · {formatCompact(m.messages)} {t("messagesShort")}
                         {m.thinking_messages > 0 &&
                           ` · think ${m.thinking_messages} (${Math.round(m.thinking_share_pct ?? 0)}%)`}
                       </span>
@@ -1321,7 +1353,7 @@ export function StatsView({
       {modelEvolution.months.length > 0 && (
         <div className="gem-stats-card gem-stats-full">
           <div className="gem-stats-card-head">
-            <h4>Эволюция моделей по месяцам (чаты)</h4>
+            <h4>{t("modelEvolutionTitle")}</h4>
             <div className="gem-stats-inline-legend">
               {modelEvolution.series.map((m, idx) => (
                 <span key={m} className="gem-inline-legend-item">
@@ -1332,7 +1364,7 @@ export function StatsView({
                         MODEL_PALETTE[idx % MODEL_PALETTE.length],
                     }}
                   />
-                  {m}
+                  {m === OTHER_MODEL_KEY ? t("otherModels") : m}
                 </span>
               ))}
             </div>
@@ -1357,6 +1389,7 @@ export function StatsView({
                         const val = mMap.get(m) ?? 0;
                         if (val === 0) return null;
                         const segPct = (val / total) * 100;
+                        const label = m === OTHER_MODEL_KEY ? t("otherModels") : m;
                         return (
                           <div
                             key={m}
@@ -1365,7 +1398,7 @@ export function StatsView({
                               backgroundColor:
                                 MODEL_PALETTE[idx % MODEL_PALETTE.length],
                             }}
-                            title={`${month} · ${m}: ${val} чат.`}
+                            title={`${month} · ${label}: ${val} ${t("chatsShort")}`}
                           />
                         );
                       })}
@@ -1389,9 +1422,9 @@ export function StatsView({
           <div className="gem-stats-card-head">
             <h4>
               <Users size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Аккаунты
+              {t("accountsTitle")}
             </h4>
-            <span className="gem-stats-muted">Клик фильтрует</span>
+            <span className="gem-stats-muted">{t("clickToFilter")}</span>
           </div>
           <div className="gem-stats-hbar-list">
             {accounts.map((acc) => {
@@ -1431,7 +1464,7 @@ export function StatsView({
                       {getProviderLabel(acc.provider)} · {acc.account_label}
                     </span>
                     <span className="gem-hbar-val">
-                      {formatNum(acc.chats)} чат. · {formatCompact(acc.messages)} сообщ. · {fmtMoney(costVal)}
+                      {formatNum(acc.chats)} {t("chatsShort")} · {formatCompact(acc.messages)} {t("messagesShort")} · {fmtMoney(costVal)}
                     </span>
                   </div>
                   <div className="gem-hbar-track">
@@ -1453,15 +1486,15 @@ export function StatsView({
       {/* 4. Depth & Structure */}
       <div className="gem-stats-section-title">
         <Layers size={16} />
-        <h3>Глубина и структура диалогов</h3>
+        <h3>{t("depthSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         {/* Chat length distribution */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Распределение длины чатов</h4>
-            <span className="gem-stats-muted">Сообщений в чате</span>
+            <h4>{t("lengthDistTitle")}</h4>
+            <span className="gem-stats-muted">{t("messagesInChat")}</span>
           </div>
           <div className="gem-stats-hbar-list">
             {stats.length_buckets.map((b) => {
@@ -1469,8 +1502,8 @@ export function StatsView({
               return (
                 <div key={b.label} className="gem-hbar-item">
                   <div className="gem-hbar-meta">
-                    <span className="gem-hbar-name">{b.label} сообщ.</span>
-                    <span className="gem-hbar-val">{formatNum(b.chats)} чат.</span>
+                    <span className="gem-hbar-name">{t("lengthBucket", { label: b.label })}</span>
+                    <span className="gem-hbar-val">{formatNum(b.chats)} {t("chatsShort")}</span>
                   </div>
                   <div className="gem-hbar-track">
                     <div
@@ -1487,16 +1520,16 @@ export function StatsView({
         {/* User / Assistant proportions & content types */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Баланс диалога и структура контента</h4>
+            <h4>{t("balanceTitle")}</h4>
           </div>
 
           <div className="gem-stats-ratio-block">
             <div className="gem-ratio-label">
               <span>
-                <User size={13} /> Вы ({userMsgPct}% сообщ.)
+                <User size={13} /> {t("youMsgs", { pct: userMsgPct })}
               </span>
               <span>
-                <Bot size={13} /> ИИ ({assistantMsgPct}% сообщ.)
+                <Bot size={13} /> {t("aiMsgs", { pct: assistantMsgPct })}
               </span>
             </div>
             <div className="gem-ratio-bar">
@@ -1508,8 +1541,8 @@ export function StatsView({
             </div>
 
             <div className="gem-ratio-label" style={{ marginTop: 12 }}>
-              <span>Вы ({userCharPct}% текста)</span>
-              <span>ИИ ({assistantCharPct}% текста)</span>
+              <span>{t("youText", { pct: userCharPct })}</span>
+              <span>{t("aiText", { pct: assistantCharPct })}</span>
             </div>
             <div className="gem-ratio-bar">
               <div className="gem-ratio-user" style={{ width: `${userCharPct}%` }} />
@@ -1525,28 +1558,28 @@ export function StatsView({
               <Code2 size={15} />
               <div>
                 <strong>{formatNum(ov.chats_with_code)}</strong>
-                <span>чатов с кодом</span>
+                <span>{t("chatsWithCode")}</span>
               </div>
             </div>
             <div className="gem-mini-stat">
               <GitBranch size={15} />
               <div>
                 <strong>{formatNum(ov.branched_chats)}</strong>
-                <span>с ветвлением ({formatNum(ov.non_active_branch_messages)} отв.)</span>
+                <span>{t("withBranching", { count: formatNum(ov.non_active_branch_messages) })}</span>
               </div>
             </div>
             <div className="gem-mini-stat">
               <Sparkles size={15} />
               <div>
                 <strong>{formatNum(ov.thinking_messages)}</strong>
-                <span>сообщений с thinking</span>
+                <span>{t("thinkingMessages")}</span>
               </div>
             </div>
             <div className="gem-mini-stat">
               <Pin size={15} />
               <div>
                 <strong>{formatNum(ov.annotated_chats)}</strong>
-                <span>с аннотациями</span>
+                <span>{t("annotatedChats")}</span>
               </div>
             </div>
           </div>
@@ -1556,16 +1589,16 @@ export function StatsView({
       {/* Top Chats Leaderboard */}
       <div className="gem-stats-card gem-stats-full">
         <div className="gem-stats-card-head">
-          <h4>Топ чатов</h4>
+          <h4>{t("topChatsTitle")}</h4>
           <div className="gem-stats-segmented small">
             {(
               [
-                ["messages", "По сообщениям"],
-                ["chars", "По объёму"],
-                ["cost", "По стоимости"],
-                ["duration", "По длительности"],
-                ["branches", "По ветвлению"],
-                ["media", "По медиа/виджетам"],
+                ["messages", t("tabMessages")],
+                ["chars", t("tabChars")],
+                ["cost", t("tabCost")],
+                ["duration", t("tabDuration")],
+                ["branches", t("tabBranches")],
+                ["media", t("tabMedia")],
               ] as [TopChatTab, string][]
             ).map(([k, lbl]) => (
               <button
@@ -1581,7 +1614,7 @@ export function StatsView({
         </div>
 
         {topChatsList.length === 0 ? (
-          <div className="gem-stats-empty">Нет подходящих чатов</div>
+          <div className="gem-stats-empty">{t("noMatchingChats")}</div>
         ) : (
           <div className="gem-stats-top-list">
             {topChatsList.map((chat, idx) => (
@@ -1603,8 +1636,8 @@ export function StatsView({
                   <span className="gem-top-badge">{chat.model}</span>
                 )}
                 <span className="gem-top-metric">
-                  {topChatTab === "messages" && `${formatNum(chat.message_count)} сообщ.`}
-                  {topChatTab === "chars" && `${formatCompact(chat.total_chars)} симв.`}
+                  {topChatTab === "messages" && `${formatNum(chat.message_count)} ${t("messagesShort")}`}
+                  {topChatTab === "chars" && `${formatCompact(chat.total_chars)} ${t("charsShort")}`}
                   {topChatTab === "cost" &&
                     `${fmtMoney(
                       pickCost(
@@ -1618,12 +1651,12 @@ export function StatsView({
                         ? chat.input_tokens ?? 0
                         : chat.context_input_tokens ?? 0) +
                         (chat.output_tokens ?? 0),
-                    )} ток.${chat.pricing_is_fallback ? "*" : ""}`}
+                    )} ${t("tokensShort")}${chat.pricing_is_fallback ? "*" : ""}`}
                   {topChatTab === "duration" &&
-                    `${formatDuration(chat.duration_secs ?? 0)} · ${chat.message_count} сообщ.`}
-                  {topChatTab === "branches" && `${formatNum(chat.branch_messages)} ветвл.`}
+                    `${formatDuration(chat.duration_secs ?? 0)} · ${chat.message_count} ${t("messagesShort")}`}
+                  {topChatTab === "branches" && `${formatNum(chat.branch_messages)} ${t("branchesShort")}`}
                   {topChatTab === "media" &&
-                    `${chat.attachment_count} влож. · ${chat.widget_count} видж.`}
+                    `${chat.attachment_count} ${t("attachmentsShort")} · ${chat.widget_count} ${t("widgetsShort")}`}
                 </span>
               </button>
             ))}
@@ -1634,17 +1667,17 @@ export function StatsView({
       {/* 4b. Code, Prompts & Duration */}
       <div className="gem-stats-section-title">
         <Code2 size={16} />
-        <h3>Код, промпты и длительность</h3>
+        <h3>{t("codeSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Языки кода</h4>
-            <span className="gem-stats-muted">Fenced-блоки</span>
+            <h4>{t("codeLanguagesTitle")}</h4>
+            <span className="gem-stats-muted">{t("fencedBlocks")}</span>
           </div>
           {codeLanguages.length === 0 ? (
-            <div className="gem-stats-empty">Блоки кода не найдены</div>
+            <div className="gem-stats-empty">{t("noCodeBlocks")}</div>
           ) : (
             <div className="gem-stats-hbar-list">
               {codeLanguages.slice(0, 10).map((lang) => {
@@ -1654,7 +1687,7 @@ export function StatsView({
                     <div className="gem-hbar-meta">
                       <span className="gem-hbar-name">{lang.language}</span>
                       <span className="gem-hbar-val">
-                        {formatNum(lang.blocks)} бл. · {lang.chats} чат. · {formatCompact(lang.chars)} симв.
+                        {formatNum(lang.blocks)} {t("blocksShort")} · {lang.chats} {t("chatsShort")} · {formatCompact(lang.chars)} {t("charsShort")}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -1669,10 +1702,10 @@ export function StatsView({
 
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Промпты, перегенерации и длительность</h4>
+            <h4>{t("promptsDurationTitle")}</h4>
             <span className="gem-stats-muted">
               <Clock size={13} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-              span чатов
+              {t("chatSpan")}
             </span>
           </div>
 
@@ -1683,7 +1716,7 @@ export function StatsView({
                 <strong>
                   {Math.round(promptStats?.avg_user_chars ?? 0)} / {Math.round(promptStats?.median_user_chars ?? 0)}
                 </strong>
-                <span>ср. / мед. длина запроса (симв.)</span>
+                <span>{t("promptLenAvgMed")}</span>
               </div>
             </div>
             <div className="gem-mini-stat">
@@ -1693,7 +1726,7 @@ export function StatsView({
                   {Math.round(promptStats?.avg_assistant_chars ?? 0)} / {Math.round(promptStats?.median_assistant_chars ?? 0)}
                 </strong>
                 <span>
-                  ответ (×{(promptStats?.response_expansion_ratio ?? 0).toFixed(1)} к запросу)
+                  {t("replyRatio", { ratio: (promptStats?.response_expansion_ratio ?? 0).toFixed(1) })}
                 </span>
               </div>
             </div>
@@ -1704,33 +1737,41 @@ export function StatsView({
                   {formatDuration(durationStats?.avg_duration_secs ?? 0)} / {formatDuration(durationStats?.median_duration_secs ?? 0)}
                 </strong>
                 <span>
-                  макс. {formatDuration(durationStats?.max_duration_secs ?? 0)} · {durationStats?.multi_day_chats ?? 0} многодн.
+                  {t("durationMaxMulti", {
+                    max: formatDuration(durationStats?.max_duration_secs ?? 0),
+                    multi: durationStats?.multi_day_chats ?? 0,
+                  })}
                 </span>
               </div>
             </div>
             <div className="gem-mini-stat">
               <GitBranch size={15} />
               <div>
-                <strong>{regenPct}% · мед. {(ov.median_chat_messages ?? 0).toFixed(0)} сообщ.</strong>
-                <span>перегенераций к ответам ИИ</span>
+                <strong>
+                  {t("regenSummary", {
+                    pct: regenPct,
+                    med: (ov.median_chat_messages ?? 0).toFixed(0),
+                  })}
+                </strong>
+                <span>{t("regenSub")}</span>
               </div>
             </div>
           </div>
 
           {promptStats && (
             <>
-              <div className="gem-stats-subhead">Длина ваших запросов</div>
+              <div className="gem-stats-subhead">{t("yourPromptLength")}</div>
               <div className="gem-stats-hbar-list compact">
                 {(() => {
                   const rows = [
-                    { label: "< 100 симв.", val: promptStats.short_prompts },
-                    { label: "100–500 симв.", val: promptStats.medium_prompts },
-                    { label: "500–2K симв.", val: promptStats.long_prompts },
-                    { label: "2K+ симв.", val: promptStats.huge_prompts },
+                    { key: "short", label: t("promptShort"), val: promptStats.short_prompts },
+                    { key: "medium", label: t("promptMedium"), val: promptStats.medium_prompts },
+                    { key: "long", label: t("promptLong"), val: promptStats.long_prompts },
+                    { key: "huge", label: t("promptHuge"), val: promptStats.huge_prompts },
                   ];
                   const maxP = Math.max(1, ...rows.map((r) => r.val));
                   return rows.map((r) => (
-                    <div key={r.label} className="gem-hbar-item">
+                    <div key={r.key} className="gem-hbar-item">
                       <div className="gem-hbar-meta">
                         <span className="gem-hbar-name">{r.label}</span>
                         <span className="gem-hbar-val">{formatNum(r.val)}</span>
@@ -1755,17 +1796,17 @@ export function StatsView({
       {/* 4c. Projects & Passports */}
       <div className="gem-stats-section-title">
         <FolderKanban size={16} />
-        <h3>Проекты и паспорта</h3>
+        <h3>{t("projectsSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Топ проектов / сфер</h4>
-            <span className="gem-stats-muted">Клик фильтрует</span>
+            <h4>{t("topProjectsTitle")}</h4>
+            <span className="gem-stats-muted">{t("clickToFilter")}</span>
           </div>
           {projectStats.length === 0 ? (
-            <div className="gem-stats-empty">Нет привязанных проектов</div>
+            <div className="gem-stats-empty">{t("noLinkedProjects")}</div>
           ) : (
             <div className="gem-stats-hbar-list">
               {projectStats.slice(0, 10).map((p) => {
@@ -1795,7 +1836,7 @@ export function StatsView({
                         {p.name}
                       </span>
                       <span className="gem-hbar-val">
-                        {p.chats} чат. · {formatCompact(p.messages)} сообщ. · {fmtMoney(costVal)}
+                        {p.chats} {t("chatsShort")} · {formatCompact(p.messages)} {t("messagesShort")} · {fmtMoney(costVal)}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -1810,19 +1851,19 @@ export function StatsView({
 
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Паспорта, домены и артефакты</h4>
+            <h4>{t("passportsTitle")}</h4>
             <span className="gem-stats-muted">
-              {formatNum(passportStats?.total_passports ?? 0)} паспортов
+              {t("passportsCount", { count: formatNum(passportStats?.total_passports ?? 0) })}
             </span>
           </div>
 
           <div className="gem-stats-graph-summary">
             <div className="gem-graph-pill">
-              <span>В проектах</span>
+              <span>{t("inProjects")}</span>
               <strong>{formatNum(passportStats?.project_linked_chats ?? 0)}</strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Разовые</span>
+              <span>{t("oneOff")}</span>
               <strong>{formatNum(passportStats?.one_off_chats ?? 0)}</strong>
             </div>
             <div className="gem-graph-pill">
@@ -1830,17 +1871,17 @@ export function StatsView({
               <strong>{formatNum(passportStats?.inbox_chats ?? 0)}</strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Продолжений</span>
+              <span>{t("continuations")}</span>
               <strong>
                 {formatNum(passportStats?.total_continuations ?? 0)} (
-                {formatNum(passportStats?.chats_with_continuations ?? 0)} чат.)
+                {formatNum(passportStats?.chats_with_continuations ?? 0)} {t("chatsShort")})
               </strong>
             </div>
           </div>
 
           {(passportStats?.top_domains.length ?? 0) > 0 && (
             <>
-              <div className="gem-stats-subhead">Топ доменов</div>
+              <div className="gem-stats-subhead">{t("topDomains")}</div>
               <div className="gem-stats-inline-legend">
                 {passportStats!.top_domains.slice(0, 10).map((d) => (
                   <span key={d.label} className="gem-top-badge">
@@ -1853,7 +1894,7 @@ export function StatsView({
 
           {(passportStats?.top_artifacts.length ?? 0) > 0 && (
             <>
-              <div className="gem-stats-subhead">Топ артефактов</div>
+              <div className="gem-stats-subhead">{t("topArtifacts")}</div>
               <div className="gem-stats-inline-legend">
                 {passportStats!.top_artifacts.slice(0, 10).map((a) => (
                   <span key={a.label} className="gem-top-badge">
@@ -1869,7 +1910,7 @@ export function StatsView({
       {/* 5. Tags & Knowledge Graph */}
       <div className="gem-stats-section-title">
         <Network size={16} />
-        <h3>Теги и граф знаний</h3>
+        <h3>{t("tagsGraphSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
@@ -1878,34 +1919,37 @@ export function StatsView({
           <div className="gem-stats-card-head">
             <h4>
               <Tag size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Топ тегов
+              {t("topTagsTitle")}
             </h4>
-            <span className="gem-stats-muted">Клик фильтрует</span>
+            <span className="gem-stats-muted">{t("clickToFilter")}</span>
           </div>
           {stats.top_tags.length === 0 ? (
-            <div className="gem-stats-empty">Теги ещё не добавлены</div>
+            <div className="gem-stats-empty">{t("noTagsYet")}</div>
           ) : (
             <div className="gem-stats-hbar-list">
-              {stats.top_tags.slice(0, 12).map((t) => {
+              {stats.top_tags.slice(0, 12).map((tItem) => {
                 const pct = Math.max(
                   4,
-                  Math.round((t.chats / maxTagChats) * 100),
+                  Math.round((tItem.chats / maxTagChats) * 100),
                 );
                 return (
                   <button
-                    key={t.tag}
+                    key={tItem.tag}
                     type="button"
                     className={`gem-hbar-item clickable ${
-                      filter.tag === t.tag ? "active" : ""
+                      filter.tag === tItem.tag ? "active" : ""
                     }`}
                     onClick={() =>
-                      onFilterChange({ ...filter, tag: filter.tag === t.tag ? "" : t.tag })
+                      onFilterChange({ ...filter, tag: filter.tag === tItem.tag ? "" : tItem.tag })
                     }
                   >
                     <div className="gem-hbar-meta">
-                      <span className="gem-hbar-name">#{t.tag}</span>
+                      <span className="gem-hbar-name">#{tItem.tag}</span>
                       <span className="gem-hbar-val">
-                        {t.chats} чат. · ср. {t.avg_messages.toFixed(1)} сообщ.
+                        {t("tagAvgSub", {
+                          chats: tItem.chats,
+                          avg: tItem.avg_messages.toFixed(1),
+                        })}
                       </span>
                     </div>
                     <div className="gem-hbar-track">
@@ -1921,9 +1965,9 @@ export function StatsView({
         {/* Graph & Annotations */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Граф связей и аннотации</h4>
+            <h4>{t("graphLinksTitle")}</h4>
             <span className="gem-stats-muted">
-              {formatNum(stats.graph_stats.total_edges)} связей
+              {t("graphLinksCount", { count: formatNum(stats.graph_stats.total_edges) })}
             </span>
           </div>
 
@@ -1959,7 +2003,7 @@ export function StatsView({
               </strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Связных / Изолир.</span>
+              <span>{t("connectedIsolated")}</span>
               <strong>
                 {formatNum(stats.graph_stats.connected_chats)} /{" "}
                 {formatNum(stats.graph_stats.isolated_chats)}
@@ -1967,18 +2011,18 @@ export function StatsView({
             </div>
           </div>
 
-          <div className="gem-stats-subhead">Покрытие аннотациями</div>
+          <div className="gem-stats-subhead">{t("annotationCoverage")}</div>
           <div className="gem-stats-hbar-list compact">
             {[
-              { label: "С тегами", val: ov.chats_with_tags },
-              { label: "С заметками", val: ov.chats_with_notes },
-              { label: "Своё название", val: ov.chats_with_custom_title },
-              { label: "Закреплённые", val: ov.pinned_chats },
+              { key: "tags", label: t("covTags"), val: ov.chats_with_tags },
+              { key: "notes", label: t("covNotes"), val: ov.chats_with_notes },
+              { key: "title", label: t("covCustomTitle"), val: ov.chats_with_custom_title },
+              { key: "pinned", label: t("covPinned"), val: ov.pinned_chats },
             ].map((row) => {
               const denom = Math.max(1, ov.total_chats);
               const pct = Math.round((row.val / denom) * 100);
               return (
-                <div key={row.label} className="gem-hbar-item">
+                <div key={row.key} className="gem-hbar-item">
                   <div className="gem-hbar-meta">
                     <span className="gem-hbar-name">{row.label}</span>
                     <span className="gem-hbar-val">
@@ -1998,7 +2042,7 @@ export function StatsView({
 
           {stats.graph_stats.top_hubs.length > 0 && (
             <>
-              <div className="gem-stats-subhead">Топ хабов графа</div>
+              <div className="gem-stats-subhead">{t("topGraphHubs")}</div>
               <div className="gem-stats-hubs">
                 {stats.graph_stats.top_hubs.slice(0, 5).map((hub) => (
                   <button
@@ -2014,7 +2058,7 @@ export function StatsView({
                     <span className="gem-top-title">
                       {hub.custom_title || hub.title}
                     </span>
-                    <span className="gem-top-metric">{hub.degree} связей</span>
+                    <span className="gem-top-metric">{hub.degree} {t("linksSuffix")}</span>
                   </button>
                 ))}
               </div>
@@ -2045,24 +2089,24 @@ export function StatsView({
           <div className="gem-stats-card-head">
             <h4>
               <Activity size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Здоровье и покрытие архива
+              {t("archiveHealthTitle")}
             </h4>
             <span className="gem-stats-muted">
-              {formatNum(health.total_embedding_chunks)} векторных чанков
+              {t("vectorChunks", { count: formatNum(health.total_embedding_chunks) })}
             </span>
           </div>
           <div className="gem-stats-hbar-list compact">
             {[
-              { label: "С эмбеддингами", val: health.chats_with_embeddings },
-              { label: "С паспортами", val: health.chats_with_passports },
-              { label: "С AI-выжимками", val: health.chats_with_ai_summaries },
-              { label: "С указанной моделью", val: health.chats_with_model },
-              { label: "С таймстемпами сообщений", val: health.chats_with_timestamps },
+              { key: "emb", label: t("healthEmbeddings"), val: health.chats_with_embeddings },
+              { key: "pass", label: t("healthPassports"), val: health.chats_with_passports },
+              { key: "sum", label: t("healthSummaries"), val: health.chats_with_ai_summaries },
+              { key: "mod", label: t("healthModel"), val: health.chats_with_model },
+              { key: "ts", label: t("healthTimestamps"), val: health.chats_with_timestamps },
             ].map((row) => {
               const denom = Math.max(1, ov.total_chats);
               const pct = Math.round((row.val / denom) * 100);
               return (
-                <div key={row.label} className="gem-hbar-item">
+                <div key={row.key} className="gem-hbar-item">
                   <div className="gem-hbar-meta">
                     <span className="gem-hbar-name">{row.label}</span>
                     <span className="gem-hbar-val">

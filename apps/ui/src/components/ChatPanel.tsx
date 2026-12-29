@@ -9,13 +9,15 @@ import type {
   GoogleAccountSummary,
 } from "../api/types";
 import { ChatDetails, ChatProjectSection } from "./ChatDetails";
+import { useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 
 export type ChatPanelTab = "notes" | "links" | "details";
 
-const TABS: { id: ChatPanelTab; label: string }[] = [
-  { id: "notes", label: "Заметки" },
-  { id: "links", label: "Проект и связи" },
-  { id: "details", label: "Сведения" },
+const TAB_KEYS: { id: ChatPanelTab; labelKey: "panelTabNotes" | "panelTabLinks" | "panelTabDetails" }[] = [
+  { id: "notes", labelKey: "panelTabNotes" },
+  { id: "links", labelKey: "panelTabLinks" },
+  { id: "details", labelKey: "panelTabDetails" },
 ];
 
 const SAVE_DELAY_MS = 600;
@@ -63,6 +65,7 @@ export function ChatPanel({
   onShowInGraph,
   onClose,
 }: ChatPanelProps) {
+  const t = useTranslator(chatDict);
   const [draft, setDraft] = useState<ChatAnnotation>(annotation ?? emptyAnnotation(chat.id));
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [newTag, setNewTag] = useState("");
@@ -133,14 +136,14 @@ export function ChatPanel({
       if (refreshed.annotation) onSaved(refreshed.annotation);
       setAiMessage(
         action === "summarize_to_notes"
-          ? "Краткое содержание добавлено в заметки"
+          ? t("panelSummaryAdded")
           : action === "suggest_tags"
             ? res.suggested_tags.length > 0
-              ? `Добавлены теги: ${res.suggested_tags.join(", ")}`
-              : "Новых тегов не нашлось"
+              ? t("panelTagsAdded", { tags: res.suggested_tags.join(", ") })
+              : t("panelNoNewTags")
             : res.suggested_links.length > 0
-              ? `Добавлено связей: ${res.suggested_links.length}`
-              : "Похожих чатов не нашлось",
+              ? t("panelLinksAdded", { count: res.suggested_links.length })
+              : t("panelNoSimilarChats"),
       );
     } catch (err) {
       setAiMessage(err instanceof Error ? err.message : String(err));
@@ -192,23 +195,23 @@ export function ChatPanel({
   }, [allChats, chat.id, draft.manual_links, linkQuery]);
 
   return (
-    <aside className="ct-panel" aria-label="Заметки и сведения о чате">
+    <aside className="ct-panel" aria-label={t("panelAria")}>
       <div className="ct-panel-head">
         <div className="ct-tabs" role="tablist">
-          {TABS.map((t) => (
+          {TAB_KEYS.map((item) => (
             <button
-              key={t.id}
+              key={item.id}
               type="button"
               role="tab"
-              aria-selected={tab === t.id}
-              className={tab === t.id ? "active" : ""}
-              onClick={() => onTabChange(t.id)}
+              aria-selected={tab === item.id}
+              className={tab === item.id ? "active" : ""}
+              onClick={() => onTabChange(item.id)}
             >
-              {t.label}
+              {t(item.labelKey)}
             </button>
           ))}
         </div>
-        <button type="button" className="gem-icon-btn-xs" onClick={onClose} title="Закрыть панель">
+        <button type="button" className="gem-icon-btn-xs" onClick={onClose} title={t("panelClose")}>
           <X size={16} />
         </button>
       </div>
@@ -217,7 +220,7 @@ export function ChatPanel({
         {tab === "notes" && (
           <>
             <div className="field-group">
-              <label htmlFor="ct-title">Название</label>
+              <label htmlFor="ct-title">{t("panelTitleLabel")}</label>
               <input
                 id="ct-title"
                 type="text"
@@ -231,8 +234,8 @@ export function ChatPanel({
 
             <div className="field-group">
               <div className="ct-field-head">
-                <label htmlFor="ct-tag">Теги</label>
-                {aiButton("suggest_tags", "Подобрать")}
+                <label htmlFor="ct-tag">{t("panelTagsLabel")}</label>
+                {aiButton("suggest_tags", t("panelSuggest"))}
               </div>
               <div className="ct-tag-input">
                 {draft.tags.map((tag) => (
@@ -241,7 +244,7 @@ export function ChatPanel({
                     <button
                       type="button"
                       className="tag-remove"
-                      title={`Убрать тег ${tag}`}
+                      title={t("panelRemoveTag", { tag })}
                       onClick={() => edit({ tags: draft.tags.filter((t) => t !== tag) })}
                     >
                       <X size={12} />
@@ -252,7 +255,7 @@ export function ChatPanel({
                   id="ct-tag"
                   type="text"
                   value={newTag}
-                  placeholder={draft.tags.length ? "Ещё тег" : "Добавить тег"}
+                  placeholder={draft.tags.length ? t("panelTagPlaceholderMore") : t("panelTagPlaceholderAdd")}
                   onChange={(e) => setNewTag(e.target.value)}
                   onBlur={addTag}
                   onKeyDown={(e) => {
@@ -267,13 +270,13 @@ export function ChatPanel({
 
             <div className="field-group ct-notes">
               <div className="ct-field-head">
-                <label htmlFor="ct-notes">Заметки</label>
-                {aiButton("summarize_to_notes", "Кратко пересказать")}
+                <label htmlFor="ct-notes">{t("panelNotesLabel")}</label>
+                {aiButton("summarize_to_notes", t("panelSummarize"))}
               </div>
               <textarea
                 id="ct-notes"
                 value={draft.notes_md}
-                placeholder="Мысли, выводы, что сделать дальше…"
+                placeholder={t("panelNotesPlaceholder")}
                 onChange={(e) => edit({ notes_md: e.target.value })}
               />
             </div>
@@ -286,8 +289,8 @@ export function ChatPanel({
 
             <div className="field-group">
               <div className="ct-field-head">
-                <label htmlFor="ct-link">Связанные чаты</label>
-                {aiButton("suggest_links", "Найти похожие")}
+                <label htmlFor="ct-link">{t("panelLinkedChats")}</label>
+                {aiButton("suggest_links", t("panelFindSimilar"))}
               </div>
               {draft.manual_links.map((link) => {
                 const target = allChats.find((c) => c.chat_id === link.target_chat_id);
@@ -307,7 +310,7 @@ export function ChatPanel({
                     <button
                       type="button"
                       className="gem-icon-btn-xs"
-                      title={`Убрать связь с «${title}»`}
+                      title={t("panelRemoveLink", { title })}
                       onClick={() =>
                         edit({
                           manual_links: draft.manual_links.filter(
@@ -325,7 +328,7 @@ export function ChatPanel({
                 id="ct-link"
                 type="text"
                 value={linkQuery}
-                placeholder="Название чата, который нужно связать"
+                placeholder={t("panelLinkChatPlaceholder")}
                 onChange={(e) => setLinkQuery(e.target.value)}
               />
               {linkQuery.trim() && (
@@ -333,8 +336,8 @@ export function ChatPanel({
                   <input
                     type="text"
                     value={linkLabel}
-                    placeholder="Подпись связи, если нужна"
-                    aria-label="Подпись связи"
+                    placeholder={t("panelLinkLabelPlaceholder")}
+                    aria-label={t("panelLinkLabelAria")}
                     onChange={(e) => setLinkLabel(e.target.value)}
                   />
                   <div className="ct-link-matches">
@@ -344,7 +347,7 @@ export function ChatPanel({
                         <span>{c.custom_title ?? c.title}</span>
                       </button>
                     ))}
-                    {linkMatches.length === 0 && <p>Такого чата нет</p>}
+                    {linkMatches.length === 0 && <p>{t("panelNoMatchingChats")}</p>}
                   </div>
                 </>
               )}
@@ -352,7 +355,7 @@ export function ChatPanel({
 
             <button type="button" className="btn-secondary" onClick={onShowInGraph}>
               <Network size={14} />
-              <span>Показать в графе</span>
+              <span>{t("panelShowInGraph")}</span>
             </button>
           </>
         )}
@@ -363,12 +366,12 @@ export function ChatPanel({
       <div className="ct-panel-foot" role="status">
         {aiMessage ??
           (saveState === "saving"
-            ? "Сохраняю…"
+            ? t("panelSaving")
             : saveState === "saved"
-              ? "Сохранено"
+              ? t("panelSaved")
               : saveState === "error"
-                ? "Не удалось сохранить. Измените текст, чтобы повторить."
-                : "Изменения сохраняются сами")}
+                ? t("panelSaveError")
+                : t("panelAutoSave"))}
       </div>
     </aside>
   );

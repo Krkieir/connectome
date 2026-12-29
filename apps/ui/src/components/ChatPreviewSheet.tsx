@@ -3,6 +3,8 @@ import { ChevronUp, Maximize2, Minimize2, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GetChatResponse, GoogleAccountSummary, MessageNode } from "../api/types";
 import { ChatView } from "./ChatView";
+import { getIntlLocale, plural, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
 import { ProjectPicker } from "./ProjectPicker";
 
@@ -47,6 +49,7 @@ export function ChatPreviewSheet({
   onClose,
   onOpenFull,
 }: ChatPreviewSheetProps) {
+  const t = useTranslator(chatDict);
   const [data, setData] = useState<GetChatResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +91,7 @@ export function ChatPreviewSheet({
 
   const title = data
     ? data.annotation?.custom_title ?? data.chat.title
-    : "Загрузка чата...";
+    : t("previewLoadingChat");
 
   const handlePointerDown = (e: React.PointerEvent) => {
     dragStartYRef.current = e.clientY;
@@ -132,7 +135,7 @@ export function ChatPreviewSheet({
             }
           : undefined
       }
-      aria-label="Превью чата"
+      aria-label={t("previewAria")}
     >
       <div
         className="gem-sheet-handle-bar"
@@ -140,7 +143,7 @@ export function ChatPreviewSheet({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        title="Потяните вверх для полного экрана или вниз чтобы закрыть"
+        title={t("previewDragHint")}
       >
         <div className="gem-sheet-handle" />
       </div>
@@ -164,8 +167,11 @@ export function ChatPreviewSheet({
                 return accLabel ? ` · ${accLabel}` : "";
               })()}
               {" · "}
-              {messages.length} сообщ. ·{" "}
-              {new Date(data.chat.updated_at).toLocaleDateString("ru-RU")}
+              {t("previewMsgCount", {
+                count: messages.length,
+                unit: plural(messages.length, ["сообщ.", "сообщ.", "сообщ."], ["msg", "msgs"]),
+              })}{" "}
+              · {new Date(data.chat.updated_at).toLocaleDateString(getIntlLocale())}
             </span>
           )}
         </div>
@@ -174,15 +180,15 @@ export function ChatPreviewSheet({
             client={client}
             chatId={chatId}
             compact
-            label="Перенести в проект"
+            label={t("previewMoveToProject")}
             onAssigned={() => onProjectAssigned?.()}
           />
           <button
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => setExpanded((v) => !v)}
-            aria-label={expanded ? "Свернуть" : "Развернуть на весь экран"}
-            title={expanded ? "Свернуть" : "Развернуть на весь экран"}
+            aria-label={expanded ? t("collapse") : t("previewExpand")}
+            title={expanded ? t("collapse") : t("previewExpand")}
           >
             {expanded ? <Minimize2 size={17} /> : <ChevronUp size={17} />}
           </button>
@@ -190,8 +196,8 @@ export function ChatPreviewSheet({
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => onOpenFull(chatId)}
-            aria-label="Открыть чат полностью"
-            title="Открыть чат полностью"
+            aria-label={t("previewOpenFull")}
+            title={t("previewOpenFull")}
           >
             <Maximize2 size={17} />
           </button>
@@ -199,8 +205,8 @@ export function ChatPreviewSheet({
             type="button"
             className="gem-icon-btn-xs"
             onClick={onClose}
-            aria-label="Закрыть превью"
-            title="Закрыть превью"
+            aria-label={t("previewClose")}
+            title={t("previewClose")}
           >
             <X size={17} />
           </button>
@@ -209,11 +215,11 @@ export function ChatPreviewSheet({
 
       <div className="gem-preview-sheet-body">
         {loading ? (
-          <div className="gem-preview-sheet-state">Загрузка сообщений...</div>
+          <div className="gem-preview-sheet-state">{t("previewLoadingMessages")}</div>
         ) : error ? (
           <div className="gem-preview-sheet-state err">{error}</div>
         ) : !data || messages.length === 0 ? (
-          <div className="gem-preview-sheet-state">В чате нет сообщений.</div>
+          <div className="gem-preview-sheet-state">{t("previewEmpty")}</div>
         ) : (
           <ChatView
             key={data.chat.id}

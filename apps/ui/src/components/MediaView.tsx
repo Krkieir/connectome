@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { GoogleAccountSummary, MediaItem } from "../api/types";
+import { useI18n, useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 import { resolveChatAccountLabel } from "../utils/accounts";
 import { isMobileViewport } from "../utils/mobile";
 
@@ -20,11 +22,20 @@ type MediaFilter = "all" | "images" | "video" | "files";
 
 const PAGE_DESKTOP = 120;
 const PAGE_MOBILE = 48;
-const DATE_FMT = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "short",
-  year: "numeric",
-});
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getDateFormatter(intlLocale: string): Intl.DateTimeFormat {
+  let fmt = dateFormatters.get(intlLocale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(intlLocale, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+    dateFormatters.set(intlLocale, fmt);
+  }
+  return fmt;
+}
 
 interface MediaViewProps {
   client: ApiClient;
@@ -42,11 +53,11 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatDate(iso: string | null | undefined): string {
+function formatDate(iso: string | null | undefined, intlLocale: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return DATE_FMT.format(d);
+  return getDateFormatter(intlLocale).format(d);
 }
 
 function getCategory(mime: string): Exclude<MediaFilter, "all"> {
@@ -69,6 +80,8 @@ export function MediaView({
   visibleChatIds,
   onSelectChat,
 }: MediaViewProps) {
+  const { intlLocale } = useI18n();
+  const t = useTranslator(projectsDict);
   const [allItems, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -188,20 +201,24 @@ export function MediaView({
     <div className="media-view">
       <div className="media-toolbar">
         <div className="media-toolbar-left">
-          <div className="media-filter-pills" role="tablist" aria-label="Фильтр медиа">
+          <div
+            className="media-filter-pills"
+            role="tablist"
+            aria-label={t("mediaFilterAria")}
+          >
             <button
               type="button"
               className={`media-pill ${filter === "all" ? "active" : ""}`}
               onClick={() => setFilter("all")}
             >
-              Все ({counts.all})
+              {t("mediaFilterAll", { count: counts.all })}
             </button>
             <button
               type="button"
               className={`media-pill ${filter === "images" ? "active" : ""}`}
               onClick={() => setFilter("images")}
             >
-              Изображения ({counts.images})
+              {t("mediaFilterImages", { count: counts.images })}
             </button>
             {counts.video > 0 && (
               <button
@@ -209,7 +226,7 @@ export function MediaView({
                 className={`media-pill ${filter === "video" ? "active" : ""}`}
                 onClick={() => setFilter("video")}
               >
-                Видео ({counts.video})
+                {t("mediaFilterVideo", { count: counts.video })}
               </button>
             )}
             <button
@@ -217,7 +234,7 @@ export function MediaView({
               className={`media-pill ${filter === "files" ? "active" : ""}`}
               onClick={() => setFilter("files")}
             >
-              Файлы ({counts.files})
+              {t("mediaFilterFiles", { count: counts.files })}
             </button>
           </div>
         </div>
@@ -229,15 +246,15 @@ export function MediaView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Имя файла или чата…"
-              aria-label="Поиск по медиа и чатам"
+              placeholder={t("mediaSearchPlaceholder")}
+              aria-label={t("mediaSearchAria")}
             />
             {query && (
               <button
                 type="button"
                 className="media-search-clear"
                 onClick={() => setQuery("")}
-                title="Очистить"
+                title={t("mediaSearchClear")}
               >
                 <X size={14} />
               </button>
@@ -249,16 +266,20 @@ export function MediaView({
 
       <div className="media-content">
         {loading && allItems.length === 0 ? (
-          <div className="media-empty-state">Загрузка медиа...</div>
+          <div className="media-empty-state">{t("mediaLoading")}</div>
         ) : error ? (
           <div className="media-empty-state media-error">
-            <p>Не удалось загрузить медиа: {error}</p>
+            <p>
+              {t("mediaLoadError", {
+                error,
+              })}
+            </p>
             <button
               type="button"
               className="gem-btn-secondary"
               onClick={() => void loadMedia()}
             >
-              Повторить
+              {t("mediaRetry")}
             </button>
           </div>
         ) : filtered.length === 0 ? (
@@ -266,8 +287,8 @@ export function MediaView({
             <ImageIcon size={36} strokeWidth={1.5} />
             <p>
               {allItems.length === 0
-                ? "В локальном архиве пока нет сохранённых медиафайлов"
-                : "Ничего не найдено по текущему фильтру"}
+                ? t("mediaEmptyArchive")
+                : t("mediaEmptyFilter")}
             </p>
           </div>
         ) : (
@@ -289,7 +310,7 @@ export function MediaView({
                     type="button"
                     className="media-thumb-btn"
                     onClick={() => setLightboxIndex(idx)}
-                    title={`Открыть ${item.filename}`}
+                    title={t("mediaOpenTitle", { name: item.filename })}
                   >
                     {isImage ? (
                       <img
@@ -335,14 +356,16 @@ export function MediaView({
                       {item.filename}
                     </div>
                     <div className="media-meta-row">
-                      <span>{formatDate(item.node_timestamp ?? item.chat_updated_at)}</span>
+                      <span>{formatDate(item.node_timestamp ?? item.chat_updated_at, intlLocale)}</span>
                       {item.size_bytes > 0 && <span>{formatBytes(item.size_bytes)}</span>}
                     </div>
                     <button
                       type="button"
                       className="media-chat-link"
                       onClick={() => openChatFromMedia(item.chat_id)}
-                      title={`Перейти в чат: ${chatLabel}`}
+                      title={t("mediaOpenChatTitle", {
+                        title: chatLabel,
+                      })}
                     >
                       <span className="media-chat-link-title">{chatLabel}</span>
                       <ArrowUpRight size={14} className="media-chat-link-icon" />
@@ -358,7 +381,9 @@ export function MediaView({
               className="btn-secondary ct-list-more"
               onClick={() => setLimit((n) => n + pageSize)}
             >
-              Показать ещё {Math.min(pageSize, filtered.length - limit)}
+              {t("mediaShowMore", {
+                count: Math.min(pageSize, filtered.length - limit),
+              })}
             </button>
           )}
           </>
@@ -384,6 +409,7 @@ export function MediaView({
                   {" · "}
                   {formatDate(
                     activeLightboxItem.node_timestamp ?? activeLightboxItem.chat_updated_at,
+                    intlLocale,
                   )}
                 </span>
               </div>
@@ -393,14 +419,14 @@ export function MediaView({
                   className="media-open-chat-btn"
                   onClick={() => openChatFromMedia(activeLightboxItem.chat_id)}
                 >
-                  <span>Открыть чат</span>
+                  <span>{t("mediaLightboxOpenChat")}</span>
                   <ArrowUpRight size={15} />
                 </button>
                 <a
                   className="gem-icon-btn"
                   href={client.mediaUrl(activeLightboxItem.relative_path)}
                   download={activeLightboxItem.filename}
-                  title="Скачать файл"
+                  title={t("mediaLightboxDownload")}
                 >
                   <Download size={16} />
                 </a>
@@ -408,7 +434,7 @@ export function MediaView({
                   type="button"
                   className="gem-icon-btn"
                   onClick={() => setLightboxIndex(null)}
-                  title="Закрыть (Esc)"
+                  title={t("mediaLightboxClose")}
                 >
                   <X size={18} />
                 </button>
@@ -423,7 +449,7 @@ export function MediaView({
                   onClick={() =>
                     setLightboxIndex((lightboxIndex - 1 + filtered.length) % filtered.length)
                   }
-                  title="Предыдущий (←)"
+                  title={t("mediaLightboxPrev")}
                 >
                   <ChevronLeft size={22} />
                 </button>
@@ -461,7 +487,7 @@ export function MediaView({
                   type="button"
                   className="media-lightbox-nav next"
                   onClick={() => setLightboxIndex((lightboxIndex + 1) % filtered.length)}
-                  title="Следующий (→)"
+                  title={t("mediaLightboxNext")}
                 >
                   <ChevronRight size={22} />
                 </button>
@@ -470,7 +496,7 @@ export function MediaView({
 
             <div className="media-lightbox-footer">
               <span className="media-lightbox-chat-label">
-                Чат:{" "}
+                {t("mediaLightboxChatLabel")}{" "}
                 <strong>
                   {activeLightboxItem.chat_custom_title ?? activeLightboxItem.chat_title}
                 </strong>{" "}

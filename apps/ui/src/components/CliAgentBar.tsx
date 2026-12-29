@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Download, Loader2, LogIn, RefreshCw } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { CliAgentStatus, CliAgentsView } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 /** Shown above the composer while the chosen agent still has to be installed or signed in. */
 export function CliAgentBar({
@@ -15,6 +17,7 @@ export function CliAgentBar({
   agent: CliAgentStatus;
   onRefresh: () => Promise<void>;
 }) {
+  const t = useTranslator(settingsDict);
   const [busy, setBusy] = useState<"install" | "login" | "check" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkedFor, setCheckedFor] = useState<"missing" | "logged_out" | null>(null);
@@ -40,9 +43,9 @@ export function CliAgentBar({
     activeAccount && !activeAccount.is_default ? ` (${activeAccount.label})` : "";
   const checkNote =
     checkedFor === "missing" && needsInstall
-      ? `Проверено: ${agent.label} CLI по-прежнему не найден.`
+      ? t("cliBarCheckedMissing", { label: agent.label })
       : checkedFor === "logged_out" && !needsInstall
-        ? `Проверено: вход в ${agent.label}${activeAccountName} пока не выполнен.`
+        ? t("cliBarCheckedLoggedOut", { label: agent.label, account: activeAccountName })
         : null;
 
   return (
@@ -50,23 +53,21 @@ export function CliAgentBar({
       <div className="cli-agent-bar-text">
         <span>
           {busy === "install"
-            ? `Устанавливаю ${agent.label} CLI, это может занять несколько минут...`
+            ? t("cliBarInstalling", { label: agent.label })
             : needsInstall
               ? agent.id === "antigravity"
-                ? "Antigravity CLI (agy) не установлен. Нужен отдельный CLI, а не десктопный Antigravity или IDE."
-                : `${agent.label} CLI не установлен.`
-              : `Войдите в ${agent.label}${activeAccountName}, затем нажмите «Проверить».`}
+                ? t("cliAntigravityMissing")
+                : t("cliOtherMissing", { label: agent.label })
+              : t("cliBarSignInPrompt", { label: agent.label, account: activeAccountName })}
         </span>
         {!canRun && (
           <span>
-            {needsInstall ? "Установите на компьютере с Connectome: " : "Выполните там же в терминале: "}
+            {needsInstall ? t("cliBarManualInstall") : t("cliBarManualLogin")}
             <code>{manual}</code>
           </span>
         )}
         {needsInstall && canRun && busy !== "install" && (
-          <span>
-            Будет скачан официальный пакет через winget. Нажимая «Установить», вы принимаете его лицензию.
-          </span>
+          <span>{t("cliBarWingetNote")}</span>
         )}
         {checkNote && <span>{checkNote}</span>}
         {error && <span className="cli-agent-bar-error">{error}</span>}
@@ -84,7 +85,7 @@ export function CliAgentBar({
           }
         >
           {busy === "install" ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
-          <span>Установить</span>
+          <span>{t("install")}</span>
         </button>
       )}
       {canRun && !needsInstall && (
@@ -97,7 +98,7 @@ export function CliAgentBar({
           }
         >
           <LogIn size={14} />
-          <span>Войти</span>
+          <span>{t("signIn")}</span>
         </button>
       )}
       <button
@@ -113,7 +114,7 @@ export function CliAgentBar({
         }}
       >
         <RefreshCw size={14} className={busy === "check" ? "spin" : ""} />
-        <span>Проверить</span>
+        <span>{t("check")}</span>
       </button>
     </div>
   );

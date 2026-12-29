@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from "react";
 import { Plug, RefreshCw } from "lucide-react";
 import { BrainField, type BrainFieldChat, type BrainHighlight } from "./BrainField";
-import { formatRelativeDay, pluralRu } from "../utils/format";
+import { useI18n, useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+import { formatRelativeDay } from "../utils/format";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 import "./connectome.css";
 
@@ -36,6 +38,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   onSelectChat,
   onSelectTag,
 }) => {
+  const { intlLocale, plural } = useI18n();
+  const t = useTranslator(coreDict);
   const [highlight, setHighlight] = useState<BrainHighlight | null>(null);
   const topTags = useMemo(
     () => [...tags].sort((a, b) => b.count - a.count).slice(0, 7),
@@ -61,14 +65,11 @@ export const HomePage: React.FC<HomePageProps> = ({
         onSelectChat={onSelectChat}
       />
 
-      <section className="ct-hero" aria-label="Главная страница Connectome">
+      <section className="ct-hero" aria-label={t("homeAriaLabel")}>
         {isEmpty ? (
           <>
-            <h1 className="ct-title">Здесь вырастет ваша память</h1>
-            <p className="ct-stats">
-              Каждый разговор с ИИ станет нейроном в этой сети. Архив хранится
-              только на вашем компьютере.
-            </p>
+            <h1 className="ct-title">{t("emptyTitle")}</h1>
+            <p className="ct-stats">{t("emptyDesc")}</p>
             <button
               type="button"
               className="ct-cta"
@@ -76,38 +77,46 @@ export const HomePage: React.FC<HomePageProps> = ({
               disabled={isSyncing}
             >
               {isSyncing ? <RefreshCw size={16} className="spin" /> : <Plug size={16} />}
-              {isSyncing ? "Загружаю чаты…" : "Подключить сервис"}
+              {isSyncing ? t("loadingChats") : t("connectService")}
             </button>
           </>
         ) : (
           <>
             <h1 className="ct-title">
-              {localChatsCount.toLocaleString("ru-RU")}{" "}
-              {pluralRu(localChatsCount, "разговор", "разговора", "разговоров")}.{" "}
-              <em>Одна память.</em>
+              {localChatsCount.toLocaleString(intlLocale)}{" "}
+              {plural(
+                localChatsCount,
+                ["разговор", "разговора", "разговоров"],
+                ["conversation", "conversations"],
+              )}
+              . <em>{t("oneMemory")}</em>
             </h1>
             <p className="ct-stats">
-              {messagesCount.toLocaleString("ru-RU")}{" "}
-              {pluralRu(messagesCount, "сообщение", "сообщения", "сообщений")}.
-              Каждая крупная точка — чат, нажмите на неё, чтобы открыть.
+              {messagesCount.toLocaleString(intlLocale)}{" "}
+              {plural(
+                messagesCount,
+                ["сообщение", "сообщения", "сообщений"],
+                ["message", "messages"],
+              )}
+              . {t("heroSubtitleSuffix")}
             </p>
 
             {topTags.length > 0 && (
               <div className="ct-tags">
-                {topTags.map((t) => (
+                {topTags.map((tItem) => (
                   <button
-                    key={t.tag}
+                    key={tItem.tag}
                     type="button"
                     className="ct-tag"
-                    onClick={() => onSelectTag?.(t.tag)}
-                    onMouseEnter={() => setHighlight({ tag: t.tag })}
+                    onClick={() => onSelectTag?.(tItem.tag)}
+                    onMouseEnter={() => setHighlight({ tag: tItem.tag })}
                     onMouseLeave={clear}
-                    onFocus={() => setHighlight({ tag: t.tag })}
+                    onFocus={() => setHighlight({ tag: tItem.tag })}
                     onBlur={clear}
-                    title={`Найти чаты с тегом #${t.tag}`}
+                    title={t("findByTagTitle", { tag: tItem.tag })}
                   >
-                    {t.tag}
-                    <span>{t.count}</span>
+                    {tItem.tag}
+                    <span>{tItem.count}</span>
                   </button>
                 ))}
               </div>

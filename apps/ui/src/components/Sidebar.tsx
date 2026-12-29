@@ -16,6 +16,8 @@ import {
   Square,
 } from "lucide-react";
 import type { ChatSummaryItem, ProjectSummary } from "../api/types";
+import { useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import { dateGroupLabel } from "../utils/format";
 import { ChatPill } from "./ChatPill";
 import { GeminiSparkle } from "./GeminiSparkle";
@@ -81,6 +83,7 @@ export function Sidebar({
   onOpenSettings,
   onMenuOpenChange,
 }: SidebarProps) {
+  const t = useTranslator(coreDict);
   const [allProjects, setAllProjects] = useState(false);
 
   const pinned = chats.filter((c) => c.is_pinned);
@@ -91,8 +94,8 @@ export function Sidebar({
   const shownProjects = allProjects ? projects : projects.slice(0, PROJECTS_SHOWN);
 
   const nav = [
-    { id: "home", label: "Главная", icon: House, onClick: onHome },
-    { id: "archive", label: "Архив", icon: Library, onClick: onArchive },
+    { id: "home", label: t("home"), icon: House, onClick: onHome },
+    { id: "archive", label: t("archive"), icon: Library, onClick: onArchive },
   ] as const;
 
   const StatusIcon =
@@ -120,7 +123,7 @@ export function Sidebar({
     >
       <div className="gem-sidenav-top">
         {!collapsed && (
-          <button type="button" className="gem-brand" onClick={onHome} title="На главную">
+          <button type="button" className="gem-brand" onClick={onHome} title={t("goHome")}>
             <GeminiSparkle size={24} />
             <span>Connectome</span>
           </button>
@@ -129,7 +132,7 @@ export function Sidebar({
           type="button"
           className="gem-icon-btn"
           onClick={onToggleCollapsed}
-          title={collapsed ? "Развернуть панель" : "Свернуть панель"}
+          title={collapsed ? t("expandSidebar") : t("collapseSidebar")}
         >
           <PanelLeft size={18} />
         </button>
@@ -139,18 +142,18 @@ export function Sidebar({
         type="button"
         className="gem-search-trigger"
         onClick={onSearch}
-        title="Найти или спросить (Ctrl+K)"
+        title={t("searchOrAskCtrlK")}
       >
         <Search size={16} />
         {!collapsed && (
           <>
-            <span>Найти или спросить</span>
+            <span>{t("searchOrAsk")}</span>
             <kbd className="gem-kbd">Ctrl K</kbd>
           </>
         )}
       </button>
 
-      <nav className="gem-nav" aria-label="Разделы">
+      <nav className="gem-nav" aria-label={t("sections")}>
         {nav.map(({ id, label, icon: Icon, onClick }) => {
           // An open project is highlighted in its own list below.
           const active = section === id && !(id === "archive" && selectedProjectId && !collapsed);
@@ -173,10 +176,10 @@ export function Sidebar({
       {!collapsed && (
         <div className="gem-chat-pills">
           <div className="ct-side-head">
-            <span>Проекты</span>
+            <span>{t("projects")}</span>
             <Menu
               trigger={<Plus size={15} />}
-              title="Добавить проекты"
+              title={t("addProjects")}
               buttonClassName="gem-icon-btn-xs"
               onOpenChange={onMenuOpenChange}
             >
@@ -184,7 +187,7 @@ export function Sidebar({
                 <>
                   <MenuItem
                     icon={<Plus size={16} />}
-                    label="Новый проект"
+                    label={t("newProject")}
                     onClick={() => {
                       close();
                       onCreateProject();
@@ -192,8 +195,8 @@ export function Sidebar({
                   />
                   <MenuItem
                     icon={<Sparkles size={16} />}
-                    label="Разобрать чаты по проектам"
-                    hint="AI предложит, вы подтвердите"
+                    label={t("sortIntoProjects")}
+                    hint={t("sortIntoProjectsHint")}
                     onClick={() => {
                       close();
                       onSortIntoProjects();
@@ -204,7 +207,7 @@ export function Sidebar({
             </Menu>
           </div>
           {projects.length === 0 && (
-            <p className="gem-empty-hint">Соберите чаты об одном деле в проект.</p>
+            <p className="gem-empty-hint">{t("projectsEmptyHint")}</p>
           )}
           {shownProjects.map((p) => {
             const active = section === "archive" && p.id === selectedProjectId;
@@ -231,13 +234,15 @@ export function Sidebar({
               className="ct-text-btn ct-side-more"
               onClick={() => setAllProjects((v) => !v)}
             >
-              {allProjects ? "Свернуть" : `Ещё ${projects.length - PROJECTS_SHOWN}`}
+              {allProjects
+                ? t("collapse")
+                : t("moreCount", { count: projects.length - PROJECTS_SHOWN })}
             </button>
           )}
 
           {pinned.length > 0 && (
             <>
-              <div className="gem-section-label">Закреплённые</div>
+              <div className="gem-section-label">{t("pinned")}</div>
               {pinned.map(pill)}
             </>
           )}
@@ -254,7 +259,7 @@ export function Sidebar({
           })}
           {chats.length > pinned.length + recent.length && (
             <button type="button" className="ct-text-btn ct-side-more" onClick={onArchive}>
-              Все чаты в архиве
+              {t("allChatsInArchive")}
             </button>
           )}
         </div>
@@ -266,7 +271,7 @@ export function Sidebar({
             type="button"
             className="ct-status-main"
             onClick={onOpenSources}
-            title={status.hint ?? "Источники и обновление"}
+            title={status.hint ?? t("sourcesAndSync")}
           >
             <StatusIcon size={16} className={status.tone === "busy" ? "spin" : ""} />
             {!collapsed && <span role="status">{status.text}</span>}
@@ -276,7 +281,7 @@ export function Sidebar({
               type="button"
               className="gem-icon-btn-xs"
               onClick={onSync}
-              title={status.tone === "busy" ? "Остановить обновление" : "Обновить всё"}
+              title={status.tone === "busy" ? t("stopSync") : t("syncAll")}
             >
               {status.tone === "busy" ? <Square size={13} /> : <RefreshCw size={14} />}
             </button>
@@ -289,9 +294,9 @@ export function Sidebar({
             />
           )}
         </div>
-        <button type="button" className="gem-nav-item" onClick={onOpenSettings} title="Настройки">
+        <button type="button" className="gem-nav-item" onClick={onOpenSettings} title={t("settings")}>
           <Settings size={18} />
-          {!collapsed && <span>Настройки</span>}
+          {!collapsed && <span>{t("settings")}</span>}
         </button>
       </div>
     </aside>

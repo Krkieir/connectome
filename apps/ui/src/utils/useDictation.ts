@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { createTranslator, getIntlLocale } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+
+const tCore = createTranslator(coreDict);
 
 interface Recognition {
   lang: string;
@@ -50,13 +54,13 @@ export function useDictation({
     const w = window as RecognitionWindow;
     const Speech = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!Speech) {
-      handlers.current.onError("Голосовой ввод здесь не поддерживается");
+      handlers.current.onError(tCore("dictationUnsupported"));
       return;
     }
     try {
       const rec = new Speech();
       let text = "";
-      rec.lang = "ru-RU";
+      rec.lang = getIntlLocale();
       rec.interimResults = true;
       rec.continuous = false;
       rec.onresult = (ev) => {
@@ -73,7 +77,7 @@ export function useDictation({
       setListening(true);
     } catch {
       setListening(false);
-      handlers.current.onError("Не удалось включить микрофон");
+      handlers.current.onError(tCore("dictationMicError"));
     }
   };
 

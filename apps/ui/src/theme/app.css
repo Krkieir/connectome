@@ -1109,12 +1109,20 @@ input[type="range"]::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
+.ct-home-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
 .ct-home-modes {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  margin-bottom: 10px;
   padding: 3px;
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 9999px;
@@ -1128,6 +1136,94 @@ input[type="range"]::-webkit-slider-thumb {
     -webkit-backdrop-filter: none;
     background: var(--gem-sys-color--surface-container-low);
   }
+}
+
+.ct-project-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--gem-sys-color--surface-container) 92%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill), color var(--gem-transition-pill);
+}
+
+.ct-project-scope-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-project-scope-btn > svg {
+  flex-shrink: 0;
+}
+
+.ct-project-scope-btn:hover,
+.ct-project-scope-btn.active {
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-project-scope-btn.is-scoped {
+  border-color: color-mix(in srgb, var(--gem-sys-color--primary) 55%, var(--gem-sys-color--outline-variant));
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 12%, var(--gem-sys-color--surface-container));
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-project-scope-menu {
+  width: 270px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ct-project-scope-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ct-project-scope-hint {
+  padding: 4px 8px 2px;
+  border-top: 1px solid var(--gem-sys-color--outline-variant);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ct-session-project-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.ct-session-project-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--gem-sys-color--primary) 40%, var(--gem-sys-color--outline-variant));
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 10%, var(--gem-sys-color--surface-container));
+  color: var(--gem-sys-color--on-surface-strong);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill);
+}
+
+.ct-session-project-badge:hover {
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 18%, var(--gem-sys-color--surface-container));
 }
 
 .ct-home-modes button {

@@ -1,5 +1,7 @@
 import { Loader2 } from "lucide-react";
 import type { ChatSummaryItem } from "../api/types";
+import { useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 
 interface ChatPillProps {
@@ -11,8 +13,9 @@ interface ChatPillProps {
 
 /** Строка чата в боковой панели; тон точки — провайдер */
 export function ChatPill({ chat, active, busy = false, onOpen }: ChatPillProps) {
+  const t = useTranslator(chatDict);
   const title = chat.custom_title ?? chat.title;
-  const hint = `${title} · ${getProviderLabel(chat.provider)}${busy ? " · отвечает…" : ""}`;
+  const hint = `${title} · ${getProviderLabel(chat.provider)}${busy ? ` · ${t("chatReplying")}` : ""}`;
 
   return (
     <button

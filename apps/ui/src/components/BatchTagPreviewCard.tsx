@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Check, Loader2, Tag } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { BatchTagCandidate } from "../api/types";
+import { plural, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 
 export interface BatchTagMetadataPayload {
   topic: string;
@@ -24,6 +26,7 @@ export function BatchTagPreviewCard({
   onOpenChat?: (chatId: string) => void;
   onApplied?: () => void;
 }) {
+  const t = useTranslator(chatDict);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     () => new Set(candidates.filter((c) => c.matched).map((c) => c.chat_id)),
   );
@@ -55,7 +58,13 @@ export function BatchTagPreviewCard({
         chat_ids: Array.from(selectedIds),
         tag,
       });
-      setStatus(`Тег #${tag} добавлен к ${updated} чатам.`);
+      setStatus(
+        t("batchTagApplied", {
+          tag,
+          count: updated,
+          unit: plural(updated, ["чату", "чатам", "чатам"], ["chat", "chats"]),
+        }),
+      );
       onApplied?.();
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
@@ -70,7 +79,7 @@ export function BatchTagPreviewCard({
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Tag size={16} />
           <strong>
-            Тема: «{topic}» → #{tag}
+            {t("batchTagTopic", { topic, tag })}
           </strong>
         </div>
         <button
@@ -80,7 +89,12 @@ export function BatchTagPreviewCard({
           onClick={() => void handleApply()}
         >
           {busy ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
-          <span>Применить к {selectedIds.size} чатам</span>
+          <span>
+            {t("batchTagApply", {
+              count: selectedIds.size,
+              unit: plural(selectedIds.size, ["чату", "чатам", "чатам"], ["chat", "chats"]),
+            })}
+          </span>
         </button>
       </div>
 
@@ -106,7 +120,7 @@ export function BatchTagPreviewCard({
                 {c.title}
               </button>
               <span className="stat-label">
-                {c.matched ? "подходит" : "сомнительно"} ({c.confidence})
+                {c.matched ? t("batchTagMatched") : t("batchTagUncertain")} ({c.confidence})
               </span>
             </div>
             <div className="ai-batch-reason">{c.reason}</div>

@@ -6,6 +6,7 @@ import "./assets/fonts/fonts.css";
 import "./styles.css";
 import "./theme/shell.css";
 import "./theme/app.css";
+import "./i18n";
 import { App } from "./App";
 
 createRoot(document.getElementById("root")!).render(

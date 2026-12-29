@@ -3,6 +3,8 @@ import { Check, FolderKanban, Loader2, Pin, Plus } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { ProjectKind, ProjectSummary } from "../api/types";
 import { PROJECT_KIND_LABELS } from "./ProjectCard";
+import { useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 import { fuzzyMatchAny } from "../utils/fuzzy";
 
 interface ProjectPickerProps {
@@ -21,9 +23,11 @@ export function ProjectPicker({
   currentProjectId = null,
   projects: externalProjects,
   compact = false,
-  label = "Перенести в проект",
+  label,
   onAssigned,
 }: ProjectPickerProps) {
+  const t = useTranslator(projectsDict);
+  const resolvedLabel = label ?? t("pickerDefaultLabel");
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>(externalProjects ?? []);
   const [loading, setLoading] = useState(false);
@@ -128,18 +132,22 @@ export function ProjectPicker({
         type="button"
         className={compact ? "btn-secondary proj-picker-btn-sm" : "btn-secondary"}
         onClick={() => setOpen((o) => !o)}
-        title="Выбрать проект для этого чата"
+        title={t("pickerTriggerTitle")}
       >
         <FolderKanban size={14} />
-        <span>{label}</span>
+        <span>{resolvedLabel}</span>
       </button>
 
       {open && (
-        <div className="ct-popover proj-picker-menu" role="dialog" aria-label="Выбор проекта">
+        <div
+          className="ct-popover proj-picker-menu"
+          role="dialog"
+          aria-label={t("pickerDialogAria")}
+        >
           <input
             type="text"
             className="gem-search-input proj-picker-search"
-            placeholder="Найти проект..."
+            placeholder={t("pickerSearchPlaceholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
@@ -150,10 +158,10 @@ export function ProjectPicker({
           <div className="proj-picker-list">
             {loading ? (
               <div className="proj-picker-empty">
-                <Loader2 size={14} className="spin" /> Загрузка...
+                <Loader2 size={14} className="spin" /> {t("pickerLoading")}
               </div>
             ) : filtered.length === 0 ? (
-              <div className="proj-picker-empty">Проекты не найдены</div>
+              <div className="proj-picker-empty">{t("pickerEmpty")}</div>
             ) : (
               filtered.map((p) => {
                 const isCurrent = p.id === currentProjectId;
@@ -192,7 +200,7 @@ export function ProjectPicker({
             <input
               type="text"
               className="gem-search-input"
-              placeholder="Новый проект..."
+              placeholder={t("pickerCreatePlaceholder")}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
@@ -207,7 +215,7 @@ export function ProjectPicker({
               className="btn-primary"
               disabled={!newName.trim() || creating}
               onClick={() => void handleCreateAndAssign()}
-              title="Создать проект и закрепить чат"
+              title={t("pickerCreateTitle")}
             >
               {creating ? <Loader2 size={13} className="spin" /> : <Plus size={13} />}
             </button>

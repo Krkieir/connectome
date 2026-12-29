@@ -21,7 +21,8 @@ import {
   filterChats,
   isFilterActive,
 } from "../utils/archiveFilter";
-import { pluralRu } from "../utils/format";
+import { useI18n, useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import type { ThemeMode } from "../utils/palette";
 import { ArchiveList } from "./ArchiveList";
 import { FilterBar } from "./FilterBar";
@@ -39,11 +40,15 @@ const StatsView = lazy(() =>
 
 export type ArchiveMode = "list" | "graph" | "media" | "stats";
 
-const MODES: { id: ArchiveMode; label: string; icon: LucideIcon }[] = [
-  { id: "list", label: "Список", icon: List },
-  { id: "graph", label: "Граф", icon: Network },
-  { id: "media", label: "Медиа", icon: Images },
-  { id: "stats", label: "Статистика", icon: BarChart3 },
+const MODE_DEFS: {
+  id: ArchiveMode;
+  labelKey: "modeList" | "modeGraph" | "modeMedia" | "modeStats";
+  icon: LucideIcon;
+}[] = [
+  { id: "list", labelKey: "modeList", icon: List },
+  { id: "graph", labelKey: "modeGraph", icon: Network },
+  { id: "media", labelKey: "modeMedia", icon: Images },
+  { id: "stats", labelKey: "modeStats", icon: BarChart3 },
 ];
 
 export function ArchiveModeSwitch({
@@ -53,21 +58,25 @@ export function ArchiveModeSwitch({
   mode: ArchiveMode;
   onChange: (mode: ArchiveMode) => void;
 }) {
+  const t = useTranslator(coreDict);
   return (
-    <div className="ct-segmented" role="group" aria-label="Вид архива">
-      {MODES.map(({ id, label, icon: Icon }) => (
-        <button
-          key={id}
-          type="button"
-          className={mode === id ? "active" : ""}
-          aria-pressed={mode === id}
-          onClick={() => onChange(id)}
-          title={label}
-        >
-          <Icon size={15} />
-          <span>{label}</span>
-        </button>
-      ))}
+    <div className="ct-segmented" role="group" aria-label={t("archiveViewAria")}>
+      {MODE_DEFS.map(({ id, labelKey, icon: Icon }) => {
+        const label = t(labelKey);
+        return (
+          <button
+            key={id}
+            type="button"
+            className={mode === id ? "active" : ""}
+            aria-pressed={mode === id}
+            onClick={() => onChange(id)}
+            title={label}
+          >
+            <Icon size={15} />
+            <span>{label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -112,6 +121,8 @@ export function ArchiveView({
   onProjectsChanged,
   onOpenSources,
 }: ArchiveViewProps) {
+  const { intlLocale, plural } = useI18n();
+  const t = useTranslator(coreDict);
   const [projectChats, setProjectChats] = useState<{
     id: string;
     chats: ReadonlySet<string>;
@@ -178,7 +189,9 @@ export function ArchiveView({
               <h2>{project.name}</h2>
               <p>
                 {project.summary ||
-                  `${PROJECT_KIND_LABELS[project.kind ?? "project"]} без описания. Добавьте его, чтобы новые чаты точнее попадали сюда.`}
+                  t("projectNoDescription", {
+                    kind: PROJECT_KIND_LABELS[project.kind ?? "project"],
+                  })}
               </p>
             </div>
             <button
@@ -187,7 +200,7 @@ export function ArchiveView({
               onClick={() => onEditProject(project.id)}
             >
               <Settings2 size={14} />
-              <span>Настроить</span>
+              <span>{t("configure")}</span>
             </button>
           </div>
         )}
@@ -201,15 +214,15 @@ export function ArchiveView({
         >
           <span className="ct-filter-count" role="status">
             {projectLoading
-              ? "Загрузка…"
-              : `${visible.length.toLocaleString("ru-RU")} ${pluralRu(visible.length, "чат", "чата", "чатов")}`}
+              ? t("loading")
+              : `${visible.length.toLocaleString(intlLocale)} ${plural(visible.length, ["чат", "чата", "чатов"], ["chat", "chats"])}`}
           </span>
         </FilterBar>
         {projectError && <div className="error-banner">{projectError}</div>}
       </div>
 
       {mode === "graph" ? (
-        <Suspense fallback={<div className="ct-empty">Загрузка графа…</div>}>
+        <Suspense fallback={<div className="ct-empty">{t("loadingGraph")}</div>}>
           <GraphView
             client={client}
             theme={theme}
@@ -224,7 +237,7 @@ export function ArchiveView({
           />
         </Suspense>
       ) : mode === "media" ? (
-        <Suspense fallback={<div className="ct-empty">Загрузка медиа…</div>}>
+        <Suspense fallback={<div className="ct-empty">{t("loadingMedia")}</div>}>
           <MediaView
             client={client}
             refreshSignal={refreshSignal}
@@ -234,7 +247,7 @@ export function ArchiveView({
           />
         </Suspense>
       ) : mode === "stats" ? (
-        <Suspense fallback={<div className="ct-empty">Загрузка статистики…</div>}>
+        <Suspense fallback={<div className="ct-empty">{t("loadingStats")}</div>}>
           <StatsView
             client={client}
             refreshSignal={refreshSignal}
@@ -257,18 +270,16 @@ export function ArchiveView({
         />
       ) : projectLoading ? null : (
         <div className="ct-empty">
-          <strong>{chats.length === 0 ? "Архив пока пуст" : "Таких чатов нет"}</strong>
+          <strong>{chats.length === 0 ? t("archiveEmptyTitle") : t("noMatchingChatsTitle")}</strong>
           <p>
-            {chats.length === 0
-              ? "Подключите сервис, и ваши переписки появятся здесь."
-              : "Попробуйте ослабить фильтры."}
+            {chats.length === 0 ? t("archiveEmptyDesc") : t("noMatchingChatsDesc")}
           </p>
           <button
             type="button"
             className="btn-secondary"
             onClick={() => (chats.length === 0 ? onOpenSources() : changeFilter(EMPTY_FILTER))}
           >
-            {chats.length === 0 ? "Подключить сервис" : "Сбросить фильтры"}
+            {chats.length === 0 ? t("connectService") : t("resetFilters")}
           </button>
         </div>
       )}

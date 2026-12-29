@@ -19,7 +19,11 @@ import type {
   CliAgentsConfig,
   CliAgentsView,
 } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { Select } from "./Select";
+
+type Translator = ReturnType<typeof useTranslator<typeof settingsDict.ru>>;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -29,19 +33,23 @@ function makeAccountId(): string {
   return `acc_${Date.now().toString(36)}`;
 }
 
-function statusSummary(agent: CliAgentStatus): string {
-  if (!agent.installed) return "Не установлен";
+function statusSummary(agent: CliAgentStatus, t: Translator): string {
+  if (!agent.installed) return t("cliNotInstalled");
   const active = agent.accounts?.find((a) => a.active);
   const accPart =
     active && !active.is_default ? `${active.label} · ` : "";
   if (agent.id === "opencode") {
     if (active?.logged_in) {
-      return `${accPart}${active.identity ? `Подключён (${active.identity})` : "Подключён"}`;
+      return `${accPart}${
+        active.identity
+          ? t("cliConnectedWithIdentity", { identity: active.identity })
+          : t("connected")
+      }`;
     }
-    return `${accPart}Бесплатные модели (без входа)`;
+    return `${accPart}${t("cliFreeModelsNoLogin")}`;
   }
-  if (!agent.logged_in) return `${accPart}Нужен вход`;
-  return `${accPart}${agent.identity ? agent.identity : "Подключён"}`;
+  if (!agent.logged_in) return `${accPart}${t("cliNeedLogin")}`;
+  return `${accPart}${agent.identity ? agent.identity : t("connected")}`;
 }
 
 export function CliAgentsSettingsSection({
@@ -57,6 +65,7 @@ export function CliAgentsSettingsSection({
   onRefreshCli: () => Promise<void>;
   onSaveCliPatch: (patch: Partial<CliAgentsConfig>) => Promise<void>;
 }) {
+  const t = useTranslator(settingsDict);
   const [openId, setOpenId] = useState<CliAgentId | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,8 +104,8 @@ export function CliAgentsSettingsSection({
       setModelDrafts((prev) => ({ ...prev, [agentId]: "" }));
       setNotice(
         trimmed
-          ? `Модель по умолчанию обновлена: ${trimmed}`
-          : "Сброшено на модель по умолчанию CLI.",
+          ? t("cliModelUpdated", { model: trimmed })
+          : t("cliModelReset"),
       );
     });
 
@@ -114,7 +123,7 @@ export function CliAgentsSettingsSection({
 
   const handleAddAccount = (agent: CliAgentStatus) => {
     const rawLabel = (newLabels[agent.id] ?? "").trim();
-    const label = rawLabel || `Аккаунт ${(agent.accounts?.length ?? 1)}`;
+    const label = rawLabel || t("cliDefaultAccountLabel", { index: agent.accounts?.length ?? 1 });
     const id = makeAccountId();
     return run(`add:${agent.id}`, async () => {
       const existing = cliConfig.accounts?.[agent.id] ?? [];
@@ -130,7 +139,7 @@ export function CliAgentsSettingsSection({
       await onSaveCliPatch({ accounts: nextAccounts, active_accounts: nextActive });
       setNewLabels((prev) => ({ ...prev, [agent.id]: "" }));
       await onRefreshCli();
-      setNotice(`Профиль «${label}» добавлен. Нажмите «Войти», чтобы авторизовать его.`);
+      setNotice(t("cliAccountAdded", { label }));
     });
   };
 
@@ -155,7 +164,7 @@ export function CliAgentsSettingsSection({
         await client.removeCliAccountData(agentId, accId);
       }
       await onRefreshCli();
-      setNotice(`Профиль «${account.label}» удалён.`);
+      setNotice(t("cliAccountRemoved", { label: account.label }));
     });
   };
 
@@ -164,7 +173,7 @@ export function CliAgentsSettingsSection({
   return (
     <section className="ct-setting">
       <div className="ct-setting-head">
-        <h3>CLI-агенты и аккаунты</h3>
+        <h3>{t("cliSectionTitle")}</h3>
         <button
           type="button"
           className="btn-secondary"
@@ -172,25 +181,21 @@ export function CliAgentsSettingsSection({
           onClick={() => void handleRefresh()}
         >
           <RefreshCw size={14} className={busyKey === "refresh" ? "spin" : ""} />
-          <span>Проверить</span>
+          <span>{t("check")}</span>
         </button>
       </div>
-      <p>
-        Подключайте аккаунты и выбирайте активный профиль для каждого CLI. Для Codex, Claude Code и
-        OpenCode дополнительные аккаунты хранятся в отдельных папках локального кэша и изолированы
-        друг от друга; Connectome не читает их токены.
-      </p>
+      <p>{t("cliSectionDesc")}</p>
 
       {error && <div className="error-banner">{error}</div>}
       {notice && <div className="status-banner">{notice}</div>}
 
       {!cliView ? (
-        <p>Статус CLI-агентов недоступен. Убедитесь, что включена авторизация сервера, или нажмите «Проверить».</p>
+        <p>{t("cliStatusUnavailable")}</p>
       ) : (
         <div className="ct-source-list ct-provider-list">
           {agents.map((agent) => {
             const open = openId === agent.id;
-            const summary = statusSummary(agent);
+            const summary = statusSummary(agent, t);
             const accounts = agent.accounts ?? [];
             const activeValue = agent.active_account_id ?? "";
             const canManage = cliView.can_manage;
@@ -230,8 +235,8 @@ export function CliAgentsSettingsSection({
                       <div className="ct-cli-install-box">
                         <p>
                           {agent.id === "antigravity"
-                            ? "Antigravity CLI (agy) не установлен. Нужен отдельный CLI, а не десктопный Antigravity или IDE."
-                            : `${agent.label} CLI не установлен.`}
+                            ? t("cliAntigravityMissing")
+                            : t("cliOtherMissing", { label: agent.label })}
                         </p>
                         {!cliView.can_install ? (
                           <code className="ct-cli-cmd">{agent.install_command}</code>
@@ -245,7 +250,7 @@ export function CliAgentsSettingsSection({
                                 void run(`install:${agent.id}`, async () => {
                                   await client.installCliAgent(agent.id);
                                   await onRefreshCli();
-                                  setNotice(`${agent.label} CLI установлен.`);
+                                  setNotice(t("cliInstalledNotice", { label: agent.label }));
                                 })
                               }
                             >
@@ -254,7 +259,7 @@ export function CliAgentsSettingsSection({
                               ) : (
                                 <Download size={14} />
                               )}
-                              <span>Установить</span>
+                              <span>{t("install")}</span>
                             </button>
                           </div>
                         )}
@@ -272,21 +277,21 @@ export function CliAgentsSettingsSection({
                             <>
                               <label className="ct-setting-row">
                                 <span>
-                                  Модель по умолчанию
+                                  {t("cliDefaultModel")}
                                   <small>
                                     {agent.models.length > 0
-                                      ? `Найдено моделей: ${agent.models.length}`
-                                      : "Список не получен — можно ввести имя вручную"}
+                                      ? t("cliModelsFound", { count: agent.models.length })
+                                      : t("cliModelsManualHint")}
                                   </small>
                                 </span>
                                 <Select
                                   className="gem-input"
-                                  aria-label={`Модель ${agent.label}`}
+                                  aria-label={t("cliModelAria", { label: agent.label })}
                                   value={savedModel}
                                   disabled={busyKey !== null}
                                   onChange={(value) => void handleSelectModel(agent.id, value)}
                                 >
-                                  <option value="">По умолчанию (CLI)</option>
+                                  <option value="">{t("cliModelDefaultOption")}</option>
                                   {modelOptions.map((m) => (
                                     <option key={m} value={m}>
                                       {m}
@@ -297,7 +302,7 @@ export function CliAgentsSettingsSection({
                               <div className="ct-model-add">
                                 <input
                                   className="gem-input"
-                                  placeholder="Своё имя модели (например, opencode/deepseek-...)"
+                                  placeholder={t("cliModelDraftPlaceholder")}
                                   maxLength={100}
                                   value={draftModel}
                                   onChange={(e) =>
@@ -319,7 +324,7 @@ export function CliAgentsSettingsSection({
                                   disabled={busyKey !== null || !draftModel.trim()}
                                   onClick={() => void handleSelectModel(agent.id, draftModel)}
                                 >
-                                  <span>Задать</span>
+                                  <span>{t("cliSetModel")}</span>
                                 </button>
                               </div>
                             </>
@@ -329,12 +334,12 @@ export function CliAgentsSettingsSection({
                         {agent.supports_multi_account && (
                           <label className="ct-setting-row">
                             <span>
-                              Активный аккаунт
-                              <small>Используется в чате и при проверке списка моделей</small>
+                              {t("cliActiveAccount")}
+                              <small>{t("cliActiveAccountDesc")}</small>
                             </span>
                             <Select
                               className="gem-input"
-                              aria-label={`Активный аккаунт ${agent.label}`}
+                              aria-label={t("cliActiveAccountAria", { label: agent.label })}
                               value={activeValue}
                               disabled={busyKey !== null}
                               onChange={(value) => void handleSelectAccount(agent.id, value)}
@@ -342,7 +347,11 @@ export function CliAgentsSettingsSection({
                               {accounts.map((acc) => (
                                 <option key={acc.id ?? "default"} value={acc.id ?? ""}>
                                   {acc.label}
-                                  {acc.identity ? ` (${acc.identity})` : acc.logged_in ? "" : " — нужен вход"}
+                                  {acc.identity
+                                    ? ` (${acc.identity})`
+                                    : acc.logged_in
+                                      ? ""
+                                      : t("cliNeedLoginSuffix")}
                                 </option>
                               ))}
                             </Select>
@@ -357,11 +366,11 @@ export function CliAgentsSettingsSection({
                             const isRemoveBusy = busyKey === `remove:${key}`;
                             const accState = acc.logged_in
                               ? acc.identity
-                                ? `Подключён · ${acc.identity}`
-                                : "Подключён"
+                                ? t("cliConnectedDotIdentity", { identity: acc.identity })
+                                : t("connected")
                               : agent.id === "opencode"
-                                ? "Бесплатные модели (без входа)"
-                                : "Нужен вход";
+                                ? t("cliFreeModelsNoLogin")
+                                : t("cliNeedLogin");
 
                             return (
                               <div key={key} className="ct-cli-account-row">
@@ -371,7 +380,7 @@ export function CliAgentsSettingsSection({
                                     {acc.active && (
                                       <span className="ct-cli-pill is-active">
                                         <Check size={12} aria-hidden="true" />
-                                        Активен
+                                        {t("cliActiveBadge")}
                                       </span>
                                     )}
                                   </div>
@@ -392,7 +401,7 @@ export function CliAgentsSettingsSection({
                                           void handleSelectAccount(agent.id, acc.id ?? "")
                                         }
                                       >
-                                        <span>Выбрать</span>
+                                        <span>{t("select")}</span>
                                       </button>
                                     )}
                                     <button
@@ -403,7 +412,10 @@ export function CliAgentsSettingsSection({
                                         void run(`login:${key}`, async () => {
                                           await client.loginCliAgent(agent.id, acc.id);
                                           setNotice(
-                                            `Окно входа ${agent.label} (${acc.label}) открыто. После входа нажмите «Проверить».`,
+                                            t("cliLoginOpened", {
+                                              label: agent.label,
+                                              account: acc.label,
+                                            }),
                                           );
                                         })
                                       }
@@ -416,9 +428,9 @@ export function CliAgentsSettingsSection({
                                       <span>
                                         {acc.logged_in
                                           ? agent.id === "opencode"
-                                            ? "Подключить"
-                                            : "Перелогиниться"
-                                          : "Войти"}
+                                            ? t("connect")
+                                            : t("cliRelogin")
+                                          : t("signIn")}
                                       </span>
                                     </button>
                                     {acc.logged_in && (
@@ -431,12 +443,15 @@ export function CliAgentsSettingsSection({
                                             await client.logoutCliAgent(agent.id, acc.id);
                                             if (agent.id === "opencode") {
                                               setNotice(
-                                                `Окно выхода ${agent.label} открыто. После выхода нажмите «Проверить».`,
+                                                t("cliLogoutOpened", { label: agent.label }),
                                               );
                                             } else {
                                               await onRefreshCli();
                                               setNotice(
-                                                `Выход из ${agent.label} (${acc.label}) выполнен.`,
+                                                t("cliLogoutDone", {
+                                                  label: agent.label,
+                                                  account: acc.label,
+                                                }),
                                               );
                                             }
                                           })
@@ -447,15 +462,15 @@ export function CliAgentsSettingsSection({
                                         ) : (
                                           <LogOut size={14} />
                                         )}
-                                        <span>Выйти</span>
+                                        <span>{t("signOut")}</span>
                                       </button>
                                     )}
                                     {!acc.is_default && (
                                       <button
                                         type="button"
                                         className="gem-icon-btn"
-                                        title={`Удалить профиль «${acc.label}»`}
-                                        aria-label={`Удалить профиль ${acc.label}`}
+                                        title={t("cliRemoveAccountTitle", { label: acc.label })}
+                                        aria-label={t("cliRemoveAccountAria", { label: acc.label })}
                                         disabled={busyKey !== null}
                                         onClick={() => void handleRemoveAccount(agent.id, acc)}
                                       >
@@ -477,7 +492,7 @@ export function CliAgentsSettingsSection({
                           <div className="ct-model-add">
                             <input
                               className="gem-input"
-                              placeholder="Название нового профиля (например: Рабочий)"
+                              placeholder={t("cliNewAccountPlaceholder")}
                               maxLength={80}
                               value={labelDraft}
                               onChange={(e) =>
@@ -501,14 +516,11 @@ export function CliAgentsSettingsSection({
                               ) : (
                                 <Plus size={14} />
                               )}
-                              <span>Добавить аккаунт</span>
+                              <span>{t("addAccount")}</span>
                             </button>
                           </div>
                         ) : (
-                          <p className="ct-cli-note">
-                            Antigravity CLI (agy) хранит одну глобальную сессию в системном хранилище
-                            учётных данных. Чтобы сменить аккаунт, нажмите «Выйти» и затем «Войти».
-                          </p>
+                          <p className="ct-cli-note">{t("cliAntigravitySingleSession")}</p>
                         )}
                       </>
                     )}

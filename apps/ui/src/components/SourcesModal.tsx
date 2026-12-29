@@ -20,6 +20,8 @@ import type {
 } from "../api/types";
 import { formatRelativeDay } from "../utils/format";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { ChatGptSyncWidget } from "./ChatGptSyncWidget";
 import { DeepSeekSyncWidget } from "./DeepSeekSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
@@ -27,12 +29,16 @@ import { PerplexitySyncWidget } from "./PerplexitySyncWidget";
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import { Select } from "./Select";
 
-const HEALTH_TEXT: Record<AccountHealthStatus["status"], string> = {
-  ok: "Работает",
-  expired: "Нужно войти заново",
-  captcha: "Нужно пройти проверку",
-  error: "Не удалось проверить",
-};
+function getHealthText(
+  t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>,
+): Record<AccountHealthStatus["status"], string> {
+  return {
+    ok: t("sourcesHealthOk"),
+    expired: t("sourcesHealthExpired"),
+    captcha: t("sourcesHealthCaptcha"),
+    error: t("sourcesHealthError"),
+  };
+}
 
 interface SourcesModalProps {
   client: ApiClient;
@@ -70,6 +76,8 @@ export function SourcesModal({
   onOpenSettings,
   onClose,
 }: SourcesModalProps) {
+  const t = useTranslator(settingsDict);
+  const healthText = getHealthText(t);
   const [checking, setChecking] = useState(false);
   const [savingAuto, setSavingAuto] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,9 +180,7 @@ export function SourcesModal({
     ),
     antigravity: () => (
       <>
-        <p className="ct-source-note">
-          Читает локальную историю Antigravity на этом компьютере и ничего в ней не меняет.
-        </p>
+        <p className="ct-source-note">{t("sourcesAntigravityNote")}</p>
         <div className="gemini-sync-actions">
           <button
             type="button"
@@ -182,7 +188,7 @@ export function SourcesModal({
             disabled={!archiveReady || syncing}
             onClick={() => void syncAntigravity(false)}
           >
-            Обновить
+            {t("refresh")}
           </button>
           <button
             type="button"
@@ -190,7 +196,7 @@ export function SourcesModal({
             disabled={!archiveReady || syncing}
             onClick={() => void syncAntigravity(true)}
           >
-            Загрузить всё заново
+            {t("sourcesReloadAll")}
           </button>
         </div>
       </>
@@ -208,11 +214,11 @@ export function SourcesModal({
         className="modal-panel ct-sources"
         role="dialog"
         aria-modal="true"
-        aria-label="Источники"
+        aria-label={t("sourcesTitle")}
       >
         <div className="modal-header">
-          <h2>Источники</h2>
-          <button type="button" className="gem-icon-btn" onClick={onClose} title="Закрыть">
+          <h2>{t("sourcesTitle")}</h2>
+          <button type="button" className="gem-icon-btn" onClick={onClose} title={t("close")}>
             <X size={18} />
           </button>
         </div>
@@ -220,9 +226,9 @@ export function SourcesModal({
         <div className="settings-body">
           {!archiveReady && (
             <div className="gem-inline-notice ct-flat">
-              <span>Сначала выберите папку, где будет храниться архив.</span>
+              <span>{t("sourcesNeedArchive")}</span>
               <button type="button" className="btn-primary" onClick={onOpenSettings}>
-                Выбрать папку
+                {t("chooseFolder")}
               </button>
             </div>
           )}
@@ -235,7 +241,7 @@ export function SourcesModal({
               onClick={syncing ? onCancelSync : onSyncAll}
             >
               {syncing ? <Square size={14} /> : <RefreshCw size={14} />}
-              <span>{syncing ? "Остановить" : "Обновить всё"}</span>
+              <span>{syncing ? t("stop") : t("sourcesRefreshAll")}</span>
             </button>
             {autoSync && (
               <>
@@ -247,20 +253,20 @@ export function SourcesModal({
                     disabled={savingAuto || !archiveReady}
                     onChange={(e) => void saveAutoSync({ enabled: e.target.checked })}
                   />
-                  <span>Обновлять автоматически</span>
+                  <span>{t("sourcesAutoUpdate")}</span>
                 </label>
                 <Select
                   className="ct-filter"
                   value={autoSync.interval_minutes}
                   disabled={savingAuto || !autoSync.enabled}
-                  aria-label="Как часто обновлять"
+                  aria-label={t("sourcesIntervalAria")}
                   onChange={(value) => void saveAutoSync({ interval_minutes: Number(value) })}
                 >
-                  <option value={5}>каждые 5 минут</option>
-                  <option value={15}>каждые 15 минут</option>
-                  <option value={30}>каждые 30 минут</option>
-                  <option value={60}>каждый час</option>
-                  <option value={180}>каждые 3 часа</option>
+                  <option value={5}>{t("sourcesInterval5m")}</option>
+                  <option value={15}>{t("sourcesInterval15m")}</option>
+                  <option value={30}>{t("sourcesInterval30m")}</option>
+                  <option value={60}>{t("sourcesInterval1h")}</option>
+                  <option value={180}>{t("sourcesInterval3h")}</option>
                 </Select>
               </>
             )}
@@ -268,7 +274,7 @@ export function SourcesModal({
 
           {autoSync?.paused_reason && (
             <div className="error-banner">
-              Автоматическое обновление остановлено: {autoSync.paused_reason}
+              {t("sourcesAutoPaused", { reason: autoSync.paused_reason })}
             </div>
           )}
           {(syncing || progress) && (
@@ -297,7 +303,7 @@ export function SourcesModal({
                     <strong>{getProviderLabel(p.id, snapshot.providers)}</strong>
                     {accounts.length === 0 && (
                       <span className="ct-source-state">
-                        {panel ? "Не подключён" : "Скоро"}
+                        {panel ? t("notConnected") : t("comingSoon")}
                       </span>
                     )}
                     {accounts.length === 0 && p.supports_webview_login && !isOpen && (
@@ -307,7 +313,7 @@ export function SourcesModal({
                         onClick={() => void signIn(p.id)}
                       >
                         <LogIn size={14} />
-                        <span>Войти</span>
+                        <span>{t("signIn")}</span>
                       </button>
                     )}
                     {panel && (
@@ -315,7 +321,7 @@ export function SourcesModal({
                         type="button"
                         className="gem-icon-btn-xs ct-source-toggle"
                         aria-expanded={isOpen}
-                        title={isOpen ? "Свернуть" : "Аккаунты, импорт и другие действия"}
+                        title={isOpen ? t("sourcesCollapse") : t("sourcesExpandHint")}
                         onClick={() => setExpanded(isOpen ? null : p.id)}
                       >
                         <ChevronDown size={16} />
@@ -340,8 +346,10 @@ export function SourcesModal({
                           ) : (
                             <AlertTriangle size={13} />
                           )}
-                          {state ? HEALTH_TEXT[state.status] : "Подключён"}
-                          {ok && acc.updated_at && `, вход ${formatRelativeDay(acc.updated_at)}`}
+                          {state ? healthText[state.status] : t("connected")}
+                          {ok &&
+                            acc.updated_at &&
+                            t("sourcesSignedInAt", { when: formatRelativeDay(acc.updated_at) })}
                         </span>
                         {state?.needs_reauth && (
                           <button
@@ -350,7 +358,7 @@ export function SourcesModal({
                             onClick={() => void signIn(p.id, acc.id)}
                           >
                             <LogIn size={14} />
-                            <span>Войти</span>
+                            <span>{t("signIn")}</span>
                           </button>
                         )}
                       </div>
@@ -369,7 +377,7 @@ export function SourcesModal({
             disabled={checking}
             onClick={() => void checkHealth()}
           >
-            {checking ? "Проверяю входы…" : "Проверить входы ещё раз"}
+            {checking ? t("sourcesCheckingAuth") : t("sourcesRecheckAuth")}
           </button>
         </div>
       </div>

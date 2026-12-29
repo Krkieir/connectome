@@ -1,4 +1,8 @@
 import type { AttachmentRef } from "../api/types";
+import { createTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+
+const tCore = createTranslator(coreDict);
 
 export interface ElicitationItem {
   label: string;
@@ -85,7 +89,7 @@ function parseStepsBlock(inner: string): StepItem[] {
   const stepRe = /<Step\b([^>]*)>([\s\S]*?)<\/Step>/gi;
   let m: RegExpExecArray | null;
   while ((m = stepRe.exec(inner)) !== null) {
-    const title = readAttr(m[1], "title") ?? `Шаг ${items.length + 1}`;
+    const title = readAttr(m[1], "title") ?? tCore("stepFallback", { n: items.length + 1 });
     const subtitle = readAttr(m[1], "subtitle");
     const bodyMd = m[2].trim();
     items.push({ title, subtitle, bodyMd });
@@ -313,7 +317,7 @@ export function extractElicitations(
       });
     } else if (bm[6] !== undefined) {
       const attrs = bm[5] ?? "";
-      const title = readAttr(attrs, "header_title") ?? "Чек-лист";
+      const title = readAttr(attrs, "header_title") ?? tCore("checklistFallback");
       const templateName = (readAttr(attrs, "templateName") ?? "").toLowerCase();
       const rawInner = restoreAll(bm[6]).trim();
       const jsonMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(rawInner);

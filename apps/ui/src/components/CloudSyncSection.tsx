@@ -19,28 +19,40 @@ import type {
   CloudSyncSnapshot,
   RemoteCloudFolder,
 } from "../api/types";
+import { useI18n, useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { Select } from "./Select";
 import "./cloud-sync.css";
 
-const INTERVAL_OPTIONS: { value: number; label: string }[] = [
-  { value: 0, label: "Только вручную" },
-  { value: 15, label: "Каждые 15 минут" },
-  { value: 30, label: "Каждые 30 минут" },
-  { value: 60, label: "Каждый час" },
-  { value: 180, label: "Каждые 3 часа" },
-  { value: 360, label: "Каждые 6 часов" },
-  { value: 720, label: "Каждые 12 часов" },
-  { value: 1440, label: "Раз в день" },
-];
+function getIntervalOptions(t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>): {
+  value: number;
+  label: string;
+}[] {
+  return [
+    { value: 0, label: t("cloudIntervalManual") },
+    { value: 15, label: t("cloudInterval15m") },
+    { value: 30, label: t("cloudInterval30m") },
+    { value: 60, label: t("cloudInterval1h") },
+    { value: 180, label: t("cloudInterval3h") },
+    { value: 360, label: t("cloudInterval6h") },
+    { value: 720, label: t("cloudInterval12h") },
+    { value: 1440, label: t("cloudInterval1d") },
+  ];
+}
 
-const PHASE_LABELS: Record<string, string> = {
-  listing_local: "Чтение локального архива…",
-  listing_remote: "Чтение папки в облаке…",
-  syncing: "Синхронизация файлов…",
-  folders: "Обновление папок…",
-  done: "Готово",
-  error: "Ошибка синхронизации",
-};
+function getPhaseLabels(t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>): Record<
+  string,
+  string
+> {
+  return {
+    listing_local: t("cloudPhaseListingLocal"),
+    listing_remote: t("cloudPhaseListingRemote"),
+    syncing: t("cloudPhaseSyncing"),
+    folders: t("cloudPhaseFolders"),
+    done: t("cloudPhaseDone"),
+    error: t("cloudPhaseError"),
+  };
+}
 
 export function CloudSyncSection({
   client,
@@ -49,6 +61,10 @@ export function CloudSyncSection({
   client: ApiClient;
   archiveReady: boolean;
 }) {
+  const { intlLocale } = useI18n();
+  const t = useTranslator(settingsDict);
+  const intervalOptions = getIntervalOptions(t);
+  const phaseLabels = getPhaseLabels(t);
   const [snapshot, setSnapshot] = useState<CloudSyncSnapshot | null>(null);
   const [progress, setProgress] = useState<CloudSyncProgress | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("filen");
@@ -126,7 +142,7 @@ export function CloudSyncSection({
       setSnapshot(snap);
       setPassword("");
       setTwoFactor("");
-      setStatus("Вход в Filen выполнен. Выберите папку для архива.");
+      setStatus(t("cloudFilenSignedIn"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -213,7 +229,7 @@ export function CloudSyncSection({
       },
     });
     setBrowsing(false);
-    setStatus(`Выбрана папка «${pathLabel}».`);
+    setStatus(t("cloudFolderPicked", { path: pathLabel }));
   };
 
   const handleSyncNow = async () => {
@@ -243,7 +259,7 @@ export function CloudSyncSection({
   if (!snapshot) {
     return (
       <div className="ct-setting">
-        <p className="ct-cloud-meta">Загрузка настроек облачной синхронизации…</p>
+        <p className="ct-cloud-meta">{t("cloudLoading")}</p>
       </div>
     );
   }
@@ -260,11 +276,8 @@ export function CloudSyncSection({
   return (
     <>
       <section className="ct-setting">
-        <h3>Провайдер облака</h3>
-        <p>
-          Архив синхронизируется по baseline с автоматическим объединением JSON-файлов (аннотации,
-          новые сообщения чатов, проекты, паспорта). Локальный кэш и токены не отправляются.
-        </p>
+        <h3>{t("cloudProviderTitle")}</h3>
+        <p>{t("cloudProviderDesc")}</p>
         <div className="ct-cloud-providers">
           {snapshot.providers.map((p) => (
             <button
@@ -280,7 +293,11 @@ export function CloudSyncSection({
             >
               <span>{p.display_name}</span>
               <span className="ct-cloud-provider-sub">
-                {p.coming_soon ? "Скоро" : p.account ? "Подключено" : "Не подключено"}
+                {p.coming_soon
+                  ? t("comingSoon")
+                  : p.account
+                    ? t("cloudConnected")
+                    : t("cloudNotConnected")}
               </span>
             </button>
           ))}
@@ -289,14 +306,11 @@ export function CloudSyncSection({
 
       {activeProvider?.id === "filen" && !activeProvider.account && (
         <section className="ct-setting">
-          <h3>Вход в Filen</h3>
-          <p>
-            Шифрование выполняется локально (AES-256-GCM, auth v2/v3). Сессия сохраняется только в
-            локальном кэше приложения.
-          </p>
+          <h3>{t("cloudFilenSignInTitle")}</h3>
+          <p>{t("cloudFilenSignInDesc")}</p>
           <form className="ct-cloud-form" onSubmit={(e) => void handleFilenLogin(e)}>
             <label className="ct-cloud-field">
-              <span>Email</span>
+              <span>{t("cloudFilenEmail")}</span>
               <input
                 type="email"
                 value={email}
@@ -306,7 +320,7 @@ export function CloudSyncSection({
               />
             </label>
             <label className="ct-cloud-field">
-              <span>Пароль</span>
+              <span>{t("cloudFilenPassword")}</span>
               <input
                 type="password"
                 value={password}
@@ -316,11 +330,11 @@ export function CloudSyncSection({
               />
             </label>
             <label className="ct-cloud-field">
-              <span>Код 2FA (если включена)</span>
+              <span>{t("cloudFilen2fa")}</span>
               <input
                 type="text"
                 inputMode="numeric"
-                placeholder="Необязательно"
+                placeholder={t("cloudOptional")}
                 value={twoFactor}
                 onChange={(e) => setTwoFactor(e.target.value)}
               />
@@ -328,7 +342,7 @@ export function CloudSyncSection({
             <div className="ct-cloud-actions">
               <button type="submit" className="btn-primary" disabled={busy}>
                 {busy ? <Loader2 size={15} className="spin" /> : <Cloud size={15} />}
-                <span>Войти в Filen</span>
+                <span>{t("cloudFilenSignInBtn")}</span>
               </button>
             </div>
           </form>
@@ -338,7 +352,7 @@ export function CloudSyncSection({
       {activeProvider?.implemented && activeProvider.account && (
         <>
           <section className="ct-setting">
-            <h3>Аккаунт {activeProvider.display_name}</h3>
+            <h3>{t("cloudAccountTitle", { name: activeProvider.display_name })}</h3>
             <div className="ct-cloud-account-row">
               <code>{activeProvider.account}</code>
               <button
@@ -348,15 +362,15 @@ export function CloudSyncSection({
                 onClick={() => void handleSignOut(activeProvider.id)}
               >
                 <LogOut size={15} />
-                <span>Выйти</span>
+                <span>{t("signOut")}</span>
               </button>
             </div>
           </section>
 
           <section className="ct-setting">
-            <h3>Папка в облаке</h3>
+            <h3>{t("cloudFolderTitle")}</h3>
             <div className="path-box">
-              <code>{activeFolder?.path || activeFolder?.id || "Не выбрана"}</code>
+              <code>{activeFolder?.path || activeFolder?.id || t("cloudFolderNotSelected")}</code>
               <button
                 type="button"
                 className="btn-secondary"
@@ -364,7 +378,7 @@ export function CloudSyncSection({
                 onClick={() => void openBrowser(activeProvider)}
               >
                 <Folder size={15} />
-                <span>{activeFolder ? "Сменить" : "Выбрать папку"}</span>
+                <span>{activeFolder ? t("change") : t("chooseFolder")}</span>
               </button>
             </div>
 
@@ -381,7 +395,7 @@ export function CloudSyncSection({
                         onClick={() => void goUp()}
                       >
                         <ArrowLeft size={14} />
-                        <span>Вверх</span>
+                        <span>{t("cloudFolderUp")}</span>
                       </button>
                     )}
                     <button
@@ -391,16 +405,16 @@ export function CloudSyncSection({
                       onClick={() => void pickCurrentFolder()}
                     >
                       <Check size={14} />
-                      <span>Выбрать эту</span>
+                      <span>{t("cloudFolderPickThis")}</span>
                     </button>
                   </div>
                 </div>
 
                 <div className="ct-cloud-folder-list">
                   {loadingFolders ? (
-                    <div className="ct-cloud-meta">Загрузка папок…</div>
+                    <div className="ct-cloud-meta">{t("cloudFolderLoading")}</div>
                   ) : folders.length === 0 ? (
-                    <div className="ct-cloud-meta">Вложенных папок нет</div>
+                    <div className="ct-cloud-meta">{t("cloudFolderEmpty")}</div>
                   ) : (
                     folders.map((f) => (
                       <button
@@ -419,7 +433,7 @@ export function CloudSyncSection({
                 <div className="ct-cloud-new-folder">
                   <input
                     type="text"
-                    placeholder="Новая папка…"
+                    placeholder={t("cloudFolderNewPlaceholder")}
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     onKeyDown={(e) => {
@@ -436,7 +450,7 @@ export function CloudSyncSection({
                     onClick={() => void createFolder()}
                   >
                     <FolderPlus size={14} />
-                    <span>Создать</span>
+                    <span>{t("create")}</span>
                   </button>
                 </div>
               </div>
@@ -444,7 +458,7 @@ export function CloudSyncSection({
           </section>
 
           <section className="ct-setting ct-setting-row">
-            <h3>Направление</h3>
+            <h3>{t("cloudDirection")}</h3>
             <Select
               value={snapshot.config.direction}
               disabled={busy || running}
@@ -455,17 +469,17 @@ export function CloudSyncSection({
                   direction: val as CloudSyncDirection,
                 })
               }
-              aria-label="Направление синхронизации"
+              aria-label={t("cloudDirectionAria")}
             >
-              <option value="both">В обе стороны</option>
-              <option value="up">Только отправка в облако</option>
-              <option value="down">Только загрузка из облака</option>
-              <option value="off">Выключено</option>
+              <option value="both">{t("cloudDirBoth")}</option>
+              <option value="up">{t("cloudDirUp")}</option>
+              <option value="down">{t("cloudDirDown")}</option>
+              <option value="off">{t("disabledNeutral")}</option>
             </Select>
           </section>
 
           <section className="ct-setting ct-setting-row">
-            <h3>Автосинхронизация</h3>
+            <h3>{t("cloudAutoSync")}</h3>
             <Select
               value={snapshot.config.interval_minutes}
               disabled={busy || running}
@@ -476,9 +490,9 @@ export function CloudSyncSection({
                   interval_minutes: Number(val),
                 })
               }
-              aria-label="Интервал автосинхронизации"
+              aria-label={t("cloudAutoSyncAria")}
             >
-              {INTERVAL_OPTIONS.map((o) => (
+              {intervalOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
@@ -487,11 +501,30 @@ export function CloudSyncSection({
           </section>
 
           <section className="ct-setting">
+            <label className="checkbox-inline">
+              <input
+                type="checkbox"
+                checked={snapshot.config.sync_on_change ?? true}
+                disabled={busy || running || snapshot.config.direction === "down" || snapshot.config.direction === "off"}
+                onChange={(e) =>
+                  void saveConfig({
+                    ...snapshot.config,
+                    provider: activeProvider.id,
+                    sync_on_change: e.target.checked,
+                  })
+                }
+              />
+              <span>{t("cloudSyncOnChange")}</span>
+            </label>
+            <p className="ct-cloud-meta">{t("cloudSyncOnChangeDesc")}</p>
+          </section>
+
+          <section className="ct-setting">
             <div className="ct-cloud-actions">
               {running ? (
                 <button type="button" className="btn-secondary" onClick={() => void handleCancel()}>
                   <Square size={14} />
-                  <span>Остановить</span>
+                  <span>{t("stop")}</span>
                 </button>
               ) : (
                 <button
@@ -501,7 +534,7 @@ export function CloudSyncSection({
                   onClick={() => void handleSyncNow()}
                 >
                   <RefreshCw size={15} />
-                  <span>Синхронизировать сейчас</span>
+                  <span>{t("cloudSyncNow")}</span>
                 </button>
               )}
               {snapshot.status.recent_log.length > 0 && (
@@ -510,19 +543,19 @@ export function CloudSyncSection({
                   className="ct-text-btn"
                   onClick={() => setShowLog((v) => !v)}
                 >
-                  {showLog ? "Скрыть журнал" : "Показать журнал"}
+                  {showLog ? t("cloudHideLog") : t("cloudShowLog")}
                 </button>
               )}
             </div>
 
             {!archiveReady && (
-              <p className="ct-cloud-meta">Сначала выберите локальную папку архива во вкладке «Общие».</p>
+              <p className="ct-cloud-meta">{t("cloudNeedArchive")}</p>
             )}
 
             {running && progress && (
               <div className="ct-cloud-progress">
                 <div className="ct-cloud-meta">
-                  {PHASE_LABELS[progress.phase] ?? progress.phase}
+                  {phaseLabels[progress.phase] ?? progress.phase}
                   {progress.total > 0 ? ` (${progress.done}/${progress.total})` : ""}
                 </div>
                 <div className="ct-cloud-progress-bar">
@@ -534,10 +567,14 @@ export function CloudSyncSection({
 
             {!running && snapshot.status.last_sync_ms && (
               <div className="ct-cloud-meta">
-                Последняя синхронизация: {new Date(snapshot.status.last_sync_ms).toLocaleString()}
+                {t("cloudLastSync", {
+                  time: new Date(snapshot.status.last_sync_ms).toLocaleString(intlLocale),
+                })}
                 {lastSummary
                   ? ` — ↑${lastSummary.uploaded} ↓${lastSummary.downloaded} ⇄${lastSummary.merged} !${lastSummary.conflicts} 🗑${lastSummary.deleted}` +
-                    (lastSummary.errors.length > 0 ? ` (ошибок: ${lastSummary.errors.length})` : "")
+                    (lastSummary.errors.length > 0
+                      ? t("cloudLastSyncErrors", { count: lastSummary.errors.length })
+                      : "")
                   : ""}
               </div>
             )}

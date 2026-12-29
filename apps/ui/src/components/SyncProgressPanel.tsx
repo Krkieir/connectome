@@ -10,14 +10,18 @@ import {
   XCircle,
 } from "lucide-react";
 import type { GeminiSyncProgress } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
-const SYNC_STEPS = [
-  { key: "auth", label: "Сессия" },
-  { key: "listing", label: "Список" },
-  { key: "syncing", label: "Чаты" },
-  { key: "myactivity", label: "MyActivity" },
-  { key: "indexing", label: "Индекс" },
-] as const;
+function getSyncSteps(t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>) {
+  return [
+    { key: "auth", label: t("syncStepAuth") },
+    { key: "listing", label: t("syncStepListing") },
+    { key: "syncing", label: t("syncStepSyncing") },
+    { key: "myactivity", label: t("syncStepMyActivity") },
+    { key: "indexing", label: t("syncStepIndexing") },
+  ] as const;
+}
 
 function stepOrder(phase: string): number {
   switch (phase) {
@@ -38,27 +42,30 @@ function stepOrder(phase: string): number {
   }
 }
 
-function phaseTitle(progress: GeminiSyncProgress | null): string {
-  if (!progress) return "Запуск синхронизации...";
+function phaseTitle(
+  progress: GeminiSyncProgress | null,
+  t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>,
+): string {
+  if (!progress) return t("syncPhaseStart");
   switch (progress.phase) {
     case "auth":
-      return "Проверка сессии Google Gemini...";
+      return t("syncPhaseAuth");
     case "listing":
       return progress.current > 0
-        ? `Сбор списка чатов (найдено ${progress.current})`
-        : "Получение списка чатов...";
+        ? t("syncPhaseListingCount", { count: progress.current })
+        : t("syncPhaseListing");
     case "syncing":
-      return "Загрузка чатов и медиа";
+      return t("syncPhaseSyncing");
     case "myactivity":
-      return "Глубокая история MyActivity";
+      return t("syncPhaseMyActivity");
     case "indexing":
-      return "Обновление поискового индекса и графа...";
+      return t("syncPhaseIndexing");
     case "done":
-      return "Синхронизация завершена";
+      return t("syncPhaseDone");
     case "cancelled":
-      return "Синхронизация отменена";
+      return t("syncPhaseCancelled");
     case "error":
-      return "Ошибка синхронизации";
+      return t("syncPhaseError");
     default:
       return progress.phase;
   }
@@ -177,6 +184,8 @@ export function SyncProgressPanel({
   onDismiss?: () => void;
   onOpenSettings?: () => void;
 }) {
+  const t = useTranslator(settingsDict);
+  const syncSteps = getSyncSteps(t);
   const [now, setNow] = useState<number>(() => Date.now());
   const [, setTick] = useState(0);
 
@@ -262,7 +271,7 @@ export function SyncProgressPanel({
           ) : (
             <Loader2 size={15} className="spin sync-icon-active" />
           )}
-          <span className="sync-progress-title">{phaseTitle(progress)}</span>
+          <span className="sync-progress-title">{phaseTitle(progress, t)}</span>
           {progress?.provider && (
             <span className="sync-stat-badge" style={{ textTransform: "capitalize" }}>
               {progress.provider}
@@ -277,7 +286,7 @@ export function SyncProgressPanel({
 
         <div className="sync-progress-actions">
           {startedAt !== null && (
-            <span className="sync-progress-time" title="Прошедшее время и оценка остатка">
+            <span className="sync-progress-time" title={t("syncTimeTitle")}>
               <Clock size={12} />
               <span>{formatDuration(elapsedSec)}</span>
               {etaSec !== null && <span>· ~{formatDuration(etaSec)}</span>}
@@ -288,7 +297,7 @@ export function SyncProgressPanel({
               type="button"
               className="gem-icon-btn-xs"
               onClick={onCancel}
-              title="Отменить синхронизацию"
+              title={t("syncCancelTitle")}
             >
               <Square size={13} />
             </button>
@@ -298,7 +307,7 @@ export function SyncProgressPanel({
               type="button"
               className="gem-icon-btn-xs"
               onClick={onDismiss}
-              title="Скрыть"
+              title={t("hide")}
             >
               <X size={14} />
             </button>
@@ -307,8 +316,8 @@ export function SyncProgressPanel({
       </div>
 
       {!compact && (
-        <div className="sync-steps-bar" aria-label="Этапы синхронизации">
-          {SYNC_STEPS.map((step, idx) => {
+        <div className="sync-steps-bar" aria-label={t("syncStepsAria")}>
+          {syncSteps.map((step, idx) => {
             const state =
               phase === "error" && activeStep === idx
                 ? "error"
@@ -338,7 +347,7 @@ export function SyncProgressPanel({
 
       <div className="sync-stats-row">
         {progress?.account_label && (
-          <span className="sync-stat-badge" title="Текущий аккаунт">
+          <span className="sync-stat-badge" title={t("syncCurrentAccountTitle")}>
             {progress.account_label}
             {progress.account_index && progress.accounts_total
               ? ` (${progress.account_index}/${progress.accounts_total})`
@@ -346,27 +355,27 @@ export function SyncProgressPanel({
           </span>
         )}
         <span className="sync-stat-badge ok">
-          Новых: +{progress?.imported ?? 0}
+          {t("syncStatNew", { count: progress?.imported ?? 0 })}
         </span>
         {(progress?.updated ?? 0) > 0 && (
           <span className="sync-stat-badge ok">
-            Обновлено: {progress?.updated ?? 0}
+            {t("syncStatUpdated", { count: progress?.updated ?? 0 })}
           </span>
         )}
         {(progress?.unchanged ?? 0) > 0 && (
           <span className="sync-stat-badge">
-            Без изменений: {progress?.unchanged ?? 0}
+            {t("syncStatUnchanged", { count: progress?.unchanged ?? 0 })}
           </span>
         )}
-        <span className="sync-stat-badge media" title="Скачано изображений и вложений в полном размере">
+        <span className="sync-stat-badge media" title={t("syncStatImagesTitle")}>
           <ImageDown size={11} />
-          <span>Картинки: {progress?.media_downloaded ?? 0}</span>
+          <span>{t("syncStatImages", { count: progress?.media_downloaded ?? 0 })}</span>
         </span>
         <span className="sync-stat-badge">
-          Пропущено: {progress?.skipped ?? 0}
+          {t("syncStatSkipped", { count: progress?.skipped ?? 0 })}
         </span>
         <span className={`sync-stat-badge ${(progress?.errors ?? 0) > 0 ? "err" : ""}`}>
-          Ошибок: {progress?.errors ?? 0}
+          {t("syncStatErrors", { count: progress?.errors ?? 0 })}
         </span>
         {progress?.chat_title && (
           <span className="sync-current-chat" title={progress.chat_title}>
@@ -386,7 +395,7 @@ export function SyncProgressPanel({
                 style={{ marginLeft: 8, padding: "3px 10px", fontSize: 12 }}
                 onClick={onOpenSettings}
               >
-                Открыть аккаунты
+                {t("syncOpenAccounts")}
               </button>
             )}
         </div>

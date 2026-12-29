@@ -1,6 +1,8 @@
 import { Compass, Flame, History, Moon, Network, Scale, Zap } from "lucide-react";
 import type { ArchiveStats } from "../../api/types";
 import { getProviderColor, getProviderLabel } from "../../utils/providers";
+import { useTranslator } from "../../i18n";
+import { statsDict } from "../../i18n/locales/stats";
 import {
   type CostMode,
   formatCompact,
@@ -23,6 +25,7 @@ export function StatsInsights({
   fmtMoney,
   onSelectChat,
 }: StatsInsightsProps) {
+  const t = useTranslator(statsDict);
   const whatIf = stats.what_if_costs ?? [];
   const maxWhatIf = Math.max(
     1e-9,
@@ -49,21 +52,21 @@ export function StatsInsights({
       {/* 1. What-If Model Calculator & Model Battle */}
       <div className="gem-stats-section-title">
         <Scale size={16} />
-        <h3>Баттл моделей и «что если бы…»</h3>
+        <h3>{t("insightsSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Сколько бы стоил архив на других моделях</h4>
+            <h4>{t("whatIfTitle")}</h4>
             {exact && exact.chats_with_exact_tokens > 0 && (
               <span className="gem-stats-muted">
-                точн. usage: {exact.chats_with_exact_tokens} чат.
+                {t("whatIfExactUsage", { count: exact.chats_with_exact_tokens })}
               </span>
             )}
           </div>
           {whatIf.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-hbar-list compact">
               {whatIf.slice(0, 10).map((w) => {
@@ -74,7 +77,7 @@ export function StatsInsights({
                     <div className="gem-hbar-meta">
                       <span
                         className="gem-hbar-name"
-                        title={`$${w.input_per_1m} in / $${w.output_per_1m} out per 1M`}
+                        title={t("whatIfRateTitle", { inPrice: w.input_per_1m, outPrice: w.output_per_1m })}
                       >
                         <span
                           className="gem-legend-dot"
@@ -102,11 +105,11 @@ export function StatsInsights({
 
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Баттл моделей</h4>
-            <span className="gem-stats-muted">код/1K · think · переген. · $/чат</span>
+            <h4>{t("modelBattleTitle")}</h4>
+            <span className="gem-stats-muted">{t("modelBattleSub")}</span>
           </div>
           {battle.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <div className="gem-stats-top-list">
               {battle.slice(0, 8).map((b) => (
@@ -115,11 +118,18 @@ export function StatsInsights({
                     className="gem-legend-dot"
                     style={{ backgroundColor: getProviderColor(b.provider) }}
                   />
-                  <span className="gem-top-title" title={`${b.model} (${b.chats} чат., ср. ответ ${Math.round(b.avg_reply_chars)} симв.)`}>
+                  <span
+                    className="gem-top-title"
+                    title={t("modelBattleTitleTip", {
+                      model: b.model,
+                      chats: b.chats,
+                      avg: Math.round(b.avg_reply_chars),
+                    })}
+                  >
                     {b.model}
                   </span>
                   <span className="gem-top-metric">
-                    {Math.round(b.code_density)}к · {Math.round(b.thinking_share_pct)}%t · {Math.round(b.regen_ratio * 100)}%r · {fmtMoney(b.avg_cost_cached_usd)}
+                    {Math.round(b.code_density)}{t("modelBattleCodeSuffix")} · {Math.round(b.thinking_share_pct)}%t · {Math.round(b.regen_ratio * 100)}%r · {fmtMoney(b.avg_cost_cached_usd)}
                   </span>
                 </div>
               ))}
@@ -131,43 +141,43 @@ export function StatsInsights({
       {/* 2. Style, Night Owl, Pace & Keywords */}
       <div className="gem-stats-section-title">
         <Moon size={16} />
-        <h3>Стиль переписки, ритм и любимые темы</h3>
+        <h3>{t("styleSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Стиль и темп диалога</h4>
+            <h4>{t("stylePaceTitle")}</h4>
             <span className="gem-stats-muted">
               {rhythm?.peak_hour != null
-                ? `пик ${String(rhythm.peak_hour).padStart(2, "0")}:00`
+                ? `${t("peakPrefix")} ${String(rhythm.peak_hour).padStart(2, "0")}:00`
                 : ""}
             </span>
           </div>
           {style && (
             <div className="gem-stats-graph-summary">
               <div className="gem-graph-pill">
-                <span>Вежливость</span>
+                <span>{t("polite")}</span>
                 <strong>{formatNum(style.polite_messages)} ({pct100(style.polite_messages)})</strong>
               </div>
               <div className="gem-graph-pill">
-                <span>Ошибки / фиксы</span>
+                <span>{t("errorFix")}</span>
                 <strong>{formatNum(style.error_fix_messages)} ({pct100(style.error_fix_messages)})</strong>
               </div>
               <div className="gem-graph-pill">
-                <span>«Почему / зачем»</span>
+                <span>{t("whyQuestions")}</span>
                 <strong>{formatNum(style.why_messages)} ({pct100(style.why_messages)})</strong>
               </div>
               <div className="gem-graph-pill">
-                <span>«Короче / проще»</span>
+                <span>{t("brevity")}</span>
                 <strong>{formatNum(style.brevity_messages)} ({pct100(style.brevity_messages)})</strong>
               </div>
               <div className="gem-graph-pill">
-                <span>Капс</span>
+                <span>{t("caps")}</span>
                 <strong>{formatNum(style.shout_caps_messages)}</strong>
               </div>
               <div className="gem-graph-pill">
-                <span>LaTeX / таблицы</span>
+                <span>{t("latexTables")}</span>
                 <strong>{formatNum(style.latex_messages)} / {formatNum(style.table_messages)}</strong>
               </div>
             </div>
@@ -175,14 +185,14 @@ export function StatsInsights({
 
           {rhythm && (
             <>
-              <div className="gem-stats-subhead">Режим дня и недели</div>
+              <div className="gem-stats-subhead">{t("dayWeekSchedule")}</div>
               <div className="gem-stats-graph-summary">
                 <div className="gem-graph-pill">
-                  <span>Ночь (00–05)</span>
+                  <span>{t("nightHours")}</span>
                   <strong>{Math.round(rhythm.night_share_pct)}%</strong>
                 </div>
                 <div className="gem-graph-pill">
-                  <span>Выходные</span>
+                  <span>{t("weekends")}</span>
                   <strong>{Math.round(rhythm.weekend_share_pct)}%</strong>
                 </div>
               </div>
@@ -193,15 +203,15 @@ export function StatsInsights({
             <>
               <div className="gem-stats-subhead">
                 <Zap size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-                Темп (паузы: мед. {formatDuration(pace.median_gap_secs)})
+                {t("paceSub", { median: formatDuration(pace.median_gap_secs) })}
               </div>
               <div className="gem-stats-graph-summary">
                 <div className="gem-graph-pill">
-                  <span>Блиц (&lt;1м)</span>
+                  <span>{t("blitzGaps")}</span>
                   <strong>{formatNum(pace.blitz_gaps)}</strong>
                 </div>
                 <div className="gem-graph-pill">
-                  <span>Вдумчиво (&gt;15м)</span>
+                  <span>{t("deepGaps")}</span>
                   <strong>{formatNum(pace.deep_gaps)}</strong>
                 </div>
               </div>
@@ -211,11 +221,11 @@ export function StatsInsights({
 
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Облако любимых слов и тренды</h4>
-            <span className="gem-stats-muted">↑ растёт · ↓ затихает</span>
+            <h4>{t("keywordsTitle")}</h4>
+            <span className="gem-stats-muted">{t("keywordsSub")}</span>
           </div>
           {keywords.length === 0 ? (
-            <div className="gem-stats-empty">Недостаточно текста</div>
+            <div className="gem-stats-empty">{t("notEnoughText")}</div>
           ) : (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {keywords.slice(0, 32).map((kw, idx) => {
@@ -226,7 +236,7 @@ export function StatsInsights({
                     key={kw.word}
                     className="gem-top-badge"
                     style={{ fontSize: size }}
-                    title={`${kw.count} раз в ${kw.chats} чат. (${kw.trend})`}
+                    title={t("keywordTip", { count: kw.count, chats: kw.chats, trend: kw.trend })}
                   >
                     {kw.word}
                     {arrow}
@@ -240,12 +250,12 @@ export function StatsInsights({
             <>
               <div className="gem-stats-subhead">
                 <Flame size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-                Пиковые недели («запои»)
+                {t("burstWeeksTitle")}
               </div>
               <div className="gem-stats-inline-legend">
                 {pace.top_burst_weeks.map((bw) => (
                   <span key={bw.week} className="gem-top-badge">
-                    {bw.week}: {bw.messages} сообщ.
+                    {t("burstWeekItem", { week: bw.week, messages: bw.messages })}
                   </span>
                 ))}
               </div>
@@ -259,7 +269,7 @@ export function StatsInsights({
         <>
           <div className="gem-stats-section-title">
             <History size={16} />
-            <h3>Археология архива и оптимизация</h3>
+            <h3>{t("archaeologyTitle")}</h3>
           </div>
 
           <div className="gem-stats-grid-2">
@@ -268,7 +278,7 @@ export function StatsInsights({
                 {onThisDay.length > 0 && (
                   <>
                     <div className="gem-stats-card-head">
-                      <h4>В этот день год назад</h4>
+                      <h4>{t("onThisDayTitle")}</h4>
                     </div>
                     <div className="gem-stats-hubs">
                       {onThisDay.slice(0, 4).map((c) => (
@@ -283,13 +293,13 @@ export function StatsInsights({
                 )}
                 {forgotten.length > 0 && (
                   <>
-                    <div className="gem-stats-subhead">Забытые жемчужины (&gt;120 дн. назад)</div>
+                    <div className="gem-stats-subhead">{t("forgottenGemsTitle")}</div>
                     <div className="gem-stats-hubs">
                       {forgotten.slice(0, 5).map((c) => (
                         <button key={c.chat_id} type="button" className="gem-hub-row" onClick={() => onSelectChat(c.chat_id)}>
                           <span className="gem-legend-dot" style={{ backgroundColor: getProviderColor(c.provider) }} />
                           <span className="gem-top-title">{c.custom_title || c.title}</span>
-                          <span className="gem-top-metric">{c.message_count} сообщ.</span>
+                          <span className="gem-top-metric">{c.message_count} {t("messagesShort")}</span>
                         </button>
                       ))}
                     </div>
@@ -303,8 +313,8 @@ export function StatsInsights({
                 {heavy.length > 0 && (
                   <>
                     <div className="gem-stats-card-head">
-                      <h4>Самые «жирные» по контексту</h4>
-                      <span className="gem-stats-muted">можно разбить</span>
+                      <h4>{t("heavyContextTitle")}</h4>
+                      <span className="gem-stats-muted">{t("canSplit")}</span>
                     </div>
                     <div className="gem-stats-hubs">
                       {heavy.slice(0, 4).map((c) => {
@@ -320,7 +330,12 @@ export function StatsInsights({
                           <button key={c.chat_id} type="button" className="gem-hub-row" onClick={() => onSelectChat(c.chat_id)}>
                             <span className="gem-legend-dot" style={{ backgroundColor: getProviderColor(c.provider) }} />
                             <span className="gem-top-title">{c.custom_title || c.title}</span>
-                            <span className="gem-top-metric">{overheadPct}% контекст · {fmtMoney(c.cost_context_usd ?? 0)}</span>
+                            <span className="gem-top-metric">
+                              {t("heavyContextMetric", {
+                                pct: overheadPct,
+                                cost: fmtMoney(c.cost_context_usd ?? 0),
+                              })}
+                            </span>
                           </button>
                         );
                       })}
@@ -329,13 +344,13 @@ export function StatsInsights({
                 )}
                 {reentry.length > 0 && (
                   <>
-                    <div className="gem-stats-subhead">Возвращался спустя недели</div>
+                    <div className="gem-stats-subhead">{t("reentryTitle")}</div>
                     <div className="gem-stats-hubs">
                       {reentry.slice(0, 4).map((c) => (
                         <button key={c.chat_id} type="button" className="gem-hub-row" onClick={() => onSelectChat(c.chat_id)}>
                           <span className="gem-legend-dot" style={{ backgroundColor: getProviderColor(c.provider) }} />
                           <span className="gem-top-title">{c.custom_title || c.title}</span>
-                          <span className="gem-top-metric">пауза {Math.round(c.max_gap_days)} дн.</span>
+                          <span className="gem-top-metric">{t("reentryPause", { days: Math.round(c.max_gap_days) })}</span>
                         </button>
                       ))}
                     </div>
@@ -345,14 +360,14 @@ export function StatsInsights({
                   <>
                     <div className="gem-stats-subhead">
                       <Compass size={12} style={{ verticalAlign: "text-bottom", marginRight: 4 }} />
-                      Самые плотные (код / LaTeX / таблицы)
+                      {t("denseChatsTitle")}
                     </div>
                     <div className="gem-stats-hubs">
                       {dense.slice(0, 3).map((c) => (
                         <button key={c.chat_id} type="button" className="gem-hub-row" onClick={() => onSelectChat(c.chat_id)}>
                           <span className="gem-legend-dot" style={{ backgroundColor: getProviderColor(c.provider) }} />
                           <span className="gem-top-title">{c.custom_title || c.title}</span>
-                          <span className="gem-top-metric">{formatCompact(c.total_chars)} симв.</span>
+                          <span className="gem-top-metric">{formatCompact(c.total_chars)} {t("charsShort")}</span>
                         </button>
                       ))}
                     </div>
@@ -370,31 +385,36 @@ export function StatsInsights({
           <div className="gem-stats-card-head">
             <h4>
               <Network size={15} style={{ verticalAlign: "text-bottom", marginRight: 6 }} />
-              Магия графа: мосты, острова и кросс-провайдерные связки
+              {t("graphMagicTitle")}
             </h4>
           </div>
           <div className="gem-stats-graph-summary">
             <div className="gem-graph-pill">
-              <span>Компонент / островов</span>
-              <strong>{formatNum(gi.connected_components)} ({formatNum(gi.isolated_clusters)} малых)</strong>
+              <span>{t("componentsIslands")}</span>
+              <strong>
+                {t("clustersSmall", {
+                  total: formatNum(gi.connected_components),
+                  small: formatNum(gi.isolated_clusters),
+                })}
+              </strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Крупнейший кластер</span>
-              <strong>{formatNum(gi.largest_component_size)} чат.</strong>
+              <span>{t("largestCluster")}</span>
+              <strong>{formatNum(gi.largest_component_size)} {t("chatsShort")}</strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Кросс-провайдерных связей</span>
+              <span>{t("crossProviderEdges")}</span>
               <strong>{formatNum(gi.cross_provider_edges)}</strong>
             </div>
             <div className="gem-graph-pill">
-              <span>Чатов-мостов</span>
+              <span>{t("bridgeChats")}</span>
               <strong>{formatNum(gi.top_bridge_chats.length)}</strong>
             </div>
           </div>
 
           {gi.provider_pairs.length > 0 && (
             <>
-              <div className="gem-stats-subhead">Связки между провайдерами</div>
+              <div className="gem-stats-subhead">{t("providerLinksTitle")}</div>
               <div className="gem-stats-inline-legend">
                 {gi.provider_pairs.slice(0, 8).map((pp) => (
                   <span key={`${pp.provider_a}:${pp.provider_b}`} className="gem-top-badge">
@@ -407,13 +427,13 @@ export function StatsInsights({
 
           {gi.top_bridge_chats.length > 0 && (
             <>
-              <div className="gem-stats-subhead">Топ чатов-мостов</div>
+              <div className="gem-stats-subhead">{t("topBridgeChatsTitle")}</div>
               <div className="gem-stats-hubs">
                 {gi.top_bridge_chats.slice(0, 5).map((b) => (
                   <button key={b.chat_id} type="button" className="gem-hub-row" onClick={() => onSelectChat(b.chat_id)}>
                     <span className="gem-legend-dot" style={{ backgroundColor: getProviderColor(b.provider) }} />
                     <span className="gem-top-title">{b.custom_title || b.title}</span>
-                    <span className="gem-top-metric">{b.degree} связей</span>
+                    <span className="gem-top-metric">{b.degree} {t("linksSuffix")}</span>
                   </button>
                 ))}
               </div>

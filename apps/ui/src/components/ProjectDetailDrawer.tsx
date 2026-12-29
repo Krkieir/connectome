@@ -17,6 +17,8 @@ import type {
   ProjectSummary,
 } from "../api/types";
 import { PROJECT_KIND_LABELS, PROJECT_STATUS_LABELS } from "./ProjectCard";
+import { useI18n, useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 import { getProviderLabel } from "../utils/providers";
 import { ProjectPicker } from "./ProjectPicker";
 import { Select } from "./Select";
@@ -38,6 +40,8 @@ export function ProjectDetailDrawer({
   onOpenChat,
   onChanged,
 }: ProjectDetailDrawerProps) {
+  const t = useTranslator(projectsDict);
+  const { intlLocale, plural } = useI18n();
   const [project, setProject] = useState<ProjectSummary | null>(null);
   const [chats, setChats] = useState<ProjectChatItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -109,7 +113,7 @@ export function ProjectDetailDrawer({
         anchors,
         is_manual: true,
       });
-      setStatusMsg("Проект сохранён.");
+      setStatusMsg(t("drawerSaved"));
       await loadDetail();
       onChanged();
     } catch (err) {
@@ -169,13 +173,16 @@ export function ProjectDetailDrawer({
   };
 
   return (
-    <aside className="proj-drawer" aria-label="Настройки проекта">
+    <aside className="proj-drawer" aria-label={t("drawerAria")}>
       <div className="proj-drawer-head">
         <div className="proj-drawer-title-wrap">
           <span className={`proj-status-dot status-${status}`} />
-          <strong>Проект</strong>
+          <strong>{t("drawerTitle")}</strong>
           {project && (
-            <span className="badge">{project.chat_count} чатов</span>
+            <span className="badge">
+              {project.chat_count}{" "}
+              {plural(project.chat_count, ["чат", "чата", "чатов"], ["chat", "chats"])}
+            </span>
           )}
         </div>
         <div style={{ display: "flex", gap: 4 }}>
@@ -185,17 +192,17 @@ export function ProjectDetailDrawer({
               className="ct-danger-btn"
               onClick={() => void handleDelete()}
               onBlur={() => setDeleteArmed(false)}
-              title="Чаты останутся в архиве"
+              title={t("drawerDeleteArmedTitle")}
               autoFocus
             >
-              Удалить проект?
+              {t("drawerDeleteConfirm")}
             </button>
           ) : (
             <button
               type="button"
               className="gem-icon-btn-xs"
               onClick={() => setDeleteArmed(true)}
-              title="Удалить проект (чаты останутся в архиве)"
+              title={t("drawerDeleteTitle")}
             >
               <Trash2 size={14} />
             </button>
@@ -204,7 +211,7 @@ export function ProjectDetailDrawer({
             type="button"
             className="gem-icon-btn-xs"
             onClick={onClose}
-            title="Закрыть панель проекта"
+            title={t("drawerCloseTitle")}
           >
             <X size={16} />
           </button>
@@ -213,7 +220,7 @@ export function ProjectDetailDrawer({
 
       {loading && !project ? (
         <div className="proj-drawer-loading">
-          <Loader2 size={16} className="spin" /> Загрузка…
+          <Loader2 size={16} className="spin" /> {t("drawerLoading")}
         </div>
       ) : (
         <div className="proj-drawer-body">
@@ -221,7 +228,7 @@ export function ProjectDetailDrawer({
           {statusMsg && <div className="status-banner">{statusMsg}</div>}
 
           <label className="proj-field">
-            <span className="proj-field-label">Название</span>
+            <span className="proj-field-label">{t("drawerName")}</span>
             <input
               type="text"
               className="gem-input"
@@ -232,7 +239,7 @@ export function ProjectDetailDrawer({
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <label className="proj-field">
-              <span className="proj-field-label">Тип</span>
+              <span className="proj-field-label">{t("drawerKind")}</span>
               <Select
                 className="gem-chip-select"
                 value={kind}
@@ -247,7 +254,7 @@ export function ProjectDetailDrawer({
             </label>
 
             <label className="proj-field">
-              <span className="proj-field-label">Статус</span>
+              <span className="proj-field-label">{t("drawerStatus")}</span>
               <Select
                 className="gem-chip-select"
                 value={status}
@@ -263,21 +270,19 @@ export function ProjectDetailDrawer({
           </div>
 
           <label className="proj-field">
-            <span className="proj-field-label">Описание</span>
+            <span className="proj-field-label">{t("drawerSummary")}</span>
             <textarea
               className="proj-textarea"
               rows={4}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Суть проекта, стек, ключевые подзадачи..."
+              placeholder={t("drawerSummaryPlaceholder")}
             />
-            <span className="proj-field-hint">
-              По описанию и ключевым словам сюда попадают новые чаты.
-            </span>
+            <span className="proj-field-hint">{t("drawerSummaryHint")}</span>
           </label>
 
           <div className="proj-field">
-            <span className="proj-field-label">Ключевые слова</span>
+            <span className="proj-field-label">{t("drawerAnchors")}</span>
             <div className="proj-anchors-list">
               {anchors.map((a) => (
                 <span key={a} className="proj-anchor-chip editable">
@@ -286,7 +291,7 @@ export function ProjectDetailDrawer({
                     type="button"
                     className="gem-icon-btn-xs"
                     onClick={() => handleRemoveAnchor(a)}
-                    title="Удалить"
+                    title={t("drawerRemoveAnchorTitle")}
                   >
                     <X size={11} />
                   </button>
@@ -297,7 +302,7 @@ export function ProjectDetailDrawer({
               <input
                 type="text"
                 className="gem-input"
-                placeholder="Технология, место, имя файла…"
+                placeholder={t("drawerAnchorPlaceholder")}
                 value={newAnchor}
                 onChange={(e) => setNewAnchor(e.target.value)}
                 onKeyDown={(e) => {
@@ -326,7 +331,7 @@ export function ProjectDetailDrawer({
               disabled={saving || !name.trim()}
             >
               {saving ? <Loader2 size={14} className="spin" /> : <Check size={14} />}
-              <span>Сохранить</span>
+              <span>{t("drawerSave")}</span>
             </button>
 
             {mergeCandidates.length > 0 && (
@@ -341,16 +346,14 @@ export function ProjectDetailDrawer({
                 }}
               >
                 <GitMerge size={14} />
-                <span>Объединить с другим проектом</span>
+                <span>{t("drawerMergeBtn")}</span>
               </button>
             )}
           </div>
 
           {mergeOpen && mergeCandidates.length > 0 && (
             <div className="proj-merge-box">
-              <div className="proj-field-hint">
-                Все чаты и ключевые слова перейдут в выбранный проект, а текущий будет удалён.
-              </div>
+              <div className="proj-field-hint">{t("drawerMergeHint")}</div>
               <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                 <Select
                   className="gem-chip-select"
@@ -370,7 +373,7 @@ export function ProjectDetailDrawer({
                   disabled={!mergeTargetId || merging}
                   onClick={() => void handleMerge()}
                 >
-                  {merging ? <Loader2 size={14} className="spin" /> : "Слить"}
+                  {merging ? <Loader2 size={14} className="spin" /> : t("drawerMergeAction")}
                 </button>
               </div>
             </div>
@@ -378,10 +381,10 @@ export function ProjectDetailDrawer({
 
           <div className="proj-chats-section">
             <div className="proj-field-label">
-              Хронология чатов ({chats.length})
+              {t("drawerChatsHeading", { count: chats.length })}
             </div>
             {chats.length === 0 ? (
-              <div className="proj-field-hint">В этом проекте пока нет чатов.</div>
+              <div className="proj-field-hint">{t("drawerChatsEmpty")}</div>
             ) : (
               <div className="proj-chats-list">
                 {chats.map((c) => (
@@ -396,7 +399,7 @@ export function ProjectDetailDrawer({
                       </button>
                       <div className="proj-chat-row-badges">
                         {c.is_manual && (
-                          <span className="proj-pin-badge" title="Закреплён вручную">
+                          <span className="proj-pin-badge" title={t("drawerPinnedTitle")}>
                             <Pin size={11} />
                           </span>
                         )}
@@ -404,17 +407,22 @@ export function ProjectDetailDrawer({
                           type="button"
                           className="gem-icon-btn-xs"
                           onClick={() => void handleUnpinChat(c.chat_id)}
-                          title="Открепить от проекта"
+                          title={t("drawerUnpinTitle")}
                         >
                           <Unlink size={12} />
                         </button>
                       </div>
                     </div>
                     <div className="proj-chat-row-meta">
-                      <span>{new Date(c.created_at).toLocaleDateString("ru-RU")}</span>
+                      <span>{new Date(c.created_at).toLocaleDateString(intlLocale)}</span>
                       <span>· {getProviderLabel(c.provider)}</span>
-                      <span>· {c.source === "manual" ? "добавлен вами" : "добавлен AI"}</span>
-                      {c.role === "facet" && <span>· дополнительный</span>}
+                      <span>
+                        ·{" "}
+                        {c.source === "manual"
+                          ? t("drawerSourceManual")
+                          : t("drawerSourceAi")}
+                      </span>
+                      {c.role === "facet" && <span>· {t("drawerRoleFacet")}</span>}
                     </div>
                     {c.context_note && (
                       <div className="proj-chat-intent" style={{ fontStyle: "italic", opacity: 0.85 }}>
@@ -429,7 +437,7 @@ export function ProjectDetailDrawer({
                         currentProjectId={projectId}
                         projects={allProjects}
                         compact
-                        label="Перенести"
+                        label={t("pickerMoveShort")}
                         onAssigned={() => {
                           void loadDetail();
                           onChanged();

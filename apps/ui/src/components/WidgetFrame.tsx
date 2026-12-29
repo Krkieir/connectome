@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Code2, DownloadCloud, Maximize2, Minimize2, RotateCw, X } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { WidgetRef } from "../api/types";
+import { useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 
 const HEIGHT_PRESETS = [460, 760, 1020];
 
@@ -59,6 +61,7 @@ export function WidgetFrame({
   defaultHeightIdx?: number;
   hideToolbar?: boolean;
 }) {
+  const t = useTranslator(chatDict);
   const [heightIdx, setHeightIdx] = useState(defaultHeightIdx);
   const [reloadKey, setReloadKey] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
@@ -89,7 +92,7 @@ export function WidgetFrame({
   const displayTitle =
     titleOverride ??
     fetchedTitle ??
-    sanitizeWidgetTitle(widget.title, widget.id.startsWith("visual_element_") ? "Интерактивная диаграмма" : widget.id);
+    sanitizeWidgetTitle(widget.title, widget.id.startsWith("visual_element_") ? t("widgetInteractiveDiagram") : widget.id);
 
   const handleCacheVendors = async () => {
     if (!chatId || caching) return;
@@ -137,7 +140,7 @@ export function WidgetFrame({
                 onClick={() =>
                   setHeightIdx((prev) => (prev + 1) % HEIGHT_PRESETS.length)
                 }
-                title="Переключить высоту"
+                title={t("widgetToggleHeight")}
               >
                 {height}px
               </button>
@@ -148,7 +151,7 @@ export function WidgetFrame({
                 className="icon-btn-sm"
                 disabled={caching}
                 onClick={() => void handleCacheVendors()}
-                title="Скачать и кешировать внешние скрипты/стили (Tailwind и др.) локально"
+                title={t("widgetCacheVendors")}
               >
                 <DownloadCloud size={14} />
               </button>
@@ -157,7 +160,7 @@ export function WidgetFrame({
               type="button"
               className="icon-btn-sm"
               onClick={() => setReloadKey((k) => k + 1)}
-              title="Перезагрузить виджет"
+              title={t("widgetReload")}
             >
               <RotateCw size={14} />
             </button>
@@ -165,7 +168,7 @@ export function WidgetFrame({
               type="button"
               className="icon-btn-sm"
               onClick={openSource}
-              title="Исходный код HTML"
+              title={t("widgetHtmlSource")}
             >
               <Code2 size={14} />
             </button>
@@ -173,7 +176,7 @@ export function WidgetFrame({
               type="button"
               className="icon-btn-sm"
               onClick={() => setFullscreen((f) => !f)}
-              title={fullscreen ? "Свернуть" : "На весь экран"}
+              title={fullscreen ? t("widgetExitFullscreen") : t("widgetFullscreen")}
             >
               {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
@@ -192,7 +195,7 @@ export function WidgetFrame({
           />
         ) : (
           <div className="widget-unavailable">
-            Виджет-сервер не запущен или URL виджета недоступен ({widget.relative_path}).
+            {t("widgetServerUnavailable", { path: widget.relative_path })}
           </div>
         )}
       </div>
@@ -204,7 +207,7 @@ export function WidgetFrame({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h3>Исходный код виджета: {displayTitle}</h3>
+              <h3>{t("widgetSourceTitle", { title: displayTitle })}</h3>
               <button
                 type="button"
                 className="icon-btn"

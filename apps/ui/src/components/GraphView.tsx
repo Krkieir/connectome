@@ -28,6 +28,8 @@ import { TONES, type ThemeMode } from "../utils/palette";
 import { getProviderLabel, getProviderTone } from "../utils/providers";
 import { isMobileViewport } from "../utils/mobile";
 import { PROJECT_STATUS_LABELS } from "./ProjectCard";
+import { useI18n, useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 import { ChatPreviewSheet } from "./ChatPreviewSheet";
 import { resolveChatAccountLabel } from "../utils/accounts";
 import { fuzzyMatchAny } from "../utils/fuzzy";
@@ -61,15 +63,15 @@ function loadGraphSettings(): PersistedGraphSettings {
   }
 }
 
-const EDGE_TYPE_META: Array<{ type: EdgeType; label: string }> = [
-  { type: "same_project", label: "Общий проект" },
-  { type: "shared_facet", label: "Общие темы" },
-  { type: "shared_entity", label: "Общие ключевые слова" },
-  { type: "continuation", label: "Продолжения" },
-  { type: "shared_topic", label: "Общая область" },
-  { type: "semantic", label: "Похожий смысл" },
-  { type: "tag", label: "Общие теги" },
-  { type: "manual", label: "Добавленные вручную" },
+const EDGE_TYPE_META: Array<{ type: EdgeType; labelKey: keyof typeof projectsDict.ru }> = [
+  { type: "same_project", labelKey: "graphEdgeSameProject" },
+  { type: "shared_facet", labelKey: "graphEdgeSharedFacet" },
+  { type: "shared_entity", labelKey: "graphEdgeSharedEntity" },
+  { type: "continuation", labelKey: "graphEdgeContinuation" },
+  { type: "shared_topic", labelKey: "graphEdgeSharedTopic" },
+  { type: "semantic", labelKey: "graphEdgeSemantic" },
+  { type: "tag", labelKey: "graphEdgeTag" },
+  { type: "manual", labelKey: "graphEdgeManual" },
 ];
 
 const DEFAULT_EDGE_TYPES: Record<EdgeType, boolean> = {
@@ -164,6 +166,8 @@ export function GraphView({
   onProjectsChanged: () => void;
   onSelectChat: (chatId: string) => void;
 }) {
+  const { locale, plural } = useI18n();
+  const t = useTranslator(projectsDict);
   const containerRef = useRef<HTMLDivElement>(null);
   const sigmaRef = useRef<Sigma | null>(null);
   const graphRef = useRef<Graph | null>(null);
@@ -360,7 +364,9 @@ export function GraphView({
 
       if (inboxItems.length > 0) {
         graph.addNode("__inbox__", {
-          label: `Без проекта (${inboxItems.length})`,
+          label: t("graphNoProject", {
+            count: inboxItems.length,
+          }),
           size: 9,
           baseSize: 9,
           color: tones[5],
@@ -1034,6 +1040,7 @@ export function GraphView({
     colorMode,
     selectedChatId,
     theme,
+    locale,
   ]);
 
   const showsProjects = viewMode === "projects" && !narrowed && !expandedProjectId && !inboxOnly;
@@ -1250,7 +1257,11 @@ export function GraphView({
 
         {/* Floating Gemini M3 Top-Left Search & Actions Pill */}
         <div className="gem-graph-floating-bar">
-          <div className="proj-mode-switch" role="tablist" aria-label="Уровень графа">
+          <div
+            className="proj-mode-switch"
+            role="tablist"
+            aria-label={t("graphLevelAria")}
+          >
             <button
               type="button"
               role="tab"
@@ -1265,13 +1276,15 @@ export function GraphView({
               }}
               title={
                 projectsList.length === 0
-                  ? "Проектов пока нет: создайте их в боковой панели"
+                  ? t("graphProjectsDisabledEmpty")
                   : narrowed
-                    ? "Сбросьте фильтры, чтобы увидеть обзор проектов"
-                    : "Показать проекты и связи между ними"
+                    ? t("graphProjectsDisabledFiltered")
+                    : t("graphProjectsTitle")
               }
             >
-              Проекты ({projectsList.length})
+              {t("graphProjectsTab", {
+                count: projectsList.length,
+              })}
             </button>
             <button
               type="button"
@@ -1284,7 +1297,7 @@ export function GraphView({
                 setExpandedProjectId(null);
               }}
             >
-              Чаты
+              {t("graphChatsTab")}
             </button>
           </div>
 
@@ -1293,11 +1306,12 @@ export function GraphView({
               type="button"
               className="gem-graph-rebuild-pill"
               onClick={() => setExpandedProjectId(null)}
-              title="Вернуться к обзору проектов"
+              title={t("graphBackToProjects")}
             >
               <ArrowLeft size={14} />
               <span>
-                {projectsList.find((p) => p.id === expandedProjectId)?.name ?? "Проект"}
+                {projectsList.find((p) => p.id === expandedProjectId)?.name ??
+                  t("kindProject")}
               </span>
             </button>
           )}
@@ -1309,10 +1323,14 @@ export function GraphView({
               setInboxOnly((v) => !v);
               setExpandedProjectId(null);
             }}
-            title="Показать только чаты без проекта"
+            title={t("graphInboxOnlyTitle")}
           >
             <Inbox size={13} />
-            <span>Без проекта ({inboxItems.length})</span>
+            <span>
+              {t("graphNoProject", {
+                count: inboxItems.length,
+              })}
+            </span>
           </button>
 
           <div className="gem-graph-search">
@@ -1320,8 +1338,8 @@ export function GraphView({
             <input
               type="text"
               value={nodeSearch}
-              placeholder="Показать на графе…"
-              aria-label="Показать чат или проект на графе"
+              placeholder={t("graphSearchPlaceholder")}
+              aria-label={t("graphSearchAria")}
               onChange={(e) => {
                 setNodeSearch(e.target.value);
                 setActiveMatchIdx(-1);
@@ -1339,7 +1357,10 @@ export function GraphView({
             />
             {nodeSearch.trim() !== "" && (
               <div className="gem-graph-search-controls">
-                <span className="gem-graph-search-count" title="Найденные узлы">
+                <span
+                  className="gem-graph-search-count"
+                  title={t("graphSearchMatchesTitle")}
+                >
                   {matchedNodeIds.length > 0
                     ? activeMatchIdx >= 0
                       ? `${activeMatchIdx + 1}/${matchedNodeIds.length}`
@@ -1352,8 +1373,8 @@ export function GraphView({
                       type="button"
                       className="gem-icon-btn-xs"
                       onClick={() => handleFocusNodeSearch(-1)}
-                      title="Предыдущий результат (Shift+Enter)"
-                      aria-label="Предыдущий результат"
+                      title={t("graphSearchPrevTitle")}
+                      aria-label={t("graphSearchPrevAria")}
                     >
                       <ChevronUp size={13} />
                     </button>
@@ -1361,8 +1382,8 @@ export function GraphView({
                       type="button"
                       className="gem-icon-btn-xs"
                       onClick={() => handleFocusNodeSearch(1)}
-                      title="Следующий результат (Enter)"
-                      aria-label="Следующий результат"
+                      title={t("graphSearchNextTitle")}
+                      aria-label={t("graphSearchNextAria")}
                     >
                       <ChevronDown size={13} />
                     </button>
@@ -1375,8 +1396,8 @@ export function GraphView({
                     setNodeSearch("");
                     setActiveMatchIdx(-1);
                   }}
-                  title="Очистить поиск (Esc)"
-                  aria-label="Очистить поиск"
+                  title={t("graphSearchClearTitle")}
+                  aria-label={t("graphSearchClearAria")}
                 >
                   <X size={13} />
                 </button>
@@ -1388,7 +1409,7 @@ export function GraphView({
             type="button"
             className="gem-icon-btn"
             onClick={handleResetCamera}
-            title="Показать весь граф"
+            title={t("graphFitViewTitle")}
           >
             <LocateFixed size={17} />
           </button>
@@ -1397,7 +1418,7 @@ export function GraphView({
             type="button"
             className={`gem-icon-btn ${settingsOpen ? "active" : ""}`}
             onClick={() => setSettingsOpen((o) => !o)}
-            title="Вид графа"
+            title={t("graphDisplayTitle")}
           >
             <SlidersHorizontal size={17} />
           </button>
@@ -1408,7 +1429,7 @@ export function GraphView({
         {settingsOpen && (
           <div className="gem-graph-settings-panel">
             <div className="gem-graph-settings-head">
-              <span>Вид графа</span>
+              <span>{t("graphDisplayTitle")}</span>
               <button
                 type="button"
                 className="gem-icon-btn-xs"
@@ -1419,11 +1440,11 @@ export function GraphView({
             </div>
 
             <div className="gem-graph-settings-section">
-              <div className="gem-graph-settings-label">Отображение</div>
+              <div className="gem-graph-settings-label">{t("graphDisplaySection")}</div>
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Размер точек</span>
+                  <span>{t("graphNodeSize")}</span>
                   <span>{nodeScale.toFixed(1)}x</span>
                 </div>
                 <input
@@ -1438,7 +1459,7 @@ export function GraphView({
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Толщина линий</span>
+                  <span>{t("graphLinkThickness")}</span>
                   <span>{edgeScale.toFixed(1)}x</span>
                 </div>
                 <input
@@ -1453,7 +1474,7 @@ export function GraphView({
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Меньше подписей</span>
+                  <span>{t("graphLabelThreshold")}</span>
                   <span>{labelThreshold}</span>
                 </div>
                 <input
@@ -1468,7 +1489,7 @@ export function GraphView({
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Расстояние между точками</span>
+                  <span>{t("graphNodeSpacing")}</span>
                   <span>{repulsion}</span>
                 </div>
                 <input
@@ -1483,10 +1504,10 @@ export function GraphView({
             </div>
 
             <div className="gem-graph-settings-section">
-              <div className="gem-graph-settings-label">Связи</div>
+              <div className="gem-graph-settings-label">{t("graphLinksSection")}</div>
               <div className="gem-graph-checks">
                 {!showsProjects &&
-                  EDGE_TYPE_META.map(({ type, label }) => (
+                  EDGE_TYPE_META.map(({ type, labelKey }) => (
                     <label key={type}>
                       <input
                         type="checkbox"
@@ -1496,7 +1517,7 @@ export function GraphView({
                           setVisibleEdgeTypes((prev) => ({ ...prev, [type]: checked }));
                         }}
                       />
-                      <span>{label}</span>
+                      <span>{t(labelKey)}</span>
                     </label>
                   ))}
                 <label>
@@ -1505,13 +1526,13 @@ export function GraphView({
                     checked={hideOneOff}
                     onChange={(e) => setHideOneOff(e.target.checked)}
                   />
-                  <span>Скрыть разовые вопросы</span>
+                  <span>{t("graphHideOneOff")}</span>
                 </label>
               </div>
 
               <label className="gem-graph-slider-col">
                 <div className="gem-slider-head">
-                  <span>Скрывать слабые связи</span>
+                  <span>{t("graphMinWeight")}</span>
                   <span>{minWeight.toFixed(2)}</span>
                 </div>
                 <input
@@ -1529,24 +1550,24 @@ export function GraphView({
                 value={colorMode}
                 onChange={(value) => setColorMode(value as ColorMode)}
               >
-                <option value="provider">Цвет: Сервис</option>
-                <option value="project">Цвет: Проект</option>
-                <option value="kind">Цвет: Тип проекта</option>
-                <option value="account">Цвет: Аккаунт</option>
-                <option value="recency">Цвет: Свежесть</option>
-                <option value="tag">Цвет: Тег</option>
-                <option value="cluster">Цвет: Группа связанных чатов</option>
+                <option value="provider">{t("graphColorProvider")}</option>
+                <option value="project">{t("graphColorProject")}</option>
+                <option value="kind">{t("graphColorKind")}</option>
+                <option value="account">{t("graphColorAccount")}</option>
+                <option value="recency">{t("graphColorRecency")}</option>
+                <option value="tag">{t("graphColorTag")}</option>
+                <option value="cluster">{t("graphColorCluster")}</option>
               </Select>
 
               <Select
                 className="gem-chip-select"
                 value={egoDepth}
                 onChange={(value) => setEgoDepth(Number(value) as 0 | 1 | 2)}
-                title="Показать только чаты, связанные с последним открытым"
+                title={t("graphEgoDepthTitle")}
               >
-                <option value={0}>Соседи открытого чата: все чаты</option>
-                <option value={1}>Соседи открытого чата: ближайшие</option>
-                <option value={2}>Соседи открытого чата: через один</option>
+                <option value={0}>{t("graphEgoDepth0")}</option>
+                <option value={1}>{t("graphEgoDepth1")}</option>
+                <option value={2}>{t("graphEgoDepth2")}</option>
               </Select>
 
               {showsProjects && (
@@ -1555,10 +1576,10 @@ export function GraphView({
                   value={kindFilter}
                   onChange={setKindFilter}
                 >
-                  <option value="">Тип проекта: все</option>
-                  <option value="project">Проекты</option>
-                  <option value="sphere">Сферы</option>
-                  <option value="state">Состояния</option>
+                  <option value="">{t("graphKindAll")}</option>
+                  <option value="project">{t("graphKindProjects")}</option>
+                  <option value="sphere">{t("graphKindSpheres")}</option>
+                  <option value="state">{t("graphKindStates")}</option>
                 </Select>
               )}
 
@@ -1569,7 +1590,11 @@ export function GraphView({
                 disabled={rebuilding}
               >
                 <RefreshCw size={14} className={rebuilding ? "spin" : ""} />
-                <span>{rebuilding ? "Пересчитываю…" : "Пересчитать связи"}</span>
+                <span>
+                  {rebuilding
+                    ? t("graphRebuilding")
+                    : t("graphRebuildLinks")}
+                </span>
               </button>
             </div>
           </div>
@@ -1580,12 +1605,12 @@ export function GraphView({
         )}
 
         {loading && (
-          <div className="gem-graph-overlay">Загрузка графа...</div>
+          <div className="gem-graph-overlay">{t("graphLoading")}</div>
         )}
 
         {!loading && rawData && rawData.nodes.length === 0 && (
           <div className="gem-graph-overlay">
-            В архиве пока нет чатов.
+            {t("graphEmpty")}
           </div>
         )}
 
@@ -1594,7 +1619,10 @@ export function GraphView({
             <div className="gem-tooltip-title">{hoveredProject.name}</div>
             <div className="gem-tooltip-meta">
               <span className="badge">{PROJECT_STATUS_LABELS[hoveredProject.status]}</span>
-              <span>{hoveredProject.chat_count} чатов</span>
+              <span>
+                {hoveredProject.chat_count}{" "}
+                {plural(hoveredProject.chat_count, ["чат", "чата", "чатов"], ["chat", "chats"])}
+              </span>
             </div>
             {hoveredProject.summary && (
               <div className="gem-tooltip-tags">{hoveredProject.summary}</div>
@@ -1618,17 +1646,25 @@ export function GraphView({
                 );
                 return accLabel ? <span className="badge">{accLabel}</span> : null;
               })()}
-              <span>{hoveredNode.message_count} сообщ.</span>
+              <span>
+                {hoveredNode.message_count} {t("graphTooltipMsgs")}
+              </span>
               {hoveredStats && hoveredStats.direct > 0 && (
-                <span>{hoveredStats.direct} связ.</span>
+                <span>
+                  {hoveredStats.direct} {t("graphTooltipLinks")}
+                </span>
               )}
               {hoveredStats && hoveredStats.component > hoveredStats.direct + 1 && (
-                <span>{hoveredStats.component} в графе</span>
+                <span>
+                  {t("graphTooltipInComponent", {
+                    count: hoveredStats.component,
+                  })}
+                </span>
               )}
               {hoveredNode.cluster_label && (
                 <span className="badge">{hoveredNode.cluster_label}</span>
               )}
-              {hoveredNode.is_bridge && <span className="badge">мост</span>}
+              {hoveredNode.is_bridge && <span className="badge">{t("graphTooltipBridge")}</span>}
               {hoveredNode.emotional_tone && (
                 <span className="badge">{hoveredNode.emotional_tone}</span>
               )}

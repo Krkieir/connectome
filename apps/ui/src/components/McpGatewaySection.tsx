@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Copy, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { AppConfig, McpServerConfig, McpToolInfo } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { Menu, MenuItem } from "./Menu";
 
 /** Editable form of a server: lists and maps are kept as raw text while the user types. */
@@ -61,14 +63,17 @@ function toDraft(s: McpServerConfig, key?: number): Draft {
   };
 }
 
-function toServer(d: Draft): McpServerConfig {
+function toServer(
+  d: Draft,
+  t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>,
+): McpServerConfig {
   const secrets: Record<string, string> = {};
   for (const line of d.secrets.split("\n")) {
     if (!line.trim()) continue;
     const eq = line.indexOf("=");
     if (eq < 1) {
       // The line itself may be a secret, so it is not repeated in the message.
-      throw new Error(`Сервер «${d.id}»: каждая переменная или заголовок должны быть вида ИМЯ=значение`);
+      throw new Error(t("mcpSecretFormatError", { id: d.id }));
     }
     secrets[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
   }
@@ -98,6 +103,7 @@ export function McpGatewaySection({
   client: ApiClient;
   config: AppConfig | null;
 }) {
+  const t = useTranslator(settingsDict);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [openKey, setOpenKey] = useState<number | null>(null);
   const [active, setActive] = useState(true);
@@ -149,7 +155,7 @@ export function McpGatewaySection({
   };
 
   const save = async () => {
-    const view = await client.saveMcpServers({ servers: drafts.map(toServer) });
+    const view = await client.saveMcpServers({ servers: drafts.map((d) => toServer(d, t)) });
     setDrafts(view.config.servers.map((s, i) => toDraft(s, drafts[i]?.key)));
     setDirty(false);
   };
@@ -157,16 +163,16 @@ export function McpGatewaySection({
   const handleSave = () =>
     run(async () => {
       await save();
-      setStatus("MCP-серверы сохранены. Чтобы внешний агент увидел изменения, переподключите его.");
+      setStatus(t("mcpSaved"));
     });
 
   const handleProbe = (d: Draft) =>
     run(async () => {
       await save();
-      setStatus(`Подключаюсь к «${d.id}»...`);
+      setStatus(t("mcpProbing", { id: d.id }));
       const tools = await client.probeMcpServer(d.id.trim());
       setToolsByKey((prev) => ({ ...prev, [d.key]: tools }));
-      setStatus(`«${d.id}»: инструментов – ${tools.length}. Отметьте нужные и сохраните.`);
+      setStatus(t("mcpProbeResult", { id: d.id, count: tools.length }));
     });
 
   const handleCopy = () =>
@@ -185,7 +191,7 @@ export function McpGatewaySection({
         },
       };
       await navigator.clipboard.writeText(JSON.stringify(snippet, null, 2));
-      setStatus("Конфиг скопирован. При необходимости укажите полный путь к connectome-mcp.");
+      setStatus(t("mcpSnippetCopied"));
     });
 
   const toggleTool = (d: Draft, name: string, on: boolean) =>
@@ -204,32 +210,30 @@ export function McpGatewaySection({
   return (
     <>
       {!active && (
-        <div className="error-banner">
-          Шлюз выключен: сервер запущен без авторизации (--no-auth).
-        </div>
+        <div className="error-banner">{t("mcpDisabledNoAuth")}</div>
       )}
       {error && <div className="error-banner">{error}</div>}
       {status && <div className="status-banner">{status}</div>}
 
       <section className="ct-setting">
         <div className="ct-setting-head">
-          <h3>Внешние серверы</h3>
+          <h3>{t("mcpExternalServers")}</h3>
           {canEditStdio ? (
             <Menu
-              title="Добавить сервер"
+              title={t("mcpAddServerTitle")}
               buttonClassName="btn-secondary"
               trigger={
                 <>
                   <Plus size={15} />
-                  <span>Добавить</span>
+                  <span>{t("add")}</span>
                 </>
               }
             >
               {(close) => (
                 <>
                   <MenuItem
-                    label="Команда на этом компьютере"
-                    hint="stdio, например npx"
+                    label={t("mcpAddStdio")}
+                    hint={t("mcpAddStdioHint")}
                     disabled={locked}
                     onClick={() => {
                       close();
@@ -237,8 +241,8 @@ export function McpGatewaySection({
                     }}
                   />
                   <MenuItem
-                    label="Сервер по адресу"
-                    hint="HTTP"
+                    label={t("mcpAddHttp")}
+                    hint={t("mcpAddHttpHint")}
                     disabled={locked}
                     onClick={() => {
                       close();
@@ -256,14 +260,11 @@ export function McpGatewaySection({
               onClick={() => add("http")}
             >
               <Plus size={15} />
-              <span>Добавить</span>
+              <span>{t("add")}</span>
             </button>
           )}
         </div>
-        <p>
-          Их инструменты доступны через MCP Connectome под именами вида «сервер__инструмент».
-          Настройки и ключи хранятся на этом компьютере, не в архиве.
-        </p>
+        <p>{t("mcpDesc")}</p>
 
         {drafts.length > 0 && (
           <div className="ct-source-list ct-provider-list">
@@ -286,12 +287,12 @@ export function McpGatewaySection({
                     onClick={() => setOpenKey(open ? null : d.key)}
                   >
                     <span className="ct-menu-item-text">
-                      <strong>{d.id || "Новый сервер"}</strong>
+                      <strong>{d.id || t("mcpNewServer")}</strong>
                       <small>
                         {[
-                          d.kind === "stdio" ? "Команда" : "HTTP",
-                          d.enabled ? null : "Выключен",
-                          `Разрешено инструментов: ${d.enabledTools.length}`,
+                          d.kind === "stdio" ? t("mcpKindStdio") : t("mcpKindHttp"),
+                          d.enabled ? null : t("disabled"),
+                          t("mcpAllowedToolsCount", { count: d.enabledTools.length }),
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -302,18 +303,13 @@ export function McpGatewaySection({
 
                   {open && (
                     <div className="ct-provider-body">
-                      {stdioLocked && (
-                        <p>
-                          Команды запуска нельзя менять через веб: используйте десктоп или
-                          mcp_servers.json.
-                        </p>
-                      )}
+                      {stdioLocked && <p>{t("mcpStdioLocked")}</p>}
                       <div className="ct-provider-fields">
                         <label className="field-group">
-                          <span>Идентификатор</span>
+                          <span>{t("mcpFieldId")}</span>
                           <input
                             value={d.id}
-                            placeholder="Например, github"
+                            placeholder={t("mcpFieldIdPlaceholder")}
                             spellCheck={false}
                             disabled={locked || stdioLocked}
                             onChange={(e) => patch(d.key, { id: e.target.value })}
@@ -322,17 +318,17 @@ export function McpGatewaySection({
                         {d.kind === "stdio" ? (
                           <>
                             <label className="field-group">
-                              <span>Команда</span>
+                              <span>{t("mcpFieldCommand")}</span>
                               <input
                                 value={d.command}
-                                placeholder="Например, npx"
+                                placeholder={t("mcpFieldCommandPlaceholder")}
                                 spellCheck={false}
                                 disabled={locked || stdioLocked}
                                 onChange={(e) => patch(d.key, { command: e.target.value })}
                               />
                             </label>
                             <label className="field-group">
-                              <span>Аргументы, по одному на строку</span>
+                              <span>{t("mcpFieldArgs")}</span>
                               <textarea
                                 rows={3}
                                 value={d.args}
@@ -344,7 +340,7 @@ export function McpGatewaySection({
                           </>
                         ) : (
                           <label className="field-group">
-                            <span>Адрес</span>
+                            <span>{t("mcpFieldUrl")}</span>
                             <input
                               value={d.url}
                               placeholder="https://example.com/mcp"
@@ -356,14 +352,16 @@ export function McpGatewaySection({
                         )}
                         <label className={`field-group ${d.kind === "http" ? "wide" : ""}`}>
                           <span>
-                            {d.kind === "stdio" ? "Переменные окружения" : "HTTP-заголовки"}
+                            {d.kind === "stdio" ? t("mcpFieldEnv") : t("mcpFieldHeaders")}
                           </span>
                           <textarea
                             rows={3}
                             value={d.secrets}
                             spellCheck={false}
                             placeholder={
-                              d.kind === "stdio" ? "ИМЯ=значение" : "Authorization=Bearer ..."
+                              d.kind === "stdio"
+                                ? t("mcpFieldEnvPlaceholder")
+                                : "Authorization=Bearer ..."
                             }
                             disabled={locked || stdioLocked}
                             onChange={(e) => patch(d.key, { secrets: e.target.value })}
@@ -371,7 +369,7 @@ export function McpGatewaySection({
                         </label>
                         {d.kind === "stdio" && (
                           <label className="field-group wide">
-                            <span>Рабочая папка, необязательно</span>
+                            <span>{t("mcpFieldCwd")}</span>
                             <input
                               value={d.cwd}
                               spellCheck={false}
@@ -383,7 +381,7 @@ export function McpGatewaySection({
                       </div>
 
                       <label className="ct-setting-row">
-                        <span>Включён</span>
+                        <span>{t("enabled")}</span>
                         <span className="ct-switch">
                           <input
                             type="checkbox"
@@ -396,10 +394,8 @@ export function McpGatewaySection({
                       </label>
                       <label className="ct-setting-row">
                         <span>
-                          Доступен моделям в Connectome
-                          <small>
-                            Они читают чаты из архива, поэтому не включайте для опасных инструментов
-                          </small>
+                          {t("mcpExposeToAgent")}
+                          <small>{t("mcpExposeToAgentDesc")}</small>
                         </span>
                         <span className="ct-switch">
                           <input
@@ -413,23 +409,23 @@ export function McpGatewaySection({
                       </label>
 
                       <div className="field-group">
-                        <span>Разрешённые инструменты</span>
+                        <span>{t("mcpAllowedTools")}</span>
                         {rows.length > 0 && (
                           <div className="ct-check-list">
-                            {rows.map((t) => (
-                              <label key={t.name} title={t.description}>
+                            {rows.map((tool) => (
+                              <label key={tool.name} title={tool.description}>
                                 <input
                                   type="checkbox"
-                                  checked={d.enabledTools.includes(t.name)}
+                                  checked={d.enabledTools.includes(tool.name)}
                                   disabled={locked}
-                                  onChange={(e) => toggleTool(d, t.name, e.target.checked)}
+                                  onChange={(e) => toggleTool(d, tool.name, e.target.checked)}
                                 />
                                 <span>
-                                  {t.name}
-                                  {t.read_only_hint && (
-                                    <small>Только чтение, по данным сервера</small>
+                                  {tool.name}
+                                  {tool.read_only_hint && (
+                                    <small>{t("mcpReadOnlyHint")}</small>
                                   )}
-                                  {t.description && <small>{t.description.slice(0, 140)}</small>}
+                                  {tool.description && <small>{tool.description.slice(0, 140)}</small>}
                                 </span>
                               </label>
                             ))}
@@ -443,7 +439,7 @@ export function McpGatewaySection({
                             onClick={() => void handleProbe(d)}
                           >
                             <RefreshCw size={15} className={busy ? "spin" : ""} />
-                            <span>Сохранить и загрузить список</span>
+                            <span>{t("mcpSaveAndProbe")}</span>
                           </button>
                         </div>
                       </div>
@@ -456,7 +452,7 @@ export function McpGatewaySection({
                           onClick={() => edit((prev) => prev.filter((x) => x.key !== d.key))}
                         >
                           <Trash2 size={14} />
-                          Удалить сервер
+                          {t("mcpRemoveServer")}
                         </button>
                       </div>
                     </div>
@@ -473,14 +469,14 @@ export function McpGatewaySection({
             disabled={locked}
             onClick={() => void handleSave()}
           >
-            <span>Сохранить</span>
+            <span>{t("save")}</span>
           </button>
         )}
       </section>
 
       <section className="ct-setting">
-        <h3>Подключить Connectome к другому агенту</h3>
-        <p>Вставьте этот конфиг в agy, Claude или другой клиент MCP, и он сможет искать в архиве.</p>
+        <h3>{t("mcpConnectTitle")}</h3>
+        <p>{t("mcpConnectDesc")}</p>
         <button
           type="button"
           className="btn-secondary"
@@ -488,7 +484,7 @@ export function McpGatewaySection({
           onClick={() => void handleCopy()}
         >
           <Copy size={15} />
-          <span>Скопировать конфиг</span>
+          <span>{t("mcpCopyConfig")}</span>
         </button>
       </section>
     </>

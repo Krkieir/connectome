@@ -1,20 +1,25 @@
 import { useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, FolderKanban, Layers, Loader2, Mic, MicOff, Monitor, Plus, Search, SlidersHorizontal, Sparkles, Tag, X } from "lucide-react";
 import { ModelMark, shortModelLabel } from "./ModelMark";
 import type { ApiClient } from "../api/client";
-import type { CliAgentStatus, CliAgentsView, TagCount } from "../api/types";
+import type { CliAgentStatus, CliAgentsView, ProjectSummary, TagCount } from "../api/types";
+import { fuzzyMatchAny } from "../utils/fuzzy";
 import { useDictation } from "../utils/useDictation";
 import {
   type AgentChoice,
   type AgentId,
   type Backend,
-  GEMINI_LIMIT,
-  GEMINI_LIMIT_DETAILS,
+  getGeminiLimit,
+  getGeminiLimitDetails,
   modelOf,
 } from "./agents";
 import { CliAgentBar } from "./CliAgentBar";
 import { Menu } from "./Menu";
 import { Select } from "./Select";
+import { createTranslator, plural, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
+
+const tStatic = createTranslator(chatDict);
 
 export type AiMode = "auto" | "rag" | "synthesize" | "batch_tag";
 
@@ -29,6 +34,7 @@ export interface AiOptions {
   cliArchive: boolean;
   /** Also allow archive write tools (tags, notes, links, projects). Off by default. */
   cliAllowWrite: boolean;
+  scopeProjectId: string;
   scopeTag: string;
   onlyUser: boolean;
   targetTag: string;
@@ -41,45 +47,186 @@ export const DEFAULT_AI_OPTIONS: AiOptions = {
   cliMcp: false,
   cliArchive: true,
   cliAllowWrite: false,
+  scopeProjectId: "",
   scopeTag: "",
   onlyUser: false,
   targetTag: "",
 };
 
-const MODES: { id: AiMode; label: string; hint: string }[] = [
-  { id: "auto", label: "Автоматически", hint: "AI сам решает, как искать" },
-  { id: "rag", label: "Быстрый ответ", hint: "По нескольким подходящим чатам" },
-  { id: "synthesize", label: "Подробный разбор", hint: "Читает много чатов, отвечает дольше" },
-  { id: "batch_tag", label: "Расставить тег", hint: "Подберёт чаты по теме, вы подтвердите" },
-];
+function getModes(): { id: AiMode; label: string; hint: string }[] {
+  return [
+    { id: "auto", label: tStatic("modeAutoLabel"), hint: tStatic("modeAutoHint") },
+    { id: "rag", label: tStatic("modeRagLabel"), hint: tStatic("modeRagHint") },
+    { id: "synthesize", label: tStatic("modeSynthesizeLabel"), hint: tStatic("modeSynthesizeHint") },
+    { id: "batch_tag", label: tStatic("modeBatchTagLabel"), hint: tStatic("modeBatchTagHint") },
+  ];
+}
 
 export function findCliAgent(options: AiOptions, view: CliAgentsView | null): CliAgentStatus | null {
   return view?.agents.find((a) => a.id === options.agent) ?? null;
 }
 
 /** What differs from the defaults, in a few words. */
-function summary(options: AiOptions, agent: CliAgentStatus | null, inChat: boolean): string {
+function summary(
+  options: AiOptions,
+  agent: CliAgentStatus | null,
+  inChat: boolean,
+  projects: ProjectSummary[],
+): string {
+  const project =
+    !inChat && options.scopeProjectId
+      ? projects.find((p) => p.id === options.scopeProjectId)
+      : undefined;
   if (agent) {
     const parts = [agent.label];
     if (options.cliModel) parts.push(options.cliModel);
-    if (options.cliArchive) parts.push(options.cliAllowWrite ? "архив+правка" : "архив");
+    if (project) parts.push(`«${project.name}»`);
+    if (options.cliArchive) {
+      parts.push(options.cliAllowWrite ? tStatic("summaryArchiveWrite") : tStatic("summaryArchive"));
+    }
     if (options.cliMcp && agent.supports_mcp) parts.push("MCP");
     return parts.join(", ");
   }
   const model = modelOf(options.agent)?.model;
-  if (!model) return "Выбрать модель";
+  if (!model) return tStatic("selectModel");
   if (inChat) return model;
   const parts: string[] = [model];
   if (options.mode !== "auto") {
-    parts.push(MODES.find((m) => m.id === options.mode)?.label ?? "");
+    parts.push(getModes().find((m) => m.id === options.mode)?.label ?? "");
   }
   if (options.mode === "batch_tag") {
     if (options.targetTag) parts.push(`#${options.targetTag}`);
   } else {
+    if (project) parts.push(`«${project.name}»`);
     if (options.scopeTag) parts.push(`#${options.scopeTag}`);
-    if (options.onlyUser && options.mode !== "synthesize") parts.push("мои сообщения");
+    if (options.onlyUser && options.mode !== "synthesize") parts.push(tStatic("summaryMyMessages"));
   }
   return parts.join(", ");
+}
+
+function ProjectScopeButton({
+  projects,
+  value,
+  onChange,
+  buttonClassName = "ct-project-scope-btn",
+}: {
+  projects: ProjectSummary[];
+  value: string;
+  onChange: (projectId: string) => void;
+  buttonClassName?: string;
+}) {
+  const t = useTranslator(chatDict);
+  const [query, setQuery] = useState("");
+  const active = value ? projects.find((p) => p.id === value) ?? null : null;
+  const filtered = (() => {
+    const q = query.trim();
+    if (!q) return projects;
+    return projects
+      .map((p) => ({
+        project: p,
+        score: fuzzyMatchAny([p.name, ...p.anchors], q),
+      }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.project);
+  })();
+
+  if (projects.length === 0) return null;
+
+  return (
+    <Menu
+      up
+      align="left"
+      role="dialog"
+      title={
+        active
+          ? t("projectScopeTitleActive", { name: active.name })
+          : t("projectScopeTitleEmpty")
+      }
+      buttonClassName={`${buttonClassName}${active ? " is-scoped" : ""}`}
+      onOpenChange={(open) => {
+        if (!open) setQuery("");
+      }}
+      trigger={
+        <>
+          <FolderKanban size={14} />
+          <span>{active ? active.name : t("entireArchive")}</span>
+          {active ? (
+            <X
+              size={13}
+              className="ct-pill-chev"
+              aria-label={t("clearProject")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange("");
+              }}
+            />
+          ) : (
+            <ChevronDown size={13} className="ct-pill-chev" />
+          )}
+        </>
+      }
+    >
+      {(close) => (
+        <div className="ct-project-scope-menu">
+          {projects.length > 6 && (
+            <input
+              type="text"
+              className="gem-search-input proj-picker-search"
+              placeholder={t("findProjectPlaceholder")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+          )}
+          <div className="proj-picker-list ct-project-scope-list">
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={!active}
+              className={`proj-picker-item ${!active ? "active" : ""}`}
+              onClick={() => {
+                onChange("");
+                close();
+              }}
+            >
+              <Search size={13} />
+              <span className="proj-picker-item-name">{t("entireArchive")}</span>
+              {!active && <Check size={13} />}
+            </button>
+            {filtered.length === 0 ? (
+              <div className="proj-picker-empty">{t("noProjectsFound")}</div>
+            ) : (
+              filtered.map((p) => {
+                const isCurrent = p.id === value;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isCurrent}
+                    className={`proj-picker-item ${isCurrent ? "active" : ""}`}
+                    onClick={() => {
+                      onChange(p.id);
+                      close();
+                    }}
+                  >
+                    <span className={`proj-status-dot status-${p.status}`} />
+                    <span className="proj-picker-item-name">{p.name}</span>
+                    <span className="proj-picker-item-count">{p.chat_count}</span>
+                    {isCurrent && <Check size={13} />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="ct-project-scope-hint">
+            {t("projectScopeHint")}
+          </div>
+        </div>
+      )}
+    </Menu>
+  );
 }
 
 interface AiOptionsMenuProps {
@@ -89,6 +236,7 @@ interface AiOptionsMenuProps {
   onAddModel: () => void;
   cliView: CliAgentsView | null;
   tags: TagCount[];
+  projects: ProjectSummary[];
   /** In a chat only the choice of who answers makes sense. */
   inChat?: boolean;
 }
@@ -100,12 +248,14 @@ function AiOptionsMenu({
   onAddModel,
   cliView,
   tags,
+  projects,
   inChat = false,
   buttonClassName = "ct-options-btn",
   showChevron = false,
 }: AiOptionsMenuProps & { buttonClassName?: string; showChevron?: boolean }) {
+  const t = useTranslator(chatDict);
   const agent = findCliAgent(options, cliView);
-  const text = summary(options, agent, inChat);
+  const text = summary(options, agent, inChat, projects);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
 
   return (
@@ -113,7 +263,7 @@ function AiOptionsMenu({
       up
       align="right"
       role="dialog"
-      title="Как отвечать"
+      title={t("optionsTitle")}
       buttonClassName={buttonClassName}
       trigger={
         <>
@@ -126,7 +276,7 @@ function AiOptionsMenu({
       {(close) => (
         <div className="ct-options">
           <label className="field-group">
-            <span>Кто отвечает</span>
+            <span>{t("responderLabel")}</span>
             <Select
               value={options.agent ?? ""}
               onChange={(value) =>
@@ -140,7 +290,7 @@ function AiOptionsMenu({
             >
               {options.agent === null && (
                 <option value="" disabled>
-                  Не выбран
+                  {t("notSelected")}
                 </option>
               )}
               {choices.map((c) => (
@@ -160,15 +310,15 @@ function AiOptionsMenu({
               }}
             >
               <Plus size={15} />
-              <span>Добавить свою модель</span>
+              <span>{t("addCustomModel")}</span>
             </button>
           )}
           {agent && (
             <div className="field-group">
-              <span>Модель</span>
+              <span>{t("modelLabel")}</span>
               {agent.models.length > 0 ? (
                 <Select value={options.cliModel} onChange={(value) => set({ cliModel: value })}>
-                  <option value="">По умолчанию</option>
+                  <option value="">{t("defaultLabel")}</option>
                   {options.cliModel && !agent.models.includes(options.cliModel) && (
                     <option value={options.cliModel}>{options.cliModel}</option>
                   )}
@@ -183,8 +333,8 @@ function AiOptionsMenu({
                 value={options.cliModel}
                 placeholder={
                   agent.models.length > 0
-                    ? "Или введите имя модели вручную"
-                    : "По умолчанию (или введите имя модели)"
+                    ? t("cliModelPlaceholderWithList")
+                    : t("cliModelPlaceholderEmpty")
                 }
                 maxLength={100}
                 onChange={(e) => set({ cliModel: e.target.value.replace(/\s+/g, "") })}
@@ -195,7 +345,7 @@ function AiOptionsMenu({
             <>
               <label
                 className="checkbox-inline"
-                title="Универсальный поиск и чтение чатов, тегов и проектов Connectome через текстовый протокол (работает с любой версией CLI)"
+                title={t("cliArchiveTitle")}
               >
                 <input
                   type="checkbox"
@@ -207,19 +357,19 @@ function AiOptionsMenu({
                     })
                   }
                 />
-                <span>Доступ к архиву</span>
+                <span>{t("cliArchiveLabel")}</span>
               </label>
               {options.cliArchive && (
                 <label
                   className="checkbox-inline"
-                  title="Разрешить агенту добавлять теги, заметки, связи и объединять чаты в проекты Connectome"
+                  title={t("cliWriteTitle")}
                 >
                   <input
                     type="checkbox"
                     checked={options.cliAllowWrite}
                     onChange={(e) => set({ cliAllowWrite: e.target.checked })}
                   />
-                  <span>Менять теги и проекты</span>
+                  <span>{t("cliWriteLabel")}</span>
                 </label>
               )}
             </>
@@ -227,20 +377,36 @@ function AiOptionsMenu({
           {agent?.supports_mcp && (
             <label
               className="checkbox-inline"
-              title="Внешние MCP-серверы, у которых в настройках включено «Доступен моделям в Connectome»"
+              title={t("cliMcpTitle")}
             >
               <input
                 type="checkbox"
                 checked={options.cliMcp}
                 onChange={(e) => set({ cliMcp: e.target.checked })}
               />
-              <span>Инструменты MCP</span>
+              <span>{t("cliMcpLabel")}</span>
+            </label>
+          )}
+          {!inChat && projects.length > 0 && (agent || options.mode !== "batch_tag") && (
+            <label className="field-group">
+              <span>{t("projectWillAddLabel")}</span>
+              <Select
+                value={options.scopeProjectId}
+                onChange={(value) => set({ scopeProjectId: value })}
+              >
+                <option value="">{t("entireArchive")}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.chat_count})
+                  </option>
+                ))}
+              </Select>
             </label>
           )}
           {!inChat && modelOf(options.agent) && (
             <>
-              <div className="ct-option-list" role="radiogroup" aria-label="Способ ответа">
-                {MODES.map((m) => (
+              <div className="ct-option-list" role="radiogroup" aria-label={t("responseModeAria")}>
+                {getModes().map((m) => (
                   <label key={m.id} className={options.mode === m.id ? "active" : ""}>
                     <input
                       type="radio"
@@ -257,10 +423,10 @@ function AiOptionsMenu({
               </div>
               {options.mode === "batch_tag" ? (
                 <label className="field-group">
-                  <span>Какой тег поставить</span>
+                  <span>{t("targetTagLabel")}</span>
                   <input
                     value={options.targetTag}
-                    placeholder="например, рефлексия"
+                    placeholder={t("targetTagPlaceholder")}
                     onChange={(e) => set({ targetTag: e.target.value.replace(/^#/, "") })}
                   />
                 </label>
@@ -268,15 +434,15 @@ function AiOptionsMenu({
                 <>
                   {tags.length > 0 && (
                     <label className="field-group">
-                      <span>Где искать</span>
+                      <span>{t("searchScopeLabel")}</span>
                       <Select
                         value={options.scopeTag}
                         onChange={(value) => set({ scopeTag: value })}
                       >
-                        <option value="">Во всём архиве</option>
-                        {tags.map((t) => (
-                          <option key={t.tag} value={t.tag}>
-                            #{t.tag} ({t.count})
+                        <option value="">{t("inEntireArchive")}</option>
+                        {tags.map((tItem) => (
+                          <option key={tItem.tag} value={tItem.tag}>
+                            #{tItem.tag} ({tItem.count})
                           </option>
                         ))}
                       </Select>
@@ -289,7 +455,7 @@ function AiOptionsMenu({
                         checked={options.onlyUser}
                         onChange={(e) => set({ onlyUser: e.target.checked })}
                       />
-                      <span>Только по моим сообщениям</span>
+                      <span>{t("onlyMyMessages")}</span>
                     </label>
                   )}
                 </>
@@ -315,14 +481,17 @@ interface DockProps {
   cliView: CliAgentsView | null;
   onRefreshCli: () => Promise<void>;
   tags: TagCount[];
+  projects: ProjectSummary[];
   notice: string | null;
   onNotice: (message: string) => void;
 }
 
-const BACKENDS: { id: Backend; label: string; hint: string }[] = [
-  { id: "connectome", label: "Connectome", hint: "Модели и агенты, которые видят архив" },
-  { id: "gemini", label: "Gemini", hint: GEMINI_LIMIT_DETAILS },
-];
+function getBackends(): { id: Backend; label: string; hint: string }[] {
+  return [
+    { id: "connectome", label: "Connectome", hint: tStatic("backendConnectomeHint") },
+    { id: "gemini", label: "Gemini", hint: getGeminiLimitDetails() },
+  ];
+}
 
 interface ProviderGroup {
   key: string;
@@ -376,9 +545,14 @@ function activeProviderGroup(options: AiOptions, groups: ProviderGroup[]): Provi
   return null;
 }
 
-/** Floating Antigravity-style pill bubbles above the mobile composer (backend + provider). */
-function ComposerPills({ ...dock }: DockProps) {
-  const activeBackend = BACKENDS.find((b) => b.id === dock.backend) ?? BACKENDS[0];
+/** Floating Antigravity-style pill bubbles above the mobile composer (backend + provider + project). */
+function ComposerPills({
+  inChat = false,
+  ...dock
+}: DockProps & { inChat?: boolean }) {
+  const t = useTranslator(chatDict);
+  const backends = getBackends();
+  const activeBackend = backends.find((b) => b.id === dock.backend) ?? backends[0];
   const groups = buildProviderGroups(dock.choices, dock.cliView);
   const current = activeProviderGroup(dock.options, groups);
 
@@ -387,7 +561,7 @@ function ComposerPills({ ...dock }: DockProps) {
       <Menu
         up
         align="left"
-        title="Где вести чат"
+        title={t("chatBackendAria")}
         buttonClassName="ct-composer-pill"
         trigger={
           <>
@@ -402,7 +576,7 @@ function ComposerPills({ ...dock }: DockProps) {
         }
       >
         {(close) =>
-          BACKENDS.map((b) => (
+          backends.map((b) => (
             <button
               key={b.id}
               type="button"
@@ -431,14 +605,14 @@ function ComposerPills({ ...dock }: DockProps) {
       </Menu>
 
       {dock.backend === "gemini" ? (
-        <span className="ct-composer-pill is-static" title={GEMINI_LIMIT_DETAILS}>
-          <span>{GEMINI_LIMIT}</span>
+        <span className="ct-composer-pill is-static" title={getGeminiLimitDetails()}>
+          <span>{getGeminiLimit()}</span>
         </span>
       ) : (
         <Menu
           up
           align="right"
-          title="Провайдер"
+          title={t("providerLabel")}
           buttonClassName="ct-composer-pill"
           trigger={
             <>
@@ -447,7 +621,7 @@ function ComposerPills({ ...dock }: DockProps) {
                 isCli={current?.kind === "cli"}
                 size={14}
               />
-              <span>{current?.label ?? "Провайдер"}</span>
+              <span>{current?.label ?? t("providerLabel")}</span>
               <ChevronDown size={14} className="ct-pill-chev" />
             </>
           }
@@ -458,7 +632,10 @@ function ComposerPills({ ...dock }: DockProps) {
                 const isActive = current?.key === g.key;
                 const countHint =
                   g.kind === "api"
-                    ? `${g.models.length} мод.`
+                    ? t("providerModelCount", {
+                        count: g.models.length,
+                        unit: plural(g.models.length, ["мод.", "мод.", "мод."], ["model", "models"]),
+                      })
                     : g.hint;
                 return (
                   <button
@@ -505,13 +682,21 @@ function ComposerPills({ ...dock }: DockProps) {
                 >
                   <Plus size={15} />
                   <span className="ct-menu-item-text">
-                    <span>Добавить провайдера</span>
+                    <span>{t("addProvider")}</span>
                   </span>
                 </button>
               )}
             </>
           )}
         </Menu>
+      )}
+      {!inChat && dock.backend === "connectome" && dock.projects.length > 0 && (Boolean(findCliAgent(dock.options, dock.cliView)) || dock.options.mode !== "batch_tag") && (
+        <ProjectScopeButton
+          projects={dock.projects}
+          value={dock.options.scopeProjectId}
+          onChange={(projectId) => dock.onOptionsChange({ ...dock.options, scopeProjectId: projectId })}
+          buttonClassName="ct-composer-pill"
+        />
       )}
     </div>
   );
@@ -525,18 +710,20 @@ function ModelPill({
   onAddModel,
   cliView,
   tags,
+  projects,
   inChat = false,
 }: AiOptionsMenuProps) {
+  const t = useTranslator(chatDict);
   const groups = buildProviderGroups(choices, cliView);
   const current = activeProviderGroup(options, groups);
   const cli = findCliAgent(options, cliView);
   const apiModel = modelOf(options.agent)?.model;
-  const fullLabel = cli ? options.cliModel || "По умолчанию" : apiModel || "Выбрать модель";
+  const fullLabel = cli ? options.cliModel || t("defaultLabel") : apiModel || t("selectModel");
   const label =
     cli && !options.cliModel
-      ? "По умолчанию"
+      ? t("defaultLabel")
       : !cli && !apiModel
-        ? "Выбрать модель"
+        ? t("selectModel")
         : shortModelLabel(fullLabel, current?.label);
   const set = (patch: Partial<AiOptions>) => onChange({ ...options, ...patch });
 
@@ -546,7 +733,7 @@ function ModelPill({
         up
         align="left"
         role="dialog"
-        title="Выбрать модель"
+        title={t("selectModel")}
         buttonClassName="ct-composer-model-pill"
         trigger={
           <>
@@ -614,7 +801,7 @@ function ModelPill({
                         size={14}
                       />
                       <span className="ct-menu-item-text">
-                        <span>По умолчанию</span>
+                        <span>{t("defaultLabel")}</span>
                       </span>
                       {options.cliModel === "" && <Check size={15} className="ct-menu-tick" aria-hidden="true" />}
                     </button>
@@ -643,10 +830,10 @@ function ModelPill({
                   </div>
                 )}
                 <label className="field-group">
-                  <span>Своя модель</span>
+                  <span>{t("customModelLabel")}</span>
                   <input
                     value={options.cliModel}
-                    placeholder="Введите имя модели"
+                    placeholder={t("enterModelNamePlaceholder")}
                     maxLength={100}
                     onChange={(e) => set({ cliModel: e.target.value.replace(/\s+/g, "") })}
                   />
@@ -662,7 +849,7 @@ function ModelPill({
                       })
                     }
                   />
-                  <span>Доступ к архиву</span>
+                  <span>{t("cliArchiveLabel")}</span>
                 </label>
                 {options.cliArchive && (
                   <label className="checkbox-inline">
@@ -671,7 +858,7 @@ function ModelPill({
                       checked={options.cliAllowWrite}
                       onChange={(e) => set({ cliAllowWrite: e.target.checked })}
                     />
-                    <span>Менять теги и проекты</span>
+                    <span>{t("cliWriteLabel")}</span>
                   </label>
                 )}
                 {cli.supports_mcp && (
@@ -681,7 +868,7 @@ function ModelPill({
                       checked={options.cliMcp}
                       onChange={(e) => set({ cliMcp: e.target.checked })}
                     />
-                    <span>Инструменты MCP</span>
+                    <span>{t("cliMcpLabel")}</span>
                   </label>
                 )}
               </>
@@ -697,18 +884,35 @@ function ModelPill({
                 }}
               >
                 <Plus size={15} />
-                <span>Добавить свою модель</span>
+                <span>{t("addCustomModel")}</span>
               </button>
+            )}
+
+            {!inChat && projects.length > 0 && (cli || options.mode !== "batch_tag") && (
+              <label className="field-group">
+                <span>{t("projectWillAddLabel")}</span>
+                <Select
+                  value={options.scopeProjectId}
+                  onChange={(value) => set({ scopeProjectId: value })}
+                >
+                  <option value="">{t("entireArchive")}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.chat_count})
+                    </option>
+                  ))}
+                </Select>
+              </label>
             )}
 
             {!inChat && apiModel && (
               <>
                 {options.mode === "batch_tag" ? (
                   <label className="field-group">
-                    <span>Какой тег поставить</span>
+                    <span>{t("targetTagLabel")}</span>
                     <input
                       value={options.targetTag}
-                      placeholder="например, рефлексия"
+                      placeholder={t("targetTagPlaceholder")}
                       onChange={(e) => set({ targetTag: e.target.value.replace(/^#/, "") })}
                     />
                   </label>
@@ -716,15 +920,15 @@ function ModelPill({
                   <>
                     {tags.length > 0 && (
                       <label className="field-group">
-                        <span>Где искать</span>
+                        <span>{t("searchScopeLabel")}</span>
                         <Select
                           value={options.scopeTag}
                           onChange={(value) => set({ scopeTag: value })}
                         >
-                          <option value="">Во всём архиве</option>
-                          {tags.map((t) => (
-                            <option key={t.tag} value={t.tag}>
-                              #{t.tag} ({t.count})
+                          <option value="">{t("inEntireArchive")}</option>
+                          {tags.map((tItem) => (
+                            <option key={tItem.tag} value={tItem.tag}>
+                              #{tItem.tag} ({tItem.count})
                             </option>
                           ))}
                         </Select>
@@ -737,7 +941,7 @@ function ModelPill({
                           checked={options.onlyUser}
                           onChange={(e) => set({ onlyUser: e.target.checked })}
                         />
-                        <span>Только по моим сообщениям</span>
+                        <span>{t("onlyMyMessages")}</span>
                       </label>
                     )}
                   </>
@@ -753,10 +957,12 @@ function ModelPill({
 
 /** The recess under the input, in the same place on the home page, in a chat and in Gemini. */
 function BackendTray({ inChat, ...dock }: DockProps & { inChat: boolean }) {
+  const t = useTranslator(chatDict);
+  const backends = getBackends();
   return (
     <div className="ct-tray">
-      <div className="ct-backend" role="group" aria-label="Где вести чат">
-        {BACKENDS.map((b) => (
+      <div className="ct-backend" role="group" aria-label={t("chatBackendAria")}>
+        {backends.map((b) => (
           <button
             key={b.id}
             type="button"
@@ -771,8 +977,8 @@ function BackendTray({ inChat, ...dock }: DockProps & { inChat: boolean }) {
         ))}
       </div>
       {dock.backend === "gemini" ? (
-        <span className="ct-backend-limit" title={GEMINI_LIMIT_DETAILS}>
-          {GEMINI_LIMIT}
+        <span className="ct-backend-limit" title={getGeminiLimitDetails()}>
+          {getGeminiLimit()}
         </span>
       ) : (
         <AiOptionsMenu
@@ -782,7 +988,16 @@ function BackendTray({ inChat, ...dock }: DockProps & { inChat: boolean }) {
           onAddModel={dock.onAddModel}
           cliView={dock.cliView}
           tags={dock.tags}
+          projects={dock.projects}
           inChat={inChat}
+        />
+      )}
+      {!inChat && dock.backend === "connectome" && dock.projects.length > 0 && (Boolean(findCliAgent(dock.options, dock.cliView)) || dock.options.mode !== "batch_tag") && (
+        <ProjectScopeButton
+          projects={dock.projects}
+          value={dock.options.scopeProjectId}
+          onChange={(projectId) => dock.onOptionsChange({ ...dock.options, scopeProjectId: projectId })}
+          buttonClassName="ct-composer-pill"
         />
       )}
     </div>
@@ -854,6 +1069,7 @@ export function HomeBar({
   onAsk: (text: string, onStarted: () => void) => void;
   rowOnly?: boolean;
 }) {
+  const t = useTranslator(chatDict);
   const [homeMode, setHomeMode] = useState<HomeBarMode>(loadHomeMode);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -896,25 +1112,37 @@ export function HomeBar({
     onAsk(text, () => setDraft(""));
   };
 
+  const activeProject = dock.options.scopeProjectId
+    ? dock.projects.find((p) => p.id === dock.options.scopeProjectId) ?? null
+    : null;
   const placeholder = dictation.listening
-    ? "Слушаю…"
+    ? t("listening")
     : cliAgent
-      ? `Сообщение для ${cliAgent.label}…`
+      ? activeProject
+        ? t("phAskCliProject", { agent: cliAgent.label, project: activeProject.name })
+        : t("phAskCli", { agent: cliAgent.label })
       : dock.options.mode === "synthesize"
-        ? "О чём сделать подробный разбор по архиву…"
+        ? activeProject
+          ? t("phSynthProject", { project: activeProject.name })
+          : t("phSynth")
         : dock.options.mode === "batch_tag"
-          ? "Для какой темы подобрать чаты под тег…"
-          : "Спросить AI по архиву…";
+          ? t("phBatchTag")
+          : activeProject
+            ? t("phAskAiProject", { project: activeProject.name })
+            : t("phAskAi");
 
   const isSimpleAsk =
     homeMode === "ask" && (!hasModel || dock.options.mode === "auto" || dock.options.mode === "rag");
+  const showProjectScope =
+    askActive && dock.projects.length > 0 && (Boolean(cliAgent) || dock.options.mode !== "batch_tag");
 
   return (
     <Dock {...dockForMenu}>
       <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
-        {!rowOnly && <ComposerPills {...dockForMenu} />}
+        {!rowOnly && <ComposerPills {...dockForMenu} inChat={false} />}
         {!rowOnly && isConnectome && (
-          <div className="ct-home-modes" role="group" aria-label="Режим строки на главной">
+          <div className="ct-home-top-row">
+            <div className="ct-home-modes" role="group" aria-label={t("homeModeAria")}>
             <button
               type="button"
               className={isSimpleAsk ? "active" : ""}
@@ -929,7 +1157,7 @@ export function HomeBar({
               }
             >
               <Sparkles size={14} />
-              <span>Спросить AI</span>
+              <span>{t("homeAskAi")}</span>
             </button>
             {hasModel && (
               <>
@@ -938,20 +1166,20 @@ export function HomeBar({
                   className={homeMode === "ask" && dock.options.mode === "synthesize" ? "active" : ""}
                   aria-pressed={homeMode === "ask" && dock.options.mode === "synthesize"}
                   onClick={() => chooseMode("ask", "synthesize")}
-                  title="Подробный разбор по множеству чатов"
+                  title={t("homeSynthesizeHint")}
                 >
                   <Layers size={14} />
-                  <span>Разбор</span>
+                  <span>{t("homeSynthesize")}</span>
                 </button>
                 <button
                   type="button"
                   className={homeMode === "ask" && dock.options.mode === "batch_tag" ? "active" : ""}
                   aria-pressed={homeMode === "ask" && dock.options.mode === "batch_tag"}
                   onClick={() => chooseMode("ask", "batch_tag")}
-                  title="Подобрать чаты по теме для тега"
+                  title={t("homeTagsHint")}
                 >
                   <Tag size={14} />
-                  <span>Теги</span>
+                  <span>{t("homeTags")}</span>
                 </button>
               </>
             )}
@@ -960,12 +1188,22 @@ export function HomeBar({
               className={homeMode === "search" ? "active" : ""}
               aria-pressed={homeMode === "search"}
               onClick={() => chooseMode("search")}
-              title="Открывает поиск по чатам (Ctrl+K)"
+              title={t("homeSearchHint")}
             >
               <Search size={14} />
-              <span>Поиск</span>
+              <span>{t("homeSearch")}</span>
             </button>
           </div>
+          {showProjectScope && (
+            <ProjectScopeButton
+              projects={dock.projects}
+              value={dock.options.scopeProjectId}
+              onChange={(projectId) =>
+                dockForMenu.onOptionsChange({ ...dockForMenu.options, scopeProjectId: projectId })
+              }
+            />
+          )}
+        </div>
         )}
         {!rowOnly && (
           <div className={`gem-composer-capsule ${askActive ? "is-ask" : "is-search"}`}>
@@ -977,7 +1215,7 @@ export function HomeBar({
                   rows={1}
                   value={draft}
                   placeholder={placeholder}
-                  aria-label="Вопрос для AI"
+                  aria-label={t("homeQuestionAria")}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -991,7 +1229,7 @@ export function HomeBar({
                     <Menu
                       up
                       align="left"
-                      title="Режим"
+                      title={t("modeTitle")}
                       buttonClassName="gem-composer-circle-btn ct-composer-mode-btn"
                       trigger={
                         dock.options.mode === "synthesize" ? (
@@ -1020,7 +1258,7 @@ export function HomeBar({
                           >
                             <Sparkles size={15} />
                             <span className="ct-menu-item-text">
-                              <span>Спросить AI</span>
+                              <span>{t("homeAskAi")}</span>
                             </span>
                           </button>
                           {hasModel && (
@@ -1035,8 +1273,8 @@ export function HomeBar({
                               >
                                 <Layers size={15} />
                                 <span className="ct-menu-item-text">
-                                  <span>Разбор</span>
-                                  <small>Подробный разбор по множеству чатов</small>
+                                  <span>{t("homeSynthesize")}</span>
+                                  <small>{t("homeSynthesizeHint")}</small>
                                 </span>
                               </button>
                               <button
@@ -1049,8 +1287,8 @@ export function HomeBar({
                               >
                                 <Tag size={15} />
                                 <span className="ct-menu-item-text">
-                                  <span>Теги</span>
-                                  <small>Подобрать чаты по теме для тега</small>
+                                  <span>{t("homeTags")}</span>
+                                  <small>{t("homeTagsHint")}</small>
                                 </span>
                               </button>
                             </>
@@ -1065,8 +1303,8 @@ export function HomeBar({
                           >
                             <Search size={15} />
                             <span className="ct-menu-item-text">
-                              <span>Поиск</span>
-                              <small>Открыть поиск по чатам</small>
+                              <span>{t("homeSearch")}</span>
+                              <small>{t("homeSearchMenuHint")}</small>
                             </span>
                           </button>
                         </>
@@ -1079,6 +1317,7 @@ export function HomeBar({
                       onAddModel={dockForMenu.onAddModel}
                       cliView={dockForMenu.cliView}
                       tags={dockForMenu.tags}
+                      projects={dockForMenu.projects}
                       inChat={false}
                     />
                   </div>
@@ -1089,7 +1328,7 @@ export function HomeBar({
                       className="gem-composer-send-btn"
                       onClick={submit}
                       disabled={!draft.trim()}
-                      title="Отправить"
+                      title={t("send")}
                     >
                       <ArrowUp size={17} />
                     </button>
@@ -1107,10 +1346,10 @@ export function HomeBar({
                   {isConnectome ? <Search size={17} /> : <Plus size={18} />}
                   <span>
                     {dictation.listening
-                      ? "Слушаю…"
+                      ? t("listening")
                       : !isConnectome
-                        ? "Спросите Gemini…"
-                        : "Найти чат в архиве… (Ctrl+K)"}
+                        ? t("askGeminiPlaceholder")
+                        : t("searchArchivePlaceholder")}
                   </span>
                 </button>
                 <div className="gem-composer-actions-right">
@@ -1119,7 +1358,7 @@ export function HomeBar({
                       type="button"
                       className="gem-composer-circle-btn ct-composer-mode-btn"
                       onClick={() => chooseMode("ask")}
-                      title="Вернуться к вопросу AI"
+                      title={t("backToAskAi")}
                     >
                       <Sparkles size={16} />
                     </button>
@@ -1157,11 +1396,12 @@ export function Composer({
   onSubmit,
   ...dock
 }: ComposerProps) {
+  const t = useTranslator(chatDict);
   const dictation = useDictation({ onText: onValueChange, onError: dock.onNotice });
   return (
     <Dock {...dock}>
       <div className="ct-composer">
-        <ComposerPills {...dock} />
+        <ComposerPills {...dock} inChat={inChat} />
         <div className="gem-composer-capsule is-ask">
           <textarea
             ref={inputRef}
@@ -1169,7 +1409,7 @@ export function Composer({
             rows={1}
             value={value}
             placeholder={placeholder}
-            aria-label="Сообщение для AI"
+            aria-label={t("messageForAiAria")}
             onChange={(e) => onValueChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1188,6 +1428,7 @@ export function Composer({
                   onAddModel={dock.onAddModel}
                   cliView={dock.cliView}
                   tags={dock.tags}
+                  projects={dock.projects}
                   inChat={inChat}
                 />
               )}
@@ -1199,7 +1440,7 @@ export function Composer({
                 className="gem-composer-send-btn"
                 onClick={onSubmit}
                 disabled={busy || !value.trim()}
-                title="Отправить"
+                title={t("send")}
               >
                 {busy ? <Loader2 size={17} className="spin" /> : <ArrowUp size={17} />}
               </button>
@@ -1221,7 +1462,8 @@ function MicButton({
   toggle: () => void;
   disabled?: boolean;
 }) {
-  const label = listening ? "Остановить запись" : "Продиктовать";
+  const t = useTranslator(chatDict);
+  const label = listening ? t("stopDictation") : t("dictate");
   return (
     <button
       type="button"

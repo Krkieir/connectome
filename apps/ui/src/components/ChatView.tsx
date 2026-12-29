@@ -29,6 +29,10 @@ import type {
 } from "../api/types";
 import { extractElicitations, type InlineImageBlock } from "../utils/elicitations";
 import type { SourceCitation } from "../utils/markdown";
+import { createTranslator, getIntlLocale, useI18n, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
+
+const tStatic = createTranslator(chatDict);
 import {
   BatchTagPreviewCard,
   type BatchTagMetadataPayload,
@@ -96,6 +100,7 @@ function GeminiInlineImage({
   image: InlineImageBlock;
   onOpenLightbox: (url: string) => void;
 }) {
+  const t = useTranslator(chatDict);
   const [orientation, setOrientation] = useState<"portrait" | "landscape" | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -122,7 +127,7 @@ function GeminiInlineImage({
         type="button"
         className="gem-inline-img-btn"
         onClick={() => onOpenLightbox(image.url)}
-        title={image.alt || image.caption || "Открыть изображение"}
+        title={image.alt || image.caption || t("openImage")}
       >
         <img
           src={image.url}
@@ -232,10 +237,12 @@ function ProviderAvatar({ provider }: { provider: Provider }) {
 
 function formatDuration(secs: number): string {
   if (!Number.isFinite(secs) || secs <= 0) return "";
-  if (secs < 60) return `${Math.max(1, Math.round(secs))} сек`;
+  if (secs < 60) return tStatic("durationSeconds", { s: Math.max(1, Math.round(secs)) });
   const m = Math.floor(secs / 60);
   const s = Math.round(secs % 60);
-  return s > 0 ? `${m} мин ${s} сек` : `${m} мин`;
+  return s > 0
+    ? tStatic("durationMinutesSeconds", { m, s })
+    : tStatic("durationMinutes", { m });
 }
 
 function hostFromUrl(url: string): string {
@@ -259,6 +266,8 @@ function AttachmentGallery({
   sourceUrl?: string | null;
   timestamp?: string | null;
 }) {
+  const t = useTranslator(chatDict);
+  const intlLocale = getIntlLocale();
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
 
   const visible = useMemo(() => {
@@ -319,7 +328,7 @@ function AttachmentGallery({
               <div className="attachment-audio-head">
                 <FileAudio size={14} />
                 <span title={att.filename}>{att.filename}</span>
-                <a href={url} download={att.filename} title="Скачать">
+                <a href={url} download={att.filename} title={t("download")}>
                   <Download size={12} />
                 </a>
               </div>
@@ -334,7 +343,7 @@ function AttachmentGallery({
               <video src={url} controls preload="metadata" />
               <div className="attachment-audio-head">
                 <span title={att.filename}>{att.filename}</span>
-                <a href={url} download={att.filename} title="Скачать">
+                <a href={url} download={att.filename} title={t("download")}>
                   <Download size={12} />
                 </a>
               </div>
@@ -349,7 +358,7 @@ function AttachmentGallery({
               : `${(att.size_bytes / (1024 * 1024)).toFixed(1)} MB`
             : "";
         const timeLabel = timestamp
-          ? new Date(timestamp).toLocaleString("ru-RU", {
+          ? new Date(timestamp).toLocaleString(intlLocale, {
               day: "numeric",
               month: "short",
               hour: "2-digit",
@@ -368,7 +377,7 @@ function AttachmentGallery({
           const badge = docBadgeLabel(att, displayName);
           const subtitle = [
             sizeLabel,
-            !url && isRemote ? "Удалённый файл (не загружен)" : "",
+            !url && isRemote ? t("remoteFileNotDownloaded") : "",
             !url && !isRemote && timeLabel ? timeLabel : "",
           ]
             .filter(Boolean)
@@ -393,7 +402,7 @@ function AttachmentGallery({
                   download={url ? displayName : undefined}
                   className="attachment-doc-open-btn"
                 >
-                  Открыть
+                  {t("open")}
                 </a>
               )}
             </div>
@@ -468,6 +477,7 @@ export function ChatView({
   activeReportId?: string | null;
   onToggleReport?: (payload: ActiveImmersivePanel | null) => void;
 }) {
+  const { locale, intlLocale } = useI18n();
   const [branchChoices, setBranchChoices] = useState<Record<string, number>>({});
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const [expandedToolNodes, setExpandedToolNodes] = useState<Record<string, boolean>>({});
@@ -526,7 +536,7 @@ export function ChatView({
           remainingWidgets: WidgetRef[];
         }
       >(),
-    [client, chat.provider],
+    [client, chat.provider, locale],
   );
 
   const activeSet = useMemo(() => buildActivePathSet(chat), [chat]);
@@ -645,7 +655,7 @@ export function ChatView({
               className="gem-load-earlier-btn"
               onClick={loadEarlier}
             >
-              Показать более ранние сообщения (ещё {hiddenCount})
+              {tStatic("loadEarlier", { count: hiddenCount })}
             </button>
           </div>
         )}
@@ -682,8 +692,8 @@ export function ChatView({
                 : null;
             const thinkingLabel =
               thinkingElapsed && thinkingElapsed > 0
-                ? `Рассуждения · ${formatDuration(thinkingElapsed)}`
-                : "Показать рассуждения";
+                ? tStatic("thinkingWithDuration", { duration: formatDuration(thinkingElapsed) })
+                : tStatic("showThinking");
             const toolCalls = Array.isArray(meta?.tool_calls)
               ? (meta.tool_calls as ToolCallMeta[])
               : [];
@@ -697,7 +707,7 @@ export function ChatView({
               typeof meta?.duration_seconds === "number" ? meta.duration_seconds : null;
             const responseMetaParts: string[] = [];
             if (durationSecs && durationSecs > 0) {
-              responseMetaParts.push(`${durationSecs.toFixed(1)} с`);
+              responseMetaParts.push(tStatic("metaSeconds", { value: durationSecs.toFixed(1) }));
             }
             if (usageMeta) {
               const totalTok =
@@ -705,9 +715,15 @@ export function ChatView({
                   ? usageMeta.total_tokens
                   : (typeof usageMeta.input_tokens === "number" ? usageMeta.input_tokens : 0) +
                     (typeof usageMeta.output_tokens === "number" ? usageMeta.output_tokens : 0);
-              if (totalTok > 0) responseMetaParts.push(`${totalTok.toLocaleString("ru-RU")} ток.`);
+              if (totalTok > 0) {
+                responseMetaParts.push(
+                  tStatic("metaTokens", { value: totalTok.toLocaleString(intlLocale) }),
+                );
+              }
               if (thinkingTokens > 0) {
-                responseMetaParts.push(`мысли ${thinkingTokens.toLocaleString("ru-RU")} ток.`);
+                responseMetaParts.push(
+                  tStatic("metaThinkingTokens", { value: thinkingTokens.toLocaleString(intlLocale) }),
+                );
               }
             }
             const responseMetaLine =
@@ -892,13 +908,13 @@ export function ChatView({
                           [node.id]: !isUserExpanded,
                         }))
                       }
-                      title={isUserExpanded ? "Свернуть" : "Развернуть"}
+                      title={isUserExpanded ? tStatic("collapse") : tStatic("expand")}
                     >
                       <ChevronDown
                         size={14}
                         className={`gem-thinking-chevron ${isUserExpanded ? "open" : ""}`}
                       />
-                      <span>{isUserExpanded ? "Свернуть" : "Развернуть"}</span>
+                      <span>{isUserExpanded ? tStatic("collapse") : tStatic("expand")}</span>
                     </button>
                   )}
                   <AttachmentGallery
@@ -914,11 +930,11 @@ export function ChatView({
                         <div
                           key={`${ua.id ?? ua.filename ?? idx}`}
                           className="attachment-chip attachment-chip-unavailable"
-                          title={ua.reason ?? "Файл недоступен или удалён на сервере провайдера"}
+                          title={ua.reason ?? tStatic("fileUnavailableReason")}
                         >
                           <AlertCircle size={13} />
-                          <span>{ua.filename ?? "Файл"}</span>
-                          <span className="attachment-chip-size">недоступен</span>
+                          <span>{ua.filename ?? tStatic("fileFallback")}</span>
+                          <span className="attachment-chip-size">{tStatic("fileUnavailableBadge")}</span>
                         </div>
                       ))}
                     </div>
@@ -932,7 +948,7 @@ export function ChatView({
                       onClick={() =>
                         shiftBranch(parentKey, siblingIndex, siblingsCount, -1)
                       }
-                      title="Предыдущая ветка"
+                      title={tStatic("prevBranch")}
                     >
                       <ChevronLeft size={13} />
                     </button>
@@ -945,7 +961,7 @@ export function ChatView({
                       onClick={() =>
                         shiftBranch(parentKey, siblingIndex, siblingsCount, 1)
                       }
-                      title="Следующая ветка"
+                      title={tStatic("nextBranch")}
                     >
                       <ChevronRight size={13} />
                     </button>
@@ -981,8 +997,10 @@ export function ChatView({
                 >
                   <Terminal size={13} />
                   <span className="gem-tool-pill-label">
-                    {isError ? "Ошибка инструмента" : "Результат инструмента"}
-                    {exitCode !== null && exitCode !== 0 ? ` (код ${exitCode})` : ""}
+                    {isError ? tStatic("toolError") : tStatic("toolResult")}
+                    {exitCode !== null && exitCode !== 0
+                      ? tStatic("toolExitCode", { code: exitCode })
+                      : ""}
                   </span>
                   {!isToolOpen && cleanedPreview && (
                     <span className="gem-tool-pill-preview">{cleanedPreview}</span>
@@ -1014,10 +1032,10 @@ export function ChatView({
               const sender = typeof meta?.system_sender === "string" ? meta.system_sender : null;
               const label =
                 stepType === "CHECKPOINT"
-                  ? "Контрольная точка · сжатие контекста"
+                  ? tStatic("systemCheckpoint")
                   : sender
-                    ? `Системное сообщение · ${sender.split("/").pop() ?? sender}`
-                    : "Системное сообщение";
+                    ? tStatic("systemMessageSender", { sender: sender.split("/").pop() ?? sender })
+                    : tStatic("systemMessage");
               return (
                 <div key={node.id} className="gem-turn gem-turn-tool">
                   <button
@@ -1128,10 +1146,12 @@ export function ChatView({
                     <div className="gem-thinking-wrap">
                       <span
                         className="gem-thinking-pill gem-thinking-tokens-only"
-                        title="CLI не передаёт текст рассуждений в stream-json, только число thinking-токенов"
+                        title={tStatic("thinkingTokensOnlyTitle")}
                       >
                         <Sparkles size={13} />
-                        <span>Размышлял · {thinkingTokens.toLocaleString("ru-RU")} ток.</span>
+                        <span>
+                          {tStatic("thoughtTokens", { count: thinkingTokens.toLocaleString(intlLocale) })}
+                        </span>
                       </span>
                     </div>
                   ) : null}
@@ -1336,7 +1356,7 @@ export function ChatView({
                         : undefined;
                       const ov: AudioOverviewMeta = {
                         title: m.title,
-                        subtitle: m.subtitle ?? "Музыка, сгенерированная Gemini",
+                        subtitle: m.subtitle ?? tStatic("geminiGeneratedMusic"),
                         filename: m.filename ?? null,
                         mime_type: m.mime_type ?? null,
                         duration_secs: null,
@@ -1420,7 +1440,7 @@ export function ChatView({
                                     <CornerDownRight size={14} />
                                   )}
                                   <span>
-                                    {isCopied ? "Скопировано" : item.label}
+                                    {isCopied ? tStatic("copied") : item.label}
                                   </span>
                                 </button>
                               );
@@ -1445,11 +1465,11 @@ export function ChatView({
                         <div
                           key={`${ua.id ?? ua.filename ?? idx}`}
                           className="attachment-chip attachment-chip-unavailable"
-                          title={ua.reason ?? "Файл недоступен или удалён на сервере провайдера"}
+                          title={ua.reason ?? tStatic("fileUnavailableReason")}
                         >
                           <AlertCircle size={13} />
-                          <span>{ua.filename ?? "Файл"}</span>
-                          <span className="attachment-chip-size">недоступен</span>
+                          <span>{ua.filename ?? tStatic("fileFallback")}</span>
+                          <span className="attachment-chip-size">{tStatic("fileUnavailableBadge")}</span>
                         </div>
                       ))}
                     </div>
@@ -1482,7 +1502,7 @@ export function ChatView({
                         }
                       >
                         <Globe size={13} />
-                        <span>Источники ({webCitations.length})</span>
+                        <span>{tStatic("sourcesCount", { count: webCitations.length })}</span>
                         <ChevronDown
                           size={14}
                           className={`gem-thinking-chevron ${isSourcesOpen ? "open" : ""}`}
@@ -1521,7 +1541,7 @@ export function ChatView({
 
                   {relatedQueries.length > 0 && (
                     <div className="gem-elicitations-stack">
-                      <div className="gem-elicitations-msg">Похожие вопросы</div>
+                      <div className="gem-elicitations-msg">{tStatic("relatedQueries")}</div>
                       <div className="gem-elicitations-chips">
                         {relatedQueries.map((q, qIdx) => {
                           const key = `${node.id}_rq_${qIdx}`;
@@ -1539,7 +1559,7 @@ export function ChatView({
                               ) : (
                                 <CornerDownRight size={14} />
                               )}
-                              <span>{isCopied ? "Скопировано" : q}</span>
+                              <span>{isCopied ? tStatic("copied") : q}</span>
                             </button>
                           );
                         })}
@@ -1550,7 +1570,7 @@ export function ChatView({
                   {internalCitations.length > 0 && (
                     <div className="ai-citations-wrap">
                       <div className="ai-citations-label">
-                        Проверенные источники ({internalCitations.length}):
+                        {tStatic("verifiedSourcesColon", { count: internalCitations.length })}
                       </div>
                       <div className="ai-citations-grid">
                         {internalCitations.map((c, idx) => (
@@ -1594,7 +1614,7 @@ export function ChatView({
                       type="button"
                       className="gem-action-btn"
                       onClick={() => handleCopyMessage(node)}
-                      title="Копировать ответ"
+                      title={tStatic("copyResponse")}
                     >
                       {copiedId === node.id ? <Check size={15} /> : <Copy size={15} />}
                     </button>
@@ -1607,7 +1627,7 @@ export function ChatView({
                           onClick={() =>
                             shiftBranch(parentKey, siblingIndex, siblingsCount, -1)
                           }
-                          title="Предыдущий вариант"
+                          title={tStatic("prevDraft")}
                         >
                           <ChevronLeft size={13} />
                         </button>
@@ -1620,7 +1640,7 @@ export function ChatView({
                           onClick={() =>
                             shiftBranch(parentKey, siblingIndex, siblingsCount, 1)
                           }
-                          title="Следующий вариант"
+                          title={tStatic("nextDraft")}
                         >
                           <ChevronRight size={13} />
                         </button>
@@ -1628,7 +1648,7 @@ export function ChatView({
                     )}
                     {node.timestamp && (
                       <span className="gem-msg-time">
-                        {new Date(node.timestamp).toLocaleTimeString([], {
+                        {new Date(node.timestamp).toLocaleTimeString(intlLocale, {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
@@ -1652,7 +1672,7 @@ export function ChatView({
             >
               <X size={20} />
             </button>
-            <img src={lightboxUrl} alt="attachment preview" className="lightbox-img" />
+            <img src={lightboxUrl} alt={tStatic("attachmentPreviewAlt")} className="lightbox-img" />
           </div>
         </div>
       )}

@@ -11,6 +11,8 @@ import {
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { GeminiSyncProgress, PerplexityAuthStatus } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 export function PerplexitySyncWidget({
   client,
@@ -21,6 +23,7 @@ export function PerplexitySyncWidget({
   archiveReady: boolean;
   onSyncFinished?: () => void;
 }) {
+  const t = useTranslator(settingsDict);
   const [auth, setAuth] = useState<PerplexityAuthStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [fullResync, setFullResync] = useState(false);
@@ -73,11 +76,11 @@ export function PerplexitySyncWidget({
 
   const handleOpenLogin = async () => {
     setError(null);
-    setLoginMsg("Открываю окно входа Perplexity...");
+    setLoginMsg(t("widgetPerplexityOpeningLogin"));
     try {
       await client.openPerplexityLogin();
       await refreshAuth();
-      setLoginMsg("Вход выполнен / сессия обновлена.");
+      setLoginMsg(t("widgetLoginUpdated"));
       onSyncFinished?.();
     } catch (err) {
       setLoginMsg(null);
@@ -128,7 +131,7 @@ export function PerplexitySyncWidget({
       imported: 0,
       skipped: 0,
       errors: 0,
-      chat_title: "Загрузка списка тредов Perplexity...",
+      chat_title: t("widgetPerplexityLoadingList"),
       last_error: null,
       provider: "perplexity",
     });
@@ -146,7 +149,7 @@ export function PerplexitySyncWidget({
     try {
       const text = await file.text();
       const res = await client.importPerplexityJson(text);
-      setImportMsg(`Импортировано тредов: ${res.imported}, пропущено без изменений: ${res.skipped}`);
+      setImportMsg(t("widgetImportedThreads", { imported: res.imported, skipped: res.skipped }));
       onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -157,30 +160,30 @@ export function PerplexitySyncWidget({
     <div className="gemini-sync-card">
       <div className="gemini-sync-header">
         <div className="gemini-sync-title">
-          <strong>Синхронизация с Perplexity</strong>
+          <strong>{t("widgetPerplexityTitle")}</strong>
         </div>
         {auth?.authenticated ? (
           <span className="status-pill ok">
             <CheckCircle2 size={13} />
             <span>
-              {auth.label && auth.label !== "Perplexity" ? auth.label : "Сессия активна"}
+              {auth.label && auth.label !== "Perplexity" ? auth.label : t("sessionActive")}
               {auth.source ? ` (${auth.source})` : ""}
             </span>
           </span>
         ) : (
-          <span className="status-pill">Не подключено</span>
+          <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
 
       <div className="gemini-sync-actions">
         <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>
           <LogIn size={14} />
-          <span>Войти в Perplexity</span>
+          <span>{t("widgetPerplexitySignIn")}</span>
         </button>
 
         <button type="button" className="btn-secondary" onClick={() => void refreshAuth()} disabled={syncing}>
           <RefreshCw size={14} />
-          <span>Проверить сессию</span>
+          <span>{t("checkSession")}</span>
         </button>
 
         <button type="button" className="btn-secondary" onClick={() => setShowManual((v) => !v)} disabled={syncing}>
@@ -193,10 +196,10 @@ export function PerplexitySyncWidget({
           className="btn-secondary"
           onClick={() => fileInputRef.current?.click()}
           disabled={syncing || !archiveReady}
-          title="Импорт JSON-экспорта тредов Perplexity (/rest/thread/<slug>)"
+          title={t("widgetPerplexityImportTitle")}
         >
           <Upload size={14} />
-          <span>Импорт JSON</span>
+          <span>{t("importJson")}</span>
         </button>
         <input
           ref={fileInputRef}
@@ -213,7 +216,7 @@ export function PerplexitySyncWidget({
         {auth?.authenticated && (
           <button type="button" className="btn-secondary" onClick={handleLogout} disabled={syncing}>
             <LogOut size={14} />
-            <span>Выйти</span>
+            <span>{t("signOut")}</span>
           </button>
         )}
       </div>
@@ -224,11 +227,11 @@ export function PerplexitySyncWidget({
             rows={2}
             value={manualCookie}
             onChange={(e) => setManualCookie(e.target.value)}
-            placeholder="Строка Cookie из DevTools www.perplexity.ai (включая __Secure-next-auth.session-token)"
+            placeholder={t("widgetPerplexityCookiePlaceholder")}
           />
           <div className="manual-cookies-actions">
             <button type="button" className="btn-primary" onClick={handleSaveManual}>
-              Сохранить сессию
+              {t("saveSession")}
             </button>
           </div>
         </div>
@@ -238,18 +241,18 @@ export function PerplexitySyncWidget({
         {!syncing ? (
           <button type="button" className="btn-primary" onClick={handleSync} disabled={!archiveReady || !auth?.authenticated}>
             <RefreshCw size={14} />
-            <span>Синхронизировать Perplexity</span>
+            <span>{t("widgetPerplexitySyncBtn")}</span>
           </button>
         ) : (
           <button type="button" className="btn-secondary" onClick={() => void client.cancelPerplexitySync()}>
             <Square size={14} />
-            <span>Остановить</span>
+            <span>{t("stop")}</span>
           </button>
         )}
 
         <label className="checkbox-inline">
           <input type="checkbox" checked={fullResync} onChange={(e) => setFullResync(e.target.checked)} disabled={syncing} />
-          <span>Полная перевыгрузка</span>
+          <span>{t("fullResync")}</span>
         </label>
       </div>
 

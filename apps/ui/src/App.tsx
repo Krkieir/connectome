@@ -77,7 +77,11 @@ import {
   resolveChatAccountLabel,
 } from "./utils/accounts";
 import { type ArchiveFilter, EMPTY_FILTER } from "./utils/archiveFilter";
+import { createTranslator, useI18n, useTranslator } from "./i18n";
+import { coreDict } from "./i18n/locales/core";
 import { formatAgo } from "./utils/format";
+
+const tCore = createTranslator(coreDict);
 import { archivedGeminiChat, chatAsContext, geminiChatId } from "./utils/geminiChat";
 import type { ThemeMode } from "./utils/palette";
 import { DEFAULT_PROVIDER_DESCRIPTORS, getProviderLabel } from "./utils/providers";
@@ -90,6 +94,7 @@ type BackTarget = { kind: "archive" } | { kind: "chat"; id: string };
 interface LiveAiSession {
   id: string;
   savedChatId: string | null;
+  projectId: string | null;
   title: string;
   model: string | null;
   updatedAt: string;
@@ -108,10 +113,10 @@ function deriveDraftTitle(message: string): string {
     message
       .split(/\r?\n/)
       .find((line) => line.trim().length > 0)
-      ?.trim() ?? "Новый чат";
+      ?.trim() ?? tCore("newChat");
   const chars = [...firstLine];
   if (chars.length > 60) return `${chars.slice(0, 57).join("")}...`;
-  return firstLine || "Новый чат";
+  return firstLine || tCore("newChat");
 }
 
 const LAST_SYNC_KEY = "connectome.last-sync";
@@ -124,7 +129,7 @@ function isFinalPhase(phase: string): boolean {
 function errorText(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
   return text.includes("No AI provider profiles configured")
-    ? "Модель AI ещё не подключена. Добавьте её в «Настройки», раздел «Модели AI»."
+    ? tCore("noAiModelConfigured")
     : text;
 }
 
@@ -134,6 +139,8 @@ function getInitialTheme(): ThemeMode {
 }
 
 export function App() {
+  const { locale } = useI18n();
+  const t = useTranslator(coreDict);
   const client = useMemo(() => createApiClient(), []);
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
@@ -627,7 +634,7 @@ export function App() {
       return true;
     }
     const previewClose = document.querySelector<HTMLButtonElement>(
-      '.gem-preview-sheet button[aria-label="Закрыть превью"]',
+      '.gem-preview-sheet button[aria-label="Закрыть превью"], .gem-preview-sheet button[aria-label="Close preview"]',
     );
     if (previewClose) {
       previewClose.click();
@@ -723,7 +730,14 @@ export function App() {
   useEffect(() => {
     const win = window as unknown as { __connectomeHandleBack?: () => boolean };
     win.__connectomeHandleBack = () => backHandlerRef.current();
+    const onMouseBack = (e: MouseEvent) => {
+      if (e.button === 3 && backHandlerRef.current()) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("mouseup", onMouseBack);
     return () => {
+      window.removeEventListener("mouseup", onMouseBack);
       delete win.__connectomeHandleBack;
     };
   }, []);
@@ -758,12 +772,14 @@ export function App() {
   /** A CLI agent that still has to be set up cannot answer; the bar above the input says how. */
   const agentReady = () => {
     if (aiOptions.agent === null) {
-      notify("Выберите, кто отвечает, или добавьте модель в настройках");
+      notify(t("pickResponder"));
       return false;
     }
     if (!cliAgent || (cliAgent.installed && cliAgent.logged_in)) return true;
     notify(
-      cliAgent.installed ? `Сначала войдите в ${cliAgent.label}` : `Сначала установите ${cliAgent.label}`,
+      cliAgent.installed
+        ? t("signInFirst", { label: cliAgent.label })
+        : t("installFirst", { label: cliAgent.label }),
     );
     return false;
   };
@@ -780,7 +796,7 @@ export function App() {
       chat.metadata !== null &&
       "forked_from" in chat.metadata;
     setReplyBusyChatIds((prev) => ({ ...prev, [targetChatId]: true }));
-    notify(`${cliAgent?.label ?? "AI"} отвечает…`);
+    notify(t("agentReplying", { label: cliAgent?.label ?? "AI" }));
     try {
       let answeredIn: string;
       let copied = false;
@@ -834,7 +850,7 @@ export function App() {
       if (seq !== openSeq.current) return;
       await openChat(answeredIn, backTo);
       setComposerText("");
-      notify(copied ? "Ответ сохранён в копии чата, исходный не изменён" : "Ответ добавлен в чат");
+      notify(copied ? t("replySavedInCopy") : t("replyAdded"));
     } catch (err) {
       setErrorMsg(errorText(err));
     } finally {
@@ -865,13 +881,18 @@ export function App() {
     const nowIso = new Date().toISOString();
     const isBatchTag = !cliAgent && aiOptions.mode === "batch_tag";
     if (isBatchTag && !aiOptions.targetTag.trim()) {
-      notify("Укажите в параметрах ответа, какой тег поставить");
+      notify(t("specifyTagInOptions"));
       return;
     }
 
     const sessionId = existing ? existing.id : `pending_${Date.now()}_${++aiSessionSeq.current}`;
     const turns = existing ? existing.turns : [];
     const sessionChatId = existing ? existing.savedChatId : null;
+    const rawProjectId = fresh ? aiOptions.scopeProjectId.trim() : (existing?.projectId ?? "");
+    const activeProjectId =
+      rawProjectId && (projects.length === 0 || projects.some((p) => p.id === rawProjectId))
+        ? rawProjectId
+        : null;
 
     if (fresh) goHome();
 
@@ -895,6 +916,7 @@ export function App() {
       ensureSession({
         id: sessionId,
         savedChatId: sessionChatId,
+        projectId: null,
         title: existing?.title ?? deriveDraftTitle(text),
         model: model?.model ?? null,
         updatedAt: nowIso,
@@ -923,9 +945,14 @@ export function App() {
       return;
     }
 
-    const scope: AskScope = aiOptions.scopeTag
-      ? { type: "filtered", tags: [aiOptions.scopeTag] }
-      : { type: "all" };
+    const scope: AskScope =
+      activeProjectId || aiOptions.scopeTag
+        ? {
+            type: "filtered",
+            project_id: activeProjectId,
+            tags: aiOptions.scopeTag ? [aiOptions.scopeTag] : [],
+          }
+        : { type: "all" };
     const history = turns.map((t) => ({ role: t.role, content: t.content }));
     const answerId = `a_${Date.now()}_${aiSessionSeq.current}`;
     const updateAnswer = (change: (turn: AiSessionTurn) => AiSessionTurn) => {
@@ -940,6 +967,7 @@ export function App() {
     ensureSession({
       id: sessionId,
       savedChatId: sessionChatId,
+      projectId: activeProjectId,
       title: existing?.title ?? deriveDraftTitle(text),
       model: cliAgent ? cliAgent.label : (model?.model ?? null),
       updatedAt: nowIso,
@@ -949,7 +977,7 @@ export function App() {
         { id: answerId, role: "assistant", content: "" },
       ],
       streaming: true,
-      statusText: cliAgent ? `${cliAgent.label} отвечает…` : null,
+      statusText: cliAgent ? t("agentReplying", { label: cliAgent.label }) : null,
       batchTag: null,
     });
 
@@ -962,9 +990,10 @@ export function App() {
             message: text,
             model: aiOptions.cliModel || null,
             use_mcp: aiOptions.cliMcp && cliAgent.supports_mcp,
-            use_archive: aiOptions.cliArchive,
+            use_archive: aiOptions.cliArchive || Boolean(activeProjectId),
             allow_write: aiOptions.cliArchive && aiOptions.cliAllowWrite,
             chat_id: sessionChatId,
+            project_id: activeProjectId,
           },
           onDelta,
           (status) => updateAiSession(sessionId, (s) => ({ ...s, statusText: status })),
@@ -1071,10 +1100,10 @@ export function App() {
     } catch (err) {
       updateAiSession(sessionId, (s) => ({
         ...s,
-        turns: s.turns.map((t) =>
-          t.id === answerId
-            ? { ...t, content: `Не удалось получить ответ. ${errorText(err)}` }
-            : t,
+        turns: s.turns.map((tItem) =>
+          tItem.id === answerId
+            ? { ...tItem, content: tCore("failedToGetReply", { error: errorText(err) }) }
+            : tItem,
         ),
         streaming: false,
         statusText: null,
@@ -1106,7 +1135,7 @@ export function App() {
         } else if (evt.kind === "chat_missing") {
           setContinuedMissing(true);
         } else if (evt.kind === "sign_in_needed") {
-          setGeminiNotice("Войдите в Google, и чат откроется");
+          setGeminiNotice(tCore("signInGoogleToOpen"));
         } else {
           setErrorMsg(evt.message);
         }
@@ -1151,7 +1180,7 @@ export function App() {
     try {
       if (question) {
         await navigator.clipboard.writeText(question);
-        tellCopied("Вопрос скопирован: вставьте его через Ctrl+V");
+        tellCopied(t("questionCopied"));
       }
       showGemini({ newChat: true });
     } catch (err) {
@@ -1161,7 +1190,7 @@ export function App() {
 
   const copyContext = async (chat: ChatDocument, question = "") => {
     await navigator.clipboard.writeText([chatAsContext(chat), question].filter(Boolean).join("\n"));
-    tellCopied("Контекст скопирован: вставьте его через Ctrl+V");
+    tellCopied(t("contextCopied"));
   };
 
   const newGeminiChatWithContext = async (chat: ChatDocument, question = "") => {
@@ -1180,7 +1209,7 @@ export function App() {
       if (draft) {
         await navigator.clipboard.writeText(draft);
         setComposerText("");
-        tellCopied("Текст скопирован: вставьте его через Ctrl+V");
+        tellCopied(t("textCopied"));
       }
       showGemini({
         externalId: geminiChatId(chat),
@@ -1202,10 +1231,10 @@ export function App() {
 
   const saveGeminiChat = async (thenShowGraph: boolean) => {
     setGeminiSaving(true);
-    setGeminiNotice("Сохраняю…");
+    setGeminiNotice(t("saving"));
     try {
       const saved = await client.geminiSave();
-      setGeminiNotice(saved.changed ? "Сохранено в архив" : "В архиве уже свежая версия");
+      setGeminiNotice(saved.changed ? t("savedToArchive") : t("archiveAlreadyFresh"));
       if (thenShowGraph) {
         await openChat(saved.chat_id);
         openArchive({ mode: "graph", filter: EMPTY_FILTER });
@@ -1274,38 +1303,50 @@ export function App() {
   }, [syncFinished, syncProgress]);
 
   const sourceStatus = useMemo((): SourceStatus => {
-    if (!config?.archive_dir) return { tone: "off", text: "Выберите папку архива" };
+    if (!config?.archive_dir) return { tone: "off", text: tCore("selectArchiveFolder") };
     if (syncBusy) {
       const p = syncProgress;
       if (p && p.total > 0 && !isFinalPhase(p.phase)) {
         return {
           tone: "busy",
-          text: `Обновляю: ${p.current} из ${p.total}`,
+          text: tCore("syncProgress", { current: p.current, total: p.total }),
           hint: p.chat_title ?? undefined,
           progress: Math.min(1, p.current / p.total),
         };
       }
-      return { tone: "busy", text: "Ищу новые чаты…" };
+      return { tone: "busy", text: tCore("searchingNewChats") };
     }
     const label = (id: string) => getProviderLabel(id, providersSnapshot.providers);
     const signIn = accountsHealth.find((h) => h.status === "expired" || h.status === "captcha");
     if (signIn) {
-      return { tone: "warn", text: `Нужен вход: ${label(signIn.provider)}`, hint: signIn.message };
+      return {
+        tone: "warn",
+        text: tCore("signInNeeded", { provider: label(signIn.provider) }),
+        hint: signIn.message,
+      };
     }
     if (autoSync?.paused_reason) {
-      return { tone: "warn", text: "Обновление остановлено", hint: autoSync.paused_reason };
+      return { tone: "warn", text: tCore("syncPaused"), hint: autoSync.paused_reason };
     }
     const failed = accountsHealth.find((h) => h.status === "error");
     if (failed) {
-      return { tone: "warn", text: `Проверьте ${label(failed.provider)}`, hint: failed.message };
+      return {
+        tone: "warn",
+        text: tCore("checkProvider", { provider: label(failed.provider) }),
+        hint: failed.message,
+      };
     }
-    if (providersSnapshot.accounts.length === 0) return { tone: "off", text: "Подключить сервис" };
+    if (providersSnapshot.accounts.length === 0) {
+      return { tone: "off", text: tCore("connectService") };
+    }
     const last = [autoSync?.last_run_at, lastSyncAt]
       .filter((t): t is string => Boolean(t))
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
     return {
       tone: "ok",
-      text: last ? `Обновлено ${formatAgo(last, now)}` : "Сервисы подключены",
+      text: last
+        ? tCore("updatedAgo", { ago: formatAgo(last, now) })
+        : tCore("servicesConnected"),
       hint: autoSync?.last_result ?? undefined,
     };
   }, [
@@ -1317,6 +1358,7 @@ export function App() {
     providersSnapshot,
     lastSyncAt,
     now,
+    locale,
   ]);
 
   // ---------- Projects and annotations ----------
@@ -1406,7 +1448,7 @@ export function App() {
     }
     const seq = openSeq.current;
     setGeminiSaving(true);
-    setGeminiNotice("Сохраняю…");
+    setGeminiNotice(t("saving"));
     try {
       const saved = await client.geminiSave();
       if (seq === openSeq.current) await openChat(saved.chat_id);
@@ -1415,10 +1457,10 @@ export function App() {
       const reason = errorText(err);
       if (geminiCopy) {
         await openChat(geminiCopy.chat_id);
-        setErrorMsg(`Открыта прежняя копия: сохранить свежую не удалось. ${reason}`);
+        setErrorMsg(t("openedOldCopy", { reason }));
       } else {
         goHome();
-        setErrorMsg(`Чат из Gemini не попал в архив. ${reason}`);
+        setErrorMsg(t("geminiNotArchived", { reason }));
       }
     } finally {
       setGeminiSaving(false);
@@ -1523,10 +1565,10 @@ export function App() {
 
   const title =
     section === "archive"
-      ? "Архив"
+      ? t("archive")
       : section === "gemini"
         ? geminiPage.chatId && !geminiSignInHost
-          ? (geminiCopy?.custom_title ?? geminiCopy?.title ?? "Новый чат")
+          ? (geminiCopy?.custom_title ?? geminiCopy?.title ?? t("newChat"))
           : ""
         : chat
           ? (annotation?.custom_title ?? chat.title)
@@ -1562,6 +1604,7 @@ export function App() {
     cliView,
     onRefreshCli: refreshCliAgents,
     tags,
+    projects,
     notice: composerNotice,
     onNotice: notify,
   };
@@ -1641,7 +1684,7 @@ export function App() {
               type="button"
               className="gem-icon-btn mobile-only"
               onClick={() => setMobileSidebarOpen(true)}
-              title="Открыть меню"
+              title={t("openMenu")}
             >
               <MenuIcon size={20} />
             </button>
@@ -1650,7 +1693,7 @@ export function App() {
                 type="button"
                 className="gem-icon-btn"
                 onClick={goBack}
-                title={backTo.kind === "archive" ? "Назад в архив" : "Назад к предыдущему чату"}
+                title={backTo.kind === "archive" ? t("backToArchive") : t("backToPrevChat")}
               >
                 <ArrowLeft size={18} />
               </button>
@@ -1662,7 +1705,7 @@ export function App() {
               </h1>
             )}
             {geminiSignInHost && (
-              <span className="gem-topbar-notice" title="Адрес открытой страницы">
+              <span className="gem-topbar-notice" title={t("pageUrl")}>
                 {geminiSignInHost}
               </span>
             )}
@@ -1688,7 +1731,7 @@ export function App() {
                 type="button"
                 className="gem-icon-btn mobile-only"
                 onClick={() => setPalette({ text: "", pick: false })}
-                title="Найти или спросить"
+                title={t("searchOrAsk")}
               >
                 <Search size={18} />
               </button>
@@ -1701,30 +1744,30 @@ export function App() {
                   className="btn-secondary"
                   disabled={!geminiPage.chatId || geminiSaving}
                   onClick={() => void saveGeminiChat(false)}
-                  title="Сохранить чат в архив"
+                  title={t("saveChatToArchive")}
                 >
                   <Save size={15} />
-                  <span className="hide-sm">Сохранить</span>
+                  <span className="hide-sm">{t("save")}</span>
                 </button>
                 <button
                   type="button"
                   className="gem-icon-btn"
                   onClick={() => showGemini({ newChat: true })}
-                  title="Новый чат Gemini"
+                  title={t("newGeminiChat")}
                 >
                   <SquarePen size={18} />
                 </button>
                 <Menu
                   trigger={<MoreHorizontal size={18} />}
-                  title="Ещё"
+                  title={t("more")}
                   onOpenChange={trackMenu}
                 >
                   {(close) => (
                     <>
                       <MenuItem
                         icon={<Quote size={16} />}
-                        label="Взять контекст из архива"
-                        hint="Скопирует выбранный чат"
+                        label={t("contextFromArchive")}
+                        hint={t("contextFromArchiveHint")}
                         onClick={() => {
                           close();
                           setPalette({ text: "", pick: true });
@@ -1732,7 +1775,7 @@ export function App() {
                       />
                       <MenuItem
                         icon={<Network size={16} />}
-                        label="Сохранить и показать в графе"
+                        label={t("saveAndShowInGraph")}
                         disabled={!geminiPage.chatId || geminiSaving}
                         onClick={() => {
                           close();
@@ -1742,7 +1785,7 @@ export function App() {
                       <div className="ct-menu-sep" />
                       <MenuItem
                         icon={<PanelLeft size={16} />}
-                        label="Список чатов Gemini"
+                        label={t("geminiChatsList")}
                         checked={geminiNav}
                         onClick={() => {
                           close();
@@ -1751,7 +1794,7 @@ export function App() {
                       />
                       <MenuItem
                         icon={<Palette size={16} />}
-                        label="Оригинальный вид Gemini"
+                        label={t("geminiOriginalView")}
                         checked={geminiOriginal}
                         onClick={() => {
                           close();
@@ -1766,12 +1809,12 @@ export function App() {
 
             {chat && (
               <>
-                <Menu trigger={<MoreHorizontal size={18} />} title="Ещё">
+                <Menu trigger={<MoreHorizontal size={18} />} title={t("more")}>
                   {(close) => (
                     <>
                       <MenuItem
                         icon={isPinned ? <PinOff size={16} /> : <Pin size={16} />}
-                        label={isPinned ? "Открепить" : "Закрепить"}
+                        label={isPinned ? t("unpin") : t("pin")}
                         onClick={() => {
                           close();
                           client
@@ -1782,20 +1825,20 @@ export function App() {
                       />
                       <MenuItem
                         icon={<Quote size={16} />}
-                        label="Продолжить в новом чате Gemini"
-                        hint="Переписка скопируется, её нужно вставить"
+                        label={t("continueInNewGeminiChat")}
+                        hint={t("continueInNewGeminiChatHint")}
                         onClick={() => {
                           close();
                           void newGeminiChatWithContext(chat);
                         }}
                       />
                       <div className="ct-menu-sep" />
-                      <div className="ct-menu-label">Скачать</div>
+                      <div className="ct-menu-label">{t("download")}</div>
                       {(
                         [
                           ["md", "Markdown", undefined],
-                          ["md-zip", "Markdown с медиа", "Архив .zip, подходит для Obsidian"],
-                          ["html", "Веб-страница", undefined],
+                          ["md-zip", t("markdownWithMedia"), t("markdownWithMediaHint")],
+                          ["html", t("webPage"), undefined],
                         ] as const
                       ).map(([format, label, hint]) => (
                         <MenuItem
@@ -1815,7 +1858,7 @@ export function App() {
                           checked={exportThinking}
                           onChange={(e) => setExportThinking(e.target.checked)}
                         />
-                        <span>С рассуждениями модели</span>
+                        <span>{t("includeThinking")}</span>
                       </label>
                       <label className="checkbox-inline ct-menu-check">
                         <input
@@ -1823,7 +1866,7 @@ export function App() {
                           checked={exportImages}
                           onChange={(e) => setExportImages(e.target.checked)}
                         />
-                        <span>С картинками</span>
+                        <span>{t("includeImages")}</span>
                       </label>
                     </>
                   )}
@@ -1833,7 +1876,7 @@ export function App() {
                   className={`gem-icon-btn ${panelOpen ? "active" : ""}`}
                   onClick={() => togglePanel(!panelOpen)}
                   aria-pressed={panelOpen}
-                  title="Заметки, связи и сведения"
+                  title={t("notesLinksDetails")}
                 >
                   <PanelRight size={18} />
                   {annotationCount > 0 && !panelOpen && (
@@ -1852,7 +1895,7 @@ export function App() {
               type="button"
               className="gem-icon-btn-xs"
               onClick={() => setErrorMsg(null)}
-              title="Скрыть"
+              title={t("hide")}
             >
               <X size={14} />
             </button>
@@ -1862,22 +1905,21 @@ export function App() {
         {section === "gemini" && continuedMissing && continuedChat && (
           <div className="gem-inline-notice" role="status">
             <span>
-              Чат «{continuedChat.chat.title}» не найден в этом аккаунте Gemini. Возможно, он удалён.
-              Копия в архиве цела.
+              {t("chatMissingInGemini", { title: continuedChat.chat.title })}
             </span>
             <button
               type="button"
               className="btn-secondary"
               onClick={() => void openChat(continuedChat.chat.id)}
             >
-              Открыть копию
+              {t("openCopy")}
             </button>
             <button
               type="button"
               className="btn-primary"
               onClick={() => void newGeminiChatWithContext(continuedChat.chat)}
             >
-              Новый чат с контекстом
+              {t("newChatWithContext")}
             </button>
           </div>
         )}
@@ -1972,10 +2014,10 @@ export function App() {
                     busy={replyBusy}
                     placeholder={
                       cliAgent
-                        ? `Сообщение для ${cliAgent.label}…`
+                        ? t("messageForAgent", { label: cliAgent.label })
                         : chat.provider === "connectome"
-                          ? "Продолжите разговор…"
-                          : "Продолжить с AI в копии этого чата…"
+                          ? t("continueConversation")
+                          : t("continueInCopy")
                     }
                     onSubmit={() => void replyInChat()}
                   />
@@ -2025,7 +2067,7 @@ export function App() {
                         kind: "widget",
                         card: {
                           id: firstW.id,
-                          title: firstW.title ?? "Веб-страница",
+                          title: firstW.title ?? t("webPage"),
                           kind: "code",
                           widget_id: firstW.id,
                         },
@@ -2093,6 +2135,14 @@ export function App() {
                 turns={activeAiSession.turns}
                 streaming={activeAiSession.streaming}
                 statusText={activeAiSession.statusText}
+                project={
+                  activeAiSession.projectId
+                    ? (() => {
+                        const found = projects.find((p) => p.id === activeAiSession.projectId);
+                        return found ? { id: found.id, name: found.name } : null;
+                      })()
+                    : null
+                }
                 batchTag={activeAiSession.batchTag}
                 onBatchTagApplied={() => void refreshLists()}
                 onOpenChat={(id) =>
@@ -2101,6 +2151,7 @@ export function App() {
                     id: activeAiSession.savedChatId ?? activeAiSession.id,
                   })
                 }
+                onOpenProject={(pid) => setEditedProjectId(pid)}
               />
               <Composer
                 {...dock}
@@ -2109,7 +2160,7 @@ export function App() {
                 value={composerText}
                 onValueChange={setComposerText}
                 busy={activeAiSession.streaming}
-                placeholder="Уточните или спросите ещё…"
+                placeholder={t("askFollowUp")}
                 onSubmit={() => void askArchive(composerText, false)}
               />
             </>
@@ -2136,7 +2187,7 @@ export function App() {
           accounts={accounts}
           accountCatalog={accountCatalog}
           initialQuery={palette.text}
-          hint={palette.pick ? "Какой чат взять как контекст?" : undefined}
+          hint={palette.pick ? t("pickContextChatHint") : undefined}
           onClose={() => setPalette(null)}
           onSelectChat={(id) => void (palette.pick ? copyContextById(id) : openChat(id))}
           onAsk={palette.pick ? undefined : (question) => void askArchive(question, true)}
@@ -2204,7 +2255,7 @@ export function App() {
       />
 
       {newProjectName !== null && (
-        <SmallDialog title="Новый проект" onClose={() => setNewProjectName(null)}>
+        <SmallDialog title={t("newProject")} onClose={() => setNewProjectName(null)}>
           <form
             className="gem-modal-form"
             onSubmit={(e) => {
@@ -2214,24 +2265,27 @@ export function App() {
           >
             <input
               className="gem-input"
-              placeholder="Название"
-              aria-label="Название проекта"
+              placeholder={t("namePlaceholder")}
+              aria-label={t("projectNameLabel")}
               value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)}
               autoFocus
             />
             <button type="submit" className="btn-primary" disabled={!newProjectName.trim()}>
-              Создать
+              {t("create")}
             </button>
           </form>
         </SmallDialog>
       )}
 
       {authPromptOpen && (
-        <SmallDialog title="Требуется токен доступа" onClose={() => setAuthPromptOpen(false)}>
+        <SmallDialog title={t("authTokenRequired")} onClose={() => setAuthPromptOpen(false)}>
           <p className="gem-modal-text">
-            Введите Bearer-токен сервера: он задан в <code>CONNECTOME_TOKEN</code> или записан в{" "}
-            <code>config.json</code>.
+            {t("authTokenHelpBefore")}
+            <code>CONNECTOME_TOKEN</code>
+            {t("authTokenHelpMiddle")}
+            <code>config.json</code>
+            {t("authTokenHelpAfter")}
           </p>
           <form
             className="gem-modal-form"
@@ -2248,14 +2302,14 @@ export function App() {
             <input
               type="password"
               className="gem-input"
-              placeholder="Токен"
-              aria-label="Токен"
+              placeholder={t("tokenPlaceholder")}
+              aria-label={t("tokenPlaceholder")}
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
               autoFocus
             />
             <button type="submit" className="btn-primary">
-              Сохранить и подключиться
+              {t("saveAndConnect")}
             </button>
           </form>
         </SmallDialog>
@@ -2287,7 +2341,7 @@ function SmallDialog({
       <div className="gem-modal">
         <div className="gem-modal-header">
           <h2>{title}</h2>
-          <button type="button" className="gem-icon-btn" onClick={onClose} title="Закрыть">
+          <button type="button" className="gem-icon-btn" onClick={onClose} title={tCore("close")}>
             <X size={18} />
           </button>
         </div>

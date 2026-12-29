@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ChevronDown, Loader2, Sparkles, Wrench } from "lucide-react";
+import { ChevronDown, FolderKanban, Loader2, Sparkles, Wrench } from "lucide-react";
 import type { ApiClient } from "../api/client";
 import type { BatchTagCandidate, VerifiedCitation } from "../api/types";
 import { BatchTagPreviewCard } from "./BatchTagPreviewCard";
 import { GeminiSparkle } from "./GeminiSparkle";
 import { MarkdownView } from "./MarkdownView";
+import { getIntlLocale, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 
 export interface CliToolCallMeta {
   name?: string;
@@ -34,16 +36,23 @@ export interface AiSessionTurn {
   model?: string;
 }
 
-function formatMetaSummary(usage?: CliUsageMeta | null, durationSecs?: number | null): string | null {
+function formatMetaSummary(
+  t: ReturnType<typeof useTranslator<typeof chatDict.ru>>,
+  usage?: CliUsageMeta | null,
+  durationSecs?: number | null,
+): string | null {
+  const intlLocale = getIntlLocale();
   const parts: string[] = [];
   if (typeof durationSecs === "number" && durationSecs > 0) {
-    parts.push(`${durationSecs.toFixed(1)} с`);
+    parts.push(t("metaSeconds", { value: durationSecs.toFixed(1) }));
   }
   if (usage) {
     const total = usage.total_tokens ?? ((usage.input_tokens ?? 0) + (usage.output_tokens ?? 0));
-    if (total > 0) parts.push(`${total.toLocaleString("ru-RU")} ток.`);
+    if (total > 0) parts.push(t("metaTokens", { value: total.toLocaleString(intlLocale) }));
     if (typeof usage.thinking_tokens === "number" && usage.thinking_tokens > 0) {
-      parts.push(`мысли ${usage.thinking_tokens.toLocaleString("ru-RU")} ток.`);
+      parts.push(
+        t("metaThinkingTokens", { value: usage.thinking_tokens.toLocaleString(intlLocale) }),
+      );
     }
   }
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -54,6 +63,7 @@ interface AiHomeSessionViewProps {
   turns: AiSessionTurn[];
   streaming: boolean;
   statusText?: string | null;
+  project?: { id: string; name: string } | null;
   batchTag: {
     topic: string;
     tag: string;
@@ -61,6 +71,7 @@ interface AiHomeSessionViewProps {
   } | null;
   onBatchTagApplied: () => void;
   onOpenChat: (chatId: string) => void;
+  onOpenProject?: (projectId: string) => void;
 }
 
 export function AiHomeSessionView({
@@ -68,14 +79,31 @@ export function AiHomeSessionView({
   turns,
   streaming,
   statusText,
+  project,
   batchTag,
   onBatchTagApplied,
   onOpenChat,
+  onOpenProject,
 }: AiHomeSessionViewProps) {
+  const t = useTranslator(chatDict);
+  const intlLocale = getIntlLocale();
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   return (
     <div className="gem-chat-scroll">
       <div className="gem-chat-column">
+        {project && (
+          <div className="ct-session-project-row">
+            <button
+              type="button"
+              className="ct-session-project-badge"
+              onClick={() => onOpenProject?.(project.id)}
+              title={t("openProject")}
+            >
+              <FolderKanban size={13} />
+              <span>{t("projectBadge", { name: project.name })}</span>
+            </button>
+          </div>
+        )}
         {turns.map((turn) =>
           turn.role === "user" ? (
             <div key={turn.id} className="gem-turn-user">
@@ -89,9 +117,11 @@ export function AiHomeSessionView({
             const thinkingTokens = turn.usage?.thinking_tokens ?? 0;
             const thinkingLabel =
               typeof turn.thinkingElapsedSecs === "number" && turn.thinkingElapsedSecs > 0
-                ? `Рассуждения · ${turn.thinkingElapsedSecs.toFixed(1)} с`
-                : "Показать рассуждения";
-            const metaLine = formatMetaSummary(turn.usage, turn.durationSecs);
+                ? t("thinkingWithDuration", {
+                    duration: t("metaSeconds", { value: turn.thinkingElapsedSecs.toFixed(1) }),
+                  })
+                : t("showThinking");
+            const metaLine = formatMetaSummary(t, turn.usage, turn.durationSecs);
             return (
             <div key={turn.id} className="gem-turn-model">
               <div className="gem-model-row">
@@ -128,10 +158,12 @@ export function AiHomeSessionView({
                     <div className="gem-thinking-wrap">
                       <span
                         className="gem-thinking-pill gem-thinking-tokens-only"
-                        title="CLI не передаёт текст рассуждений в stream-json, только число thinking-токенов"
+                        title={t("thinkingTokensOnlyTitle")}
                       >
                         <Sparkles size={13} />
-                        <span>Размышлял · {thinkingTokens.toLocaleString("ru-RU")} ток.</span>
+                        <span>
+                          {t("thoughtTokens", { count: thinkingTokens.toLocaleString(intlLocale) })}
+                        </span>
                       </span>
                     </div>
                   ) : null}
@@ -164,7 +196,7 @@ export function AiHomeSessionView({
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <Loader2 size={16} className="spin" />
                       <span className="stat-label">
-                        {statusText || "Читаю архив…"}
+                        {statusText || t("readingArchive")}
                       </span>
                     </div>
                   )}
@@ -174,7 +206,7 @@ export function AiHomeSessionView({
                   {turn.citations && turn.citations.length > 0 && (
                     <div className="ai-citations-wrap">
                       <div className="ai-citations-label">
-                        Источники ({turn.citations.length}):
+                        {t("sourcesCountColon", { count: turn.citations.length })}
                       </div>
                       <div className="ai-citations-grid">
                         {turn.citations.map((c, idx) => (

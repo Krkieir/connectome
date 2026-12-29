@@ -1,17 +1,26 @@
+import { createTranslator, getIntlLocale, getLocale } from "../../i18n";
+import { statsDict } from "../../i18n/locales/stats";
+
+const tStats = createTranslator(statsDict);
+
 export type CostMode = "direct" | "cached" | "context";
 export type Currency = "USD" | "RUB";
 
-export const COST_MODE_LABELS: Record<CostMode, string> = {
-  direct: "1× прямые",
-  cached: "С кэшем",
-  context: "Полный API",
-};
+export function getCostModeLabel(mode: CostMode): string {
+  return mode === "direct"
+    ? tStats("costDirectLabel")
+    : mode === "cached"
+      ? tStats("costCachedLabel")
+      : tStats("costContextLabel");
+}
 
-export const COST_MODE_HINTS: Record<CostMode, string> = {
-  direct: "Каждый символ учтён 1 раз (вход + выход + thinking)",
-  cached: "История пересылается на каждый ответ с prompt cache",
-  context: "Вся история пересылается без кэша (верхняя граница)",
-};
+export function getCostModeHint(mode: CostMode): string {
+  return mode === "direct"
+    ? tStats("costDirectHint")
+    : mode === "cached"
+      ? tStats("costCachedHint")
+      : tStats("costContextHint");
+}
 
 export function pickCost(
   mode: CostMode,
@@ -23,7 +32,7 @@ export function pickCost(
 }
 
 export function formatNum(n: number): string {
-  return n.toLocaleString("ru-RU");
+  return n.toLocaleString(getIntlLocale());
 }
 
 export function formatCompact(n: number): string {
@@ -48,7 +57,7 @@ export function formatMoney(usd: number, currency: Currency, rubRate: number): s
     const rub = usd * rubRate;
     if (rub < 1) return `${rub.toFixed(2)} ₽`;
     if (rub < 100) return `${rub.toFixed(1)} ₽`;
-    return `${Math.round(rub).toLocaleString("ru-RU")} ₽`;
+    return `${Math.round(rub).toLocaleString(getIntlLocale())} ₽`;
   }
   return formatUsd(usd);
 }
@@ -56,21 +65,27 @@ export function formatMoney(usd: number, currency: Currency, rubRate: number): s
 export function formatDuration(secs: number): string {
   if (!Number.isFinite(secs) || secs <= 0) return "—";
   const total = Math.round(secs);
-  if (total < 60) return `${total}с`;
+  const sU = tStats("unitSec");
+  const mU = tStats("unitMin");
+  const hU = tStats("unitHour");
+  const dU = tStats("unitDay");
+  if (total < 60) return `${total}${sU}`;
   const mins = Math.floor(total / 60);
-  if (mins < 60) return `${mins}м`;
+  if (mins < 60) return `${mins}${mU}`;
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
-  if (hours < 48) return remMins > 0 ? `${hours}ч ${remMins}м` : `${hours}ч`;
+  if (hours < 48) return remMins > 0 ? `${hours}${hU} ${remMins}${mU}` : `${hours}${hU}`;
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
-  return remHours > 0 ? `${days}д ${remHours}ч` : `${days}д`;
+  return remHours > 0 ? `${days}${dU} ${remHours}${hU}` : `${days}${dU}`;
 }
 
 export function formatDateRu(isoDay: string): string {
   const parts = isoDay.slice(0, 10).split("-");
   if (parts.length !== 3) return isoDay;
-  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+  return getLocale() === "ru"
+    ? `${parts[2]}.${parts[1]}.${parts[0]}`
+    : `${parts[0]}-${parts[1]}-${parts[2]}`;
 }
 
 export function formatDeltaPct(cur: number, prev: number): string | null {

@@ -1,5 +1,9 @@
 import type { ProviderDescriptor } from "../api/types";
+import { createTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import { TONES, toneVar, type ThemeMode } from "./palette";
+
+const tCore = createTranslator(coreDict);
 
 export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   {
@@ -14,7 +18,12 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     coming_soon: false,
     sync_sources: [
       { id: "gemini", label: "DOM / API (Gemini)" },
-      { id: "myactivity", label: "Только MyActivity" },
+      {
+        id: "myactivity",
+        get label() {
+          return tCore("sourceMyActivityOnly");
+        },
+      },
     ],
   },
   {
@@ -27,7 +36,14 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_json_import: true,
     supports_multi_account: false,
     coming_soon: false,
-    sync_sources: [{ id: "chatgpt", label: "Синхронизация (сессия)" }],
+    sync_sources: [
+      {
+        id: "chatgpt",
+        get label() {
+          return tCore("sourceSessionSync");
+        },
+      },
+    ],
   },
   {
     id: "perplexity",
@@ -39,7 +55,14 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_json_import: true,
     supports_multi_account: false,
     coming_soon: false,
-    sync_sources: [{ id: "perplexity", label: "Синхронизация (сессия)" }],
+    sync_sources: [
+      {
+        id: "perplexity",
+        get label() {
+          return tCore("sourceSessionSync");
+        },
+      },
+    ],
   },
   {
     id: "deepseek",
@@ -51,7 +74,14 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_json_import: true,
     supports_multi_account: false,
     coming_soon: false,
-    sync_sources: [{ id: "deepseek", label: "Синхронизация (сессия)" }],
+    sync_sources: [
+      {
+        id: "deepseek",
+        get label() {
+          return tCore("sourceSessionSync");
+        },
+      },
+    ],
   },
   {
     id: "claude",
@@ -75,7 +105,14 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     supports_json_import: false,
     supports_multi_account: false,
     coming_soon: false,
-    sync_sources: [{ id: "antigravity", label: "Локальный архив (read-only)" }],
+    sync_sources: [
+      {
+        id: "antigravity",
+        get label() {
+          return tCore("sourceLocalArchiveReadOnly");
+        },
+      },
+    ],
   },
   {
     id: "connectome",
@@ -91,7 +128,9 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
   },
   {
     id: "other",
-    label: "Другое",
+    get label() {
+      return tCore("providerOther");
+    },
     color: toneVar(6),
     supports_sync: false,
     supports_webview_login: false,
@@ -118,7 +157,11 @@ export function getProviderLabel(
   id: string,
   descriptors: ProviderDescriptor[] = DEFAULT_PROVIDER_DESCRIPTORS,
 ): string {
-  return getProviderDescriptor(id, descriptors)?.label ?? id;
+  const desc = getProviderDescriptor(id, descriptors);
+  if (id.toLowerCase() === "other" && (!desc || desc.label === "Другое" || desc.label === "Other")) {
+    return tCore("providerOther");
+  }
+  return desc?.label ?? id;
 }
 
 /** Место провайдера на графитовой шкале; соседние по частоте провайдеры разнесены */

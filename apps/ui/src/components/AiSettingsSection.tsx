@@ -9,6 +9,8 @@ import type {
   CliAgentsView,
   EmbeddingStatus,
 } from "../api/types";
+import { plural, useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { modelId, modelOf } from "./agents";
 import { CliAgentsSettingsSection } from "./CliAgentsSettingsSection";
 import { Menu, MenuItem } from "./Menu";
@@ -16,25 +18,29 @@ import { Select } from "./Select";
 
 const SAVE_DELAY_MS = 500;
 
-const KINDS: Record<AiProviderKind, { label: string; example: string; hint: string }> = {
-  open_ai_compatible: {
-    label: "OpenAI-совместимый",
-    example: "https://api.example.com/v1",
-    hint: "Обычно заканчивается на /v1",
-  },
-  anthropic: {
-    label: "Anthropic-совместимый",
-    example: "https://api.example.com",
-    hint: "Версию /v1 можно не указывать",
-  },
-  gemini: {
-    label: "Gemini-совместимый",
-    example: "https://api.example.com",
-    hint: "Версию /v1beta можно не указывать",
-  },
-};
+type Translator = ReturnType<typeof useTranslator<typeof settingsDict.ru>>;
 
-const KIND_IDS = Object.keys(KINDS) as AiProviderKind[];
+function getKinds(t: Translator): Record<AiProviderKind, { label: string; example: string; hint: string }> {
+  return {
+    open_ai_compatible: {
+      label: t("aiKindOpenAi"),
+      example: "https://api.example.com/v1",
+      hint: t("aiKindOpenAiHint"),
+    },
+    anthropic: {
+      label: t("aiKindAnthropic"),
+      example: "https://api.example.com",
+      hint: t("aiKindAnthropicHint"),
+    },
+    gemini: {
+      label: t("aiKindGemini"),
+      example: "https://api.example.com",
+      hint: t("aiKindGeminiHint"),
+    },
+  };
+}
+
+const KIND_IDS: AiProviderKind[] = ["open_ai_compatible", "anthropic", "gemini"];
 
 const LOCAL_SERVERS = [
   { name: "Ollama", base_url: "http://127.0.0.1:11434/v1" },
@@ -45,13 +51,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function modelCount(n: number): string {
-  const tens = n % 100;
-  const ones = n % 10;
-  if (n === 0) return "Модели не выбраны";
-  if (ones === 1 && tens !== 11) return `${n} модель`;
-  if (ones >= 2 && ones <= 4 && (tens < 12 || tens > 14)) return `${n} модели`;
-  return `${n} моделей`;
+function modelCount(n: number, t: Translator): string {
+  if (n === 0) return t("aiNoModelsSelected");
+  return `${n} ${plural(n, ["модель", "модели", "моделей"], ["model", "models"])}`;
 }
 
 const DEFAULT_CLI_CONFIG: CliAgentsConfig = {
@@ -68,15 +70,17 @@ const DEFAULT_CLI_CONFIG: CliAgentsConfig = {
   default_allow_write: false,
 };
 
-const EFFORT_OPTIONS = [
-  { value: "", label: "По умолчанию" },
-  { value: "none", label: "Без размышлений (none)" },
-  { value: "low", label: "Низкий (low)" },
-  { value: "medium", label: "Средний (medium)" },
-  { value: "high", label: "Высокий (high)" },
-  { value: "xhigh", label: "Очень высокий (xhigh)" },
-  { value: "max", label: "Максимум (max)" },
-];
+function getEffortOptions(t: Translator) {
+  return [
+    { value: "", label: t("aiEffortDefault") },
+    { value: "none", label: t("aiEffortNone") },
+    { value: "low", label: t("aiEffortLow") },
+    { value: "medium", label: t("aiEffortMedium") },
+    { value: "high", label: t("aiEffortHigh") },
+    { value: "xhigh", label: t("aiEffortXHigh") },
+    { value: "max", label: t("aiEffortMax") },
+  ];
+}
 
 export function AiSettingsSection({
   client,
@@ -89,6 +93,9 @@ export function AiSettingsSection({
   onRefreshCli: () => Promise<void>;
   onSaved: (config: AiConfig) => void;
 }) {
+  const t = useTranslator(settingsDict);
+  const kinds = getKinds(t);
+  const effortOptions = getEffortOptions(t);
   const [config, setConfig] = useState<AiConfig | null>(null);
   const [embStatus, setEmbStatus] = useState<EmbeddingStatus | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -100,6 +107,8 @@ export function AiSettingsSection({
   const saving = useRef<Promise<void>>(Promise.resolve());
   const saved = useRef(onSaved);
   saved.current = onSaved;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   useEffect(() => {
     let mounted = true;
@@ -126,7 +135,7 @@ export function AiSettingsSection({
           saved.current(await client.saveAiConfig(next));
           setError(null);
         } catch (err) {
-          setError(`Не удалось сохранить: ${errorText(err)}`);
+          setError(tRef.current("aiSaveFailed", { error: errorText(err) }));
         }
       });
     }
@@ -222,24 +231,24 @@ export function AiSettingsSection({
 
       <section className="ct-setting">
         <div className="ct-setting-head">
-          <h3>Провайдеры</h3>
+          <h3>{t("aiProvidersTitle")}</h3>
           <Menu
-            title="Добавить провайдера"
+            title={t("aiAddProviderTitle")}
             buttonClassName="btn-secondary"
             trigger={
               <>
                 <Plus size={15} />
-                <span>Добавить</span>
+                <span>{t("add")}</span>
               </>
             }
           >
             {(close) => (
               <>
-                <div className="ct-menu-label">Свой адрес</div>
+                <div className="ct-menu-label">{t("aiCustomUrlGroup")}</div>
                 {KIND_IDS.map((kind) => (
                   <MenuItem
                     key={kind}
-                    label={KINDS[kind].label}
+                    label={kinds[kind].label}
                     onClick={() => {
                       close();
                       add(kind, "", "");
@@ -247,7 +256,7 @@ export function AiSettingsSection({
                   />
                 ))}
                 <div className="ct-menu-sep" />
-                <div className="ct-menu-label">На этом компьютере</div>
+                <div className="ct-menu-label">{t("aiLocalServersGroup")}</div>
                 {LOCAL_SERVERS.map((s) => (
                   <MenuItem
                     key={s.name}
@@ -264,10 +273,7 @@ export function AiSettingsSection({
           </Menu>
         </div>
         {profiles.length === 0 ? (
-          <p>
-            Добавьте сервис с совместимым API или локальный сервер и выберите его модели. Они появятся
-            в списке «Кто отвечает».
-          </p>
+          <p>{t("aiProvidersEmpty")}</p>
         ) : (
           <div className="ct-source-list ct-provider-list">
             {profiles.map((p) => (
@@ -292,16 +298,16 @@ export function AiSettingsSection({
 
       {withModels.length > 0 && (
         <section className="ct-setting">
-          <h3>Какая модель что делает</h3>
+          <h3>{t("aiRolesTitle")}</h3>
           <div className="ct-setting-rows">
             <label className="ct-setting-row">
               <span>
-                Основная
-                <small>Отвечает, если в строке ввода не выбрана другая</small>
+                {t("aiRolePrimary")}
+                <small>{t("aiRolePrimaryDesc")}</small>
               </span>
               <Select
                 className="gem-input"
-                aria-label="Основная модель"
+                aria-label={t("aiRolePrimaryAria")}
                 value={roleValue(roles.chat_profile_id, roles.chat_model) || roleValue(withModels[0].id)}
                 onChange={(value) => {
                   const choice = modelOf(value);
@@ -313,12 +319,12 @@ export function AiSettingsSection({
             </label>
             <label className="ct-setting-row">
               <span>
-                Быстрая
-                <small>Подбирает чаты, теги и названия</small>
+                {t("aiRoleFast")}
+                <small>{t("aiRoleFastDesc")}</small>
               </span>
               <Select
                 className="gem-input"
-                aria-label="Быстрая модель"
+                aria-label={t("aiRoleFastAria")}
                 value={roleValue(roles.fast_profile_id, roles.fast_model)}
                 onChange={(value) => {
                   const choice = modelOf(value);
@@ -328,7 +334,7 @@ export function AiSettingsSection({
                   });
                 }}
               >
-                <option value="">Та же, что отвечает</option>
+                <option value="">{t("aiRoleFastSame")}</option>
                 {modelOptions}
               </Select>
             </label>
@@ -338,17 +344,14 @@ export function AiSettingsSection({
 
       {embeddingProfiles.length > 0 && (
         <section className="ct-setting">
-          <h3>Поиск по смыслу</h3>
-          <p>
-            Находит чаты по теме, даже если слова другие. Нужна отдельная модель эмбеддингов, а тексты
-            чатов отправляются выбранному провайдеру.
-          </p>
+          <h3>{t("aiSemanticTitle")}</h3>
+          <p>{t("aiSemanticDesc")}</p>
           <div className="ct-setting-rows">
             <label className="ct-setting-row">
-              <span>Провайдер</span>
+              <span>{t("aiSemanticProvider")}</span>
               <Select
                 className="gem-input"
-                aria-label="Провайдер для поиска по смыслу"
+                aria-label={t("aiSemanticProviderAria")}
                 value={
                   embeddings.mode === "http" &&
                   embeddingProfiles.some((p) => p.id === embeddings.profile_id)
@@ -361,21 +364,21 @@ export function AiSettingsSection({
                   })
                 }
               >
-                <option value="">Выключен</option>
+                <option value="">{t("disabled")}</option>
                 {embeddingProfiles.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name || KINDS[p.kind].label}
+                    {p.name || kinds[p.kind].label}
                   </option>
                 ))}
               </Select>
             </label>
             {embeddings.mode === "http" && (
               <label className="ct-setting-row">
-                <span>Модель эмбеддингов</span>
+                <span>{t("aiSemanticModel")}</span>
                 <input
                   className="gem-input"
                   value={embeddings.model}
-                  placeholder="Точное название у провайдера"
+                  placeholder={t("aiSemanticModelPlaceholder")}
                   spellCheck={false}
                   onChange={(e) =>
                     updateRoles({ embeddings: { ...embeddings, model: e.target.value } })
@@ -393,11 +396,14 @@ export function AiSettingsSection({
                 onClick={() => void prepareSearch()}
               >
                 {indexing ? <RefreshCw size={15} className="spin" /> : <Database size={15} />}
-                <span>{indexing ? "Готовлю чаты…" : "Подготовить чаты"}</span>
+                <span>{indexing ? t("aiSemanticPreparing") : t("aiSemanticPrepare")}</span>
               </button>
               {embStatus && !indexing && (
                 <small>
-                  Готово {embStatus.embedded_chats} из {embStatus.total_chats}
+                  {t("aiSemanticProgress", {
+                    done: embStatus.embedded_chats,
+                    total: embStatus.total_chats,
+                  })}
                 </small>
               )}
             </div>
@@ -409,10 +415,8 @@ export function AiSettingsSection({
         <section className="ct-setting">
           <label className="ct-setting-row">
             <span>
-              Разбирать новые чаты после обновления
-              <small>
-                Готовит их к поиску по смыслу и предлагает проект. Проекты, выбранные вами, не меняются
-              </small>
+              {t("aiAutoProcess")}
+              <small>{t("aiAutoProcessDesc")}</small>
             </span>
             <span className="ct-switch">
               <input
@@ -462,7 +466,7 @@ export function AiSettingsSection({
             />
             <section className="ct-setting">
               <div className="ct-setting-head">
-                <h3>Расширенные настройки CLI-агентов</h3>
+                <h3>{t("aiCliAdvancedTitle")}</h3>
                 <button
                   type="button"
                   className="btn-secondary"
@@ -477,26 +481,26 @@ export function AiSettingsSection({
                     }))
                   }
                 >
-                  <span>Сбросить</span>
+                  <span>{t("reset")}</span>
                 </button>
               </div>
             <p>
-              Действуют для локальных CLI (Antigravity, Codex, Claude Code, OpenCode) и сохраняются в{" "}
+              {t("aiCliAdvancedDesc")}
               <code>ai_config.json</code>.
             </p>
             <div className="ct-setting-rows">
               <label className="ct-setting-row">
                 <span>
-                  Уровень рассуждений (effort)
-                  <small>Передаётся в Antigravity CLI как --effort</small>
+                  {t("aiEffort")}
+                  <small>{t("aiEffortDesc")}</small>
                 </span>
                 <Select
                   className="gem-input"
-                  aria-label="Уровень рассуждений"
+                  aria-label={t("aiEffortAria")}
                   value={cli.effort ?? ""}
                   onChange={(value) => updateCli({ effort: value || null })}
                 >
-                  {EFFORT_OPTIONS.map((opt) => (
+                  {effortOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
                     </option>
@@ -506,8 +510,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Максимум раундов инструментов
-                  <small>0 — без фиксированного лимита (только таймаут и детектор повторов)</small>
+                  {t("aiMaxToolRounds")}
+                  <small>{t("aiMaxToolRoundsDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -521,8 +525,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Детектор зацикливания
-                  <small>Останавливает цикл, если агент повторил одинаковый вызов дважды подряд</small>
+                  {t("aiStopOnRepeat")}
+                  <small>{t("aiStopOnRepeatDesc")}</small>
                 </span>
                 <span className="ct-switch">
                   <input
@@ -536,8 +540,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Вызовов инструментов за один раунд
-                  <small>Ограничение на пакетный массив вызовов (1–64)</small>
+                  {t("aiMaxCallsPerRound")}
+                  <small>{t("aiMaxCallsPerRoundDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -551,8 +555,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Таймаут ответа (сек.)
-                  <small>Общее время на весь ход со всеми раундами (30–3600)</small>
+                  {t("aiTimeoutSecs")}
+                  <small>{t("aiTimeoutSecsDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -566,8 +570,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Обрезка результата инструмента (симв.)
-                  <small>Лимит на один ответ инструмента (1 000–200 000)</small>
+                  {t("aiMaxToolResultChars")}
+                  <small>{t("aiMaxToolResultCharsDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -582,8 +586,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Память результатов инструментов (симв.)
-                  <small>Старые результаты вытесняются при превышении (10 000–400 000)</small>
+                  {t("aiMaxToolTraceChars")}
+                  <small>{t("aiMaxToolTraceCharsDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -598,8 +602,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  Объём истории диалога (симв.)
-                  <small>Сколько последних сообщений передаётся в промпт (10 000–400 000)</small>
+                  {t("aiMaxHistoryChars")}
+                  <small>{t("aiMaxHistoryCharsDesc")}</small>
                 </span>
                 <input
                   type="number"
@@ -614,8 +618,8 @@ export function AiSettingsSection({
 
               <label className="ct-setting-row">
                 <span>
-                  По умолчанию: доступ к архиву
-                  <small>Включать чтение чатов/проектов для CLI-агентов</small>
+                  {t("aiDefaultUseArchive")}
+                  <small>{t("aiDefaultUseArchiveDesc")}</small>
                 </span>
                 <span className="ct-switch">
                   <input
@@ -635,8 +639,8 @@ export function AiSettingsSection({
               {cli.default_use_archive && (
                 <label className="ct-setting-row">
                   <span>
-                    По умолчанию: менять теги и проекты
-                    <small>Осторожно: архивные чаты считаются недоверенными данными</small>
+                    {t("aiDefaultAllowWrite")}
+                    <small>{t("aiDefaultAllowWriteDesc")}</small>
                   </span>
                   <span className="ct-switch">
                     <input
@@ -650,12 +654,12 @@ export function AiSettingsSection({
               )}
 
               <label className="field-group" style={{ marginTop: 8 }}>
-                <span>Дополнительные инструкции для CLI-агентов</span>
+                <span>{t("aiCustomInstructions")}</span>
                 <textarea
                   className="gem-input"
                   rows={3}
                   maxLength={4000}
-                  placeholder="Например: Отвечай по-русски. Перед созданием проекта покажи список найденных чатов."
+                  placeholder={t("aiCustomInstructionsPlaceholder")}
                   value={cli.custom_instructions}
                   onChange={(e) => updateCli({ custom_instructions: e.target.value })}
                 />
@@ -684,13 +688,15 @@ function ProviderRow({
   onChange: (patch: Partial<AiProviderProfile>) => void;
   onRemove: () => void;
 }) {
+  const t = useTranslator(settingsDict);
+  const kinds = getKinds(t);
   const [available, setAvailable] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [removing, setRemoving] = useState(false);
 
-  const kind = KINDS[profile.kind];
+  const kind = kinds[profile.kind];
   /** A saved key arrives masked, so it is shown as a placeholder and typed over, not edited. */
   const maskedKey = profile.api_key?.includes("***") ? profile.api_key : null;
   const addressOk = /^https?:\/\/[^/\s]+/.test(profile.base_url.trim());
@@ -715,9 +721,9 @@ function ProviderRow({
     try {
       const models = await client.listAiModels(profile);
       setAvailable(models);
-      if (models.length === 0) setError("Провайдер вернул пустой список. Введите название модели сами.");
+      if (models.length === 0) setError(t("aiProviderEmptyList"));
     } catch (err) {
-      setError(`Не удалось получить список моделей. ${errorText(err)}`);
+      setError(t("aiProviderListError", { error: errorText(err) }));
     } finally {
       setLoading(false);
     }
@@ -743,7 +749,7 @@ function ProviderRow({
         <span className="ct-menu-item-text">
           <strong>{profile.name || kind.label}</strong>
           <small>
-            {[profile.name && kind.label, modelCount(profile.models.length)]
+            {[profile.name && kind.label, modelCount(profile.models.length, t)]
               .filter(Boolean)
               .join(" · ")}
           </small>
@@ -755,16 +761,16 @@ function ProviderRow({
         <div className="ct-provider-body">
           <div className="ct-provider-fields">
             <label className="field-group">
-              <span>Название</span>
+              <span>{t("aiProviderName")}</span>
               <input
                 value={profile.name}
-                placeholder="Например, рабочий прокси"
+                placeholder={t("aiProviderNamePlaceholder")}
                 autoFocus={!profile.name}
                 onChange={(e) => onChange({ name: e.target.value })}
               />
             </label>
             <label className="field-group">
-              <span>Совместимость</span>
+              <span>{t("aiProviderKind")}</span>
               <Select
                 value={profile.kind}
                 onChange={(value) => {
@@ -774,13 +780,13 @@ function ProviderRow({
               >
                 {KIND_IDS.map((k) => (
                   <option key={k} value={k}>
-                    {KINDS[k].label}
+                    {kinds[k].label}
                   </option>
                 ))}
               </Select>
             </label>
             <label className="field-group">
-              <span>Адрес API</span>
+              <span>{t("aiProviderUrl")}</span>
               <input
                 value={profile.base_url}
                 placeholder={kind.example}
@@ -791,12 +797,14 @@ function ProviderRow({
               <small>{kind.hint}</small>
             </label>
             <label className="field-group">
-              <span>Ключ API</span>
+              <span>{t("aiProviderKey")}</span>
               <input
                 type="password"
                 autoComplete="off"
                 value={maskedKey ? "" : (profile.api_key ?? "")}
-                placeholder={maskedKey ? `Сохранён: ${maskedKey}` : "Не задан"}
+                placeholder={
+                  maskedKey ? t("aiProviderKeySaved", { masked: maskedKey }) : t("aiProviderKeyNotSet")
+                }
                 onChange={(e) => onChange({ api_key: e.target.value || null })}
               />
               <small>
@@ -806,22 +814,24 @@ function ProviderRow({
                     className="ct-link-btn"
                     onClick={() => onChange({ api_key: null })}
                   >
-                    Удалить ключ
+                    {t("aiProviderKeyRemove")}
                   </button>
                 ) : (
-                  "Для локальных серверов не нужен"
+                  t("aiProviderKeyLocalHint")
                 )}
               </small>
             </label>
           </div>
 
           <div className="field-group">
-            <span>Модели</span>
+            <span>{t("aiProviderModels")}</span>
             <div className="ct-model-add">
               <input
                 value={text}
-                aria-label={available ? "Найти модель или ввести название" : "Название модели"}
-                placeholder={available ? "Найти или ввести название" : "Название модели"}
+                aria-label={available ? t("aiProviderModelSearchAria") : t("aiProviderModelNameAria")}
+                placeholder={
+                  available ? t("aiProviderModelSearchPlaceholder") : t("aiProviderModelNamePlaceholder")
+                }
                 spellCheck={false}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={onModelKey}
@@ -829,18 +839,18 @@ function ProviderRow({
               {canAdd && (
                 <button type="button" className="btn-secondary" onClick={addTyped}>
                   <Plus size={15} />
-                  <span>Добавить</span>
+                  <span>{t("add")}</span>
                 </button>
               )}
               <button
                 type="button"
                 className="btn-secondary"
                 disabled={loading || !addressOk}
-                title={addressOk ? undefined : "Сначала укажите адрес API"}
+                title={addressOk ? undefined : t("aiProviderNeedUrlTitle")}
                 onClick={() => void loadModels()}
               >
                 {loading ? <RefreshCw size={15} className="spin" /> : <Search size={15} />}
-                <span>{available ? "Обновить список" : "Загрузить список"}</span>
+                <span>{available ? t("aiProviderRefreshList") : t("aiProviderLoadList")}</span>
               </button>
             </div>
             {found.length > 0 && (
@@ -865,7 +875,7 @@ function ProviderRow({
                     <button
                       type="button"
                       className="tag-remove"
-                      title={`Убрать ${m}`}
+                      title={t("aiProviderRemoveModel", { model: m })}
                       onClick={() => toggleModel(m)}
                     >
                       <X size={12} />
@@ -880,18 +890,18 @@ function ProviderRow({
           <div className="ct-setting-actions">
             {removing ? (
               <>
-                <small>Удалить провайдера и его ключ?</small>
+                <small>{t("aiProviderRemoveConfirm")}</small>
                 <button type="button" className="ct-danger-btn" onClick={onRemove}>
-                  Удалить
+                  {t("remove")}
                 </button>
                 <button type="button" className="ct-text-btn" onClick={() => setRemoving(false)}>
-                  Отмена
+                  {t("cancel")}
                 </button>
               </>
             ) : (
               <button type="button" className="ct-text-btn ct-remove" onClick={() => setRemoving(true)}>
                 <Trash2 size={14} />
-                Удалить провайдера
+                {t("aiProviderRemoveBtn")}
               </button>
             )}
           </div>

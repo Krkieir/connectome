@@ -2,12 +2,14 @@ import { useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Copy, Download, Sparkles, X } from "lucide-react";
 import type { ArchiveStats } from "../../api/types";
 import { getProviderLabel } from "../../utils/providers";
+import { useTranslator } from "../../i18n";
+import { statsDict } from "../../i18n/locales/stats";
 import {
   type CostMode,
-  COST_MODE_LABELS,
   formatCompact,
   formatDateRu,
   formatNum,
+  getCostModeLabel,
   pickCost,
 } from "./statsFormat";
 
@@ -24,6 +26,7 @@ export function StatsWrappedModal({
   fmtMoney,
   onClose,
 }: StatsWrappedModalProps) {
+  const t = useTranslator(statsDict);
   const [slide, setSlide] = useState(0);
   const [copied, setCopied] = useState(false);
 
@@ -36,45 +39,67 @@ export function StatsWrappedModal({
     ov.estimated_cost_context_usd,
   );
 
+  const costLabel = getCostModeLabel(costMode);
+  const pagesText = `${formatNum(w?.book_pages ?? Math.round(ov.total_chars / 2000))} ${t("pagesShort")}`;
   const slides = [
     {
-      kicker: "ТВОЙ АРХЕТИП",
-      title: w?.archetype_title ?? "Исследователь ИИ",
+      kicker: t("wrappedKickerArchetype"),
+      title: w?.archetype_title ?? t("wrappedDefaultArchetype"),
       big: w?.peak_hour != null ? `${String(w.peak_hour).padStart(2, "0")}:00` : "—",
-      sub: w?.archetype_desc ?? "Твой архив говорит сам за себя.",
-      extra: `Ночных сообщений: ${Math.round(w?.night_share_pct ?? 0)}%`,
+      sub: w?.archetype_desc ?? t("wrappedDefaultDesc"),
+      extra: t("wrappedNightPct", { pct: Math.round(w?.night_share_pct ?? 0) }),
     },
     {
-      kicker: "МАСШТАБ ПЕРЕПИСКИ",
-      title: `${formatNum(ov.total_chats)} чатов · ${formatNum(ov.total_messages)} сообщений`,
-      big: `${formatNum(w?.book_pages ?? Math.round(ov.total_chars / 2000))} стр.`,
-      sub: `Это примерно ${(w?.war_and_peace_x ?? ov.total_chars / 3_100_000).toFixed(2)}× «Войны и мира»`,
-      extra: `~${formatCompact(ov.estimated_tokens)} токенов · кириллица ${Math.round(ov.cyrillic_share_pct ?? 0)}%`,
+      kicker: t("wrappedKickerScale"),
+      title: t("wrappedScaleTitle", {
+        chats: formatNum(ov.total_chats),
+        messages: formatNum(ov.total_messages),
+      }),
+      big: pagesText,
+      sub: t("wrappedScaleSub", {
+        x: (w?.war_and_peace_x ?? ov.total_chars / 3_100_000).toFixed(2),
+      }),
+      extra: t("wrappedScaleExtra", {
+        tokens: formatCompact(ov.estimated_tokens),
+        cyr: Math.round(ov.cyrillic_share_pct ?? 0),
+      }),
     },
     {
-      kicker: `ОЦЕНКА В API (${COST_MODE_LABELS[costMode].toUpperCase()})`,
+      kicker: t("wrappedKickerCost", { mode: costLabel.toUpperCase() }),
       title: w?.favorite_provider
-        ? `Любимый провайдер: ${getProviderLabel(w.favorite_provider)}`
-        : "Провайдеры",
+        ? t("wrappedFavProvider", { provider: getProviderLabel(w.favorite_provider) })
+        : t("wrappedProviders"),
       big: fmtMoney(totalCost),
       sub: ov.most_expensive_day
-        ? `Рекордный день: ${formatDateRu(ov.most_expensive_day.date)} (${fmtMoney(
-            pickCost(
-              costMode,
-              ov.most_expensive_day.direct_usd,
-              ov.most_expensive_day.cached_usd,
-              ov.most_expensive_day.context_usd,
+        ? t("wrappedExpensiveDay", {
+            date: formatDateRu(ov.most_expensive_day.date),
+            cost: fmtMoney(
+              pickCost(
+                costMode,
+                ov.most_expensive_day.direct_usd,
+                ov.most_expensive_day.cached_usd,
+                ov.most_expensive_day.context_usd,
+              ),
             ),
-          )})`
-        : "Нет рекордного дня",
-      extra: w?.favorite_model ? `Топ модель: ${w.favorite_model}` : "Модели не указаны",
+          })
+        : t("wrappedNoExpensiveDay"),
+      extra: w?.favorite_model
+        ? t("wrappedFavModel", { model: w.favorite_model })
+        : t("wrappedNoModels"),
     },
     {
-      kicker: "ПРОЕКТЫ И КОД",
-      title: w?.top_project_name ? `Главный проект: ${w.top_project_name}` : "Свободное исследование",
-      big: w?.top_language ? w.top_language.toUpperCase() : `${ov.chats_with_code} чат.`,
-      sub: `Серия активности: ${ov.longest_streak_days} дн. подряд · ${ov.active_days_count} активных дней`,
-      extra: `Связей в графе: ${formatNum(stats.graph_stats.total_edges)}`,
+      kicker: t("wrappedKickerProjects"),
+      title: w?.top_project_name
+        ? t("wrappedMainProject", { name: w.top_project_name })
+        : t("wrappedFreeExploration"),
+      big: w?.top_language
+        ? w.top_language.toUpperCase()
+        : `${ov.chats_with_code} ${t("chatsShort")}`,
+      sub: t("wrappedProjectsSub", {
+        streak: ov.longest_streak_days,
+        active: ov.active_days_count,
+      }),
+      extra: t("wrappedGraphEdges", { count: formatNum(stats.graph_stats.total_edges) }),
     },
   ];
 
@@ -84,18 +109,33 @@ export function StatsWrappedModal({
     const lines = [
       `# Connectome Wrapped`,
       ``,
-      `- **Архетип:** ${w?.archetype_title ?? "—"} — ${w?.archetype_desc ?? ""}`,
-      `- **Чатов / сообщений:** ${formatNum(ov.total_chats)} / ${formatNum(ov.total_messages)}`,
-      `- **Объём текста:** ${formatNum(ov.total_chars)} симв. (~${formatNum(w?.book_pages ?? 0)} стр., ${(w?.war_and_peace_x ?? 0).toFixed(2)}× «Война и мир»)`,
-      `- **Токенов (с учётом кириллицы):** ~${formatNum(ov.estimated_tokens)}`,
-      `- **Оценка в API (${COST_MODE_LABELS[costMode]}):** ${fmtMoney(totalCost)}`,
-      w?.favorite_provider ? `- **Любимый провайдер:** ${getProviderLabel(w.favorite_provider)}` : "",
-      w?.favorite_model ? `- **Любимая модель:** ${w.favorite_model}` : "",
-      w?.top_project_name ? `- **Главный проект:** ${w.top_project_name}` : "",
-      w?.top_language ? `- **Главный язык кода:** ${w.top_language}` : "",
-      `- **Рекордная серия:** ${ov.longest_streak_days} дн.`,
+      t("wrappedMdArchetype", {
+        title: w?.archetype_title ?? "—",
+        desc: w?.archetype_desc ?? "",
+      }),
+      t("wrappedMdChatsMsgs", {
+        chats: formatNum(ov.total_chats),
+        messages: formatNum(ov.total_messages),
+      }),
+      t("wrappedMdVolume", {
+        chars: formatNum(ov.total_chars),
+        pages: formatNum(w?.book_pages ?? 0),
+        x: (w?.war_and_peace_x ?? 0).toFixed(2),
+      }),
+      t("wrappedMdTokens", { tokens: formatNum(ov.estimated_tokens) }),
+      t("wrappedMdCost", { mode: costLabel, cost: fmtMoney(totalCost) }),
+      w?.favorite_provider
+        ? t("wrappedMdProvider", { provider: getProviderLabel(w.favorite_provider) })
+        : "",
+      w?.favorite_model ? t("wrappedMdModel", { model: w.favorite_model }) : "",
+      w?.top_project_name ? t("wrappedMdProject", { name: w.top_project_name }) : "",
+      w?.top_language ? t("wrappedMdLanguage", { lang: w.top_language }) : "",
+      t("wrappedMdStreak", { days: ov.longest_streak_days }),
       ov.most_productive_day
-        ? `- **Самый болтливый день:** ${formatDateRu(ov.most_productive_day.date)} (${ov.most_productive_day.messages} сообщ.)`
+        ? t("wrappedMdProductiveDay", {
+            date: formatDateRu(ov.most_productive_day.date),
+            messages: ov.most_productive_day.messages,
+          })
         : "",
     ].filter(Boolean);
     return lines.join("\n");
@@ -136,19 +176,19 @@ export function StatsWrappedModal({
 
     ctx.fillStyle = "#f8fafc";
     ctx.font = "700 54px system-ui, -apple-system, sans-serif";
-    ctx.fillText(w?.archetype_title ?? "Итоги архива", 72, 168);
+    ctx.fillText(w?.archetype_title ?? t("wrappedPngFallbackTitle"), 72, 168);
 
     ctx.fillStyle = "#cbd5e1";
     ctx.font = "400 24px system-ui, -apple-system, sans-serif";
     ctx.fillText(w?.archetype_desc ?? "", 72, 214);
 
     const cards = [
-      ["ЧАТОВ", formatNum(ov.total_chats)],
-      ["СООБЩЕНИЙ", formatNum(ov.total_messages)],
-      ["ОБЪЁМ", `${formatNum(w?.book_pages ?? Math.round(ov.total_chars / 2000))} стр.`],
-      ["API ОЦЕНКА", fmtMoney(totalCost)],
-      ["ТОП ПРОЕКТ", w?.top_project_name ?? "—"],
-      ["ТОП ЯЗЫК", w?.top_language ?? "—"],
+      [t("wrappedPngChats"), formatNum(ov.total_chats)],
+      [t("wrappedPngMessages"), formatNum(ov.total_messages)],
+      [t("wrappedPngVolume"), pagesText],
+      [t("wrappedPngCost"), fmtMoney(totalCost)],
+      [t("wrappedPngProject"), w?.top_project_name ?? "—"],
+      [t("wrappedPngLanguage"), w?.top_language ?? "—"],
     ];
 
     cards.forEach(([lbl, val], idx) => {
@@ -172,7 +212,11 @@ export function StatsWrappedModal({
     ctx.fillStyle = "#94a3b8";
     ctx.font = "500 18px system-ui, -apple-system, sans-serif";
     ctx.fillText(
-      `Серия: ${ov.longest_streak_days} дн. · Активных дней: ${ov.active_days_count} · Токенов: ~${formatCompact(ov.estimated_tokens)}`,
+      t("wrappedPngFooter", {
+        streak: ov.longest_streak_days,
+        active: ov.active_days_count,
+        tokens: formatCompact(ov.estimated_tokens),
+      }),
       72,
       620,
     );
@@ -214,7 +258,7 @@ export function StatsWrappedModal({
             <Sparkles size={18} />
             <h4 style={{ fontSize: 16 }}>Connectome Wrapped</h4>
           </div>
-          <button type="button" className="gem-icon-btn" onClick={onClose} title="Закрыть">
+          <button type="button" className="gem-icon-btn" onClick={onClose} title={t("close")}>
             <X size={16} />
           </button>
         </div>
@@ -250,7 +294,7 @@ export function StatsWrappedModal({
               type="button"
               className="gem-icon-btn"
               onClick={() => setSlide((s) => (s - 1 + slides.length) % slides.length)}
-              title="Назад"
+              title={t("prev")}
             >
               <ChevronLeft size={16} />
             </button>
@@ -261,7 +305,7 @@ export function StatsWrappedModal({
               type="button"
               className="gem-icon-btn"
               onClick={() => setSlide((s) => (s + 1) % slides.length)}
-              title="Вперёд"
+              title={t("next")}
             >
               <ChevronRight size={16} />
             </button>
@@ -270,7 +314,7 @@ export function StatsWrappedModal({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button type="button" className="gem-btn-secondary" onClick={() => void handleCopyMd()}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              <span>{copied ? "Скопировано" : "Markdown"}</span>
+              <span>{copied ? t("copied") : "Markdown"}</span>
             </button>
             <button type="button" className="gem-btn-secondary" onClick={handleDownloadPng}>
               <Download size={14} />

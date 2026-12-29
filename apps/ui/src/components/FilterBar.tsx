@@ -2,11 +2,14 @@ import { useMemo, type ReactNode } from "react";
 import { X } from "lucide-react";
 import type { ProjectSummary, TagCount } from "../api/types";
 import { type AccountOption, accountsForProviderFilter } from "../utils/accounts";
+import { useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import {
   type ArchiveFilter,
   EMPTY_FILTER,
+  getPeriodLabels,
   isFilterActive,
-  PERIOD_LABELS,
+  PERIOD_PRESETS,
   type PeriodPreset,
 } from "../utils/archiveFilter";
 import { AccountSelect } from "./AccountSelect";
@@ -33,6 +36,8 @@ export function FilterBar({
   projects,
   children,
 }: FilterBarProps) {
+  const t = useTranslator(coreDict);
+  const periodLabels = getPeriodLabels();
   const accounts = useMemo(
     () => accountsForProviderFilter(accountCatalog, filter.provider),
     [accountCatalog, filter.provider],
@@ -41,15 +46,15 @@ export function FilterBar({
   const set = (patch: Partial<ArchiveFilter>) => onChange({ ...filter, ...patch });
 
   return (
-    <div className="ct-filter-bar" role="group" aria-label="Фильтры">
+    <div className="ct-filter-bar" role="group" aria-label={t("filters")}>
       {projects.length > 0 && (
         <Select
           className={cls(Boolean(filter.project))}
           value={filter.project}
           onChange={(value) => set({ project: value })}
-          aria-label="Проект"
+          aria-label={t("projectLabel")}
         >
-          <option value="">Все проекты</option>
+          <option value="">{t("allProjects")}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -61,11 +66,11 @@ export function FilterBar({
         className={cls(filter.period !== "all")}
         value={filter.period}
         onChange={(value) => set({ period: value as PeriodPreset })}
-        aria-label="Период"
+        aria-label={t("periodLabel")}
       >
-        {(Object.keys(PERIOD_LABELS) as PeriodPreset[]).map((p) => (
+        {PERIOD_PRESETS.map((p) => (
           <option key={p} value={p}>
-            {PERIOD_LABELS[p]}
+            {periodLabels[p]}
           </option>
         ))}
       </Select>
@@ -73,9 +78,9 @@ export function FilterBar({
         <ProviderSelect
           className={cls(Boolean(filter.provider))}
           value={filter.provider}
-          allLabel="Все сервисы"
-          title="Сервис"
-          ariaLabel="Сервис"
+          allLabel={t("allServices")}
+          title={t("serviceLabel")}
+          ariaLabel={t("serviceLabel")}
           availableProviders={providers}
           onChange={(provider) => set({ provider, account: "" })}
         />
@@ -95,7 +100,7 @@ export function FilterBar({
           connected={accounts.connected}
           historical={accounts.historical}
           showProviderPrefix={false}
-          title="Аккаунт"
+          title={t("accountLabel")}
         />
       )}
       {tags.length > 0 && (
@@ -103,12 +108,12 @@ export function FilterBar({
           className={cls(Boolean(filter.tag))}
           value={filter.tag}
           onChange={(value) => set({ tag: value })}
-          aria-label="Тег"
+          aria-label={t("tagLabel")}
         >
-          <option value="">Все теги</option>
-          {tags.map((t) => (
-            <option key={t.tag} value={t.tag}>
-              #{t.tag} ({t.count})
+          <option value="">{t("allTags")}</option>
+          {tags.map((tItem) => (
+            <option key={tItem.tag} value={tItem.tag}>
+              #{tItem.tag} ({tItem.count})
             </option>
           ))}
         </Select>
@@ -117,7 +122,7 @@ export function FilterBar({
       {isFilterActive(filter) && (
         <button type="button" className="ct-filter-reset" onClick={() => onChange(EMPTY_FILTER)}>
           <X size={13} />
-          Сбросить
+          {t("reset")}
         </button>
       )}
     </div>

@@ -1,5 +1,9 @@
 import React, { memo, useEffect, useMemo, useRef } from "react";
+import { createTranslator, useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import { createBrainWebGLRenderer, hexToRgb01 } from "./brainWebgl";
+
+const tCore = createTranslator(coreDict);
 import { isMobileViewport } from "../utils/mobile";
 import { TONES, type ThemeMode } from "../utils/palette";
 import { getProviderLabel, getProviderToneIndex } from "../utils/providers";
@@ -346,6 +350,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
   highlight = null,
   onSelectChat,
 }) => {
+  const t = useTranslator(coreDict);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const labelRef = useRef<HTMLDivElement | null>(null);
   const yawRef = useRef(-1.05);
@@ -631,7 +636,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
           const title = document.createElement("strong");
           title.textContent = chat.custom_title ?? chat.title;
           const meta = document.createElement("span");
-          meta.textContent = `${getProviderLabel(chat.provider)} · ${chat.message_count} сообщ.`;
+          meta.textContent = `${getProviderLabel(chat.provider)} · ${tCore("messagesShort", { count: chat.message_count })}`;
           label.append(title, meta);
         }
         label.dataset.visible = String(best >= 0);
@@ -1194,7 +1199,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         ref={canvasRef}
         className="ct-brain-canvas"
         role="img"
-        aria-label="Трёхмерная карта чатов: каждая крупная точка — один разговор"
+        aria-label={t("brainCanvasAria")}
       />
       <div ref={labelRef} className="ct-brain-label" data-visible="false" aria-hidden="true" />
     </div>

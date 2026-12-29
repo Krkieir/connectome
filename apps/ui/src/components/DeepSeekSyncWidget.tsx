@@ -11,6 +11,8 @@ import {
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { DeepSeekAuthStatus, GeminiSyncProgress } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 export function DeepSeekSyncWidget({
   client,
@@ -21,6 +23,7 @@ export function DeepSeekSyncWidget({
   archiveReady: boolean;
   onSyncFinished?: () => void;
 }) {
+  const t = useTranslator(settingsDict);
   const [auth, setAuth] = useState<DeepSeekAuthStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [fullResync, setFullResync] = useState(false);
@@ -74,11 +77,11 @@ export function DeepSeekSyncWidget({
 
   const handleOpenLogin = async () => {
     setError(null);
-    setLoginMsg("Открываю окно входа DeepSeek...");
+    setLoginMsg(t("widgetDeepSeekOpeningLogin"));
     try {
       await client.openDeepSeekLogin();
       await refreshAuth();
-      setLoginMsg("Вход выполнен / сессия обновлена.");
+      setLoginMsg(t("widgetLoginUpdated"));
       onSyncFinished?.();
     } catch (err) {
       setLoginMsg(null);
@@ -134,7 +137,7 @@ export function DeepSeekSyncWidget({
       imported: 0,
       skipped: 0,
       errors: 0,
-      chat_title: "Загрузка списка чатов DeepSeek...",
+      chat_title: t("widgetDeepSeekLoadingList"),
       last_error: null,
       provider: "deepseek",
     });
@@ -152,7 +155,7 @@ export function DeepSeekSyncWidget({
     try {
       const text = await file.text();
       const res = await client.importDeepSeekJson(text);
-      setImportMsg(`Импортировано чатов: ${res.imported}, пропущено без изменений: ${res.skipped}`);
+      setImportMsg(t("widgetImportedChats", { imported: res.imported, skipped: res.skipped }));
       onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -163,30 +166,30 @@ export function DeepSeekSyncWidget({
     <div className="gemini-sync-card">
       <div className="gemini-sync-header">
         <div className="gemini-sync-title">
-          <strong>Синхронизация с DeepSeek</strong>
+          <strong>{t("widgetDeepSeekTitle")}</strong>
         </div>
         {auth?.authenticated ? (
           <span className="status-pill ok">
             <CheckCircle2 size={13} />
             <span>
-              {auth.label && auth.label !== "DeepSeek" ? auth.label : "Сессия активна"}
+              {auth.label && auth.label !== "DeepSeek" ? auth.label : t("sessionActive")}
               {auth.source ? ` (${auth.source})` : ""}
             </span>
           </span>
         ) : (
-          <span className="status-pill">Не подключено</span>
+          <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
 
       <div className="gemini-sync-actions">
         <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>
           <LogIn size={14} />
-          <span>Войти в DeepSeek</span>
+          <span>{t("widgetDeepSeekSignIn")}</span>
         </button>
 
         <button type="button" className="btn-secondary" onClick={() => void refreshAuth()} disabled={syncing}>
           <RefreshCw size={14} />
-          <span>Проверить сессию</span>
+          <span>{t("checkSession")}</span>
         </button>
 
         <button type="button" className="btn-secondary" onClick={() => setShowManual((v) => !v)} disabled={syncing}>
@@ -199,10 +202,10 @@ export function DeepSeekSyncWidget({
           className="btn-secondary"
           onClick={() => fileInputRef.current?.click()}
           disabled={syncing || !archiveReady}
-          title="Импорт официального JSON-экспорта DeepSeek или history_messages"
+          title={t("widgetDeepSeekImportTitle")}
         >
           <Upload size={14} />
-          <span>Импорт JSON</span>
+          <span>{t("importJson")}</span>
         </button>
         <input
           ref={fileInputRef}
@@ -219,7 +222,7 @@ export function DeepSeekSyncWidget({
         {auth?.authenticated && (
           <button type="button" className="btn-secondary" onClick={handleLogout} disabled={syncing}>
             <LogOut size={14} />
-            <span>Выйти</span>
+            <span>{t("signOut")}</span>
           </button>
         )}
       </div>
@@ -230,17 +233,17 @@ export function DeepSeekSyncWidget({
             rows={2}
             value={manualCookie}
             onChange={(e) => setManualCookie(e.target.value)}
-            placeholder="Строка Cookie из DevTools chat.deepseek.com (необязательно, если указан userToken)"
+            placeholder={t("widgetDeepSeekCookiePlaceholder")}
           />
           <textarea
             rows={2}
             value={manualToken}
             onChange={(e) => setManualToken(e.target.value)}
-            placeholder="userToken.value из localStorage chat.deepseek.com (Bearer)"
+            placeholder={t("widgetDeepSeekTokenPlaceholder")}
           />
           <div className="manual-cookies-actions">
             <button type="button" className="btn-primary" onClick={handleSaveManual}>
-              Сохранить сессию
+              {t("saveSession")}
             </button>
           </div>
         </div>
@@ -250,18 +253,18 @@ export function DeepSeekSyncWidget({
         {!syncing ? (
           <button type="button" className="btn-primary" onClick={handleSync} disabled={!archiveReady || !auth?.authenticated}>
             <RefreshCw size={14} />
-            <span>Синхронизировать DeepSeek</span>
+            <span>{t("widgetDeepSeekSyncBtn")}</span>
           </button>
         ) : (
           <button type="button" className="btn-secondary" onClick={() => void client.cancelDeepSeekSync()}>
             <Square size={14} />
-            <span>Остановить</span>
+            <span>{t("stop")}</span>
           </button>
         )}
 
         <label className="checkbox-inline">
           <input type="checkbox" checked={fullResync} onChange={(e) => setFullResync(e.target.checked)} disabled={syncing} />
-          <span>Полная перевыгрузка</span>
+          <span>{t("fullResync")}</span>
         </label>
       </div>
 

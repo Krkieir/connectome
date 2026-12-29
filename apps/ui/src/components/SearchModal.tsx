@@ -8,6 +8,8 @@ import type {
   TagCount,
 } from "../api/types";
 import { type AccountOption, resolveChatAccountLabel } from "../utils/accounts";
+import { useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import { type ArchiveFilter, EMPTY_FILTER, isFilterActive } from "../utils/archiveFilter";
 import { formatRelativeDay } from "../utils/format";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
@@ -49,6 +51,7 @@ export function SearchModal({
   onAsk,
   asksGemini = false,
 }: SearchModalProps) {
+  const t = useTranslator(coreDict);
   const [query, setQuery] = useState(initialQuery);
   /** Enter was pressed before the results for the current text arrived. */
   const [enterQueued, setEnterQueued] = useState(false);
@@ -141,7 +144,7 @@ export function SearchModal({
         className="gem-search-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={onAsk ? "Найти или спросить" : "Выбор чата"}
+        aria-label={onAsk ? t("searchOrAsk") : t("pickChatTitle")}
       >
         <div className="gem-search-modal-header">
           <Search size={18} className="gem-search-icon" />
@@ -149,8 +152,8 @@ export function SearchModal({
             type="text"
             className="gem-search-modal-input"
             value={query}
-            placeholder={hint ?? "Найти чат или спросить архив…"}
-            aria-label={hint ?? "Найти или спросить"}
+            placeholder={hint ?? t("searchPlaceholder")}
+            aria-label={hint ?? t("searchOrAsk")}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
           />
@@ -159,11 +162,11 @@ export function SearchModal({
             className={`gem-icon-btn-xs ${filtersOpen || isFilterActive(filter) ? "active" : ""}`}
             onClick={() => setFiltersOpen((v) => !v)}
             aria-expanded={filtersOpen}
-            title="Фильтры"
+            title={t("filters")}
           >
             <SlidersHorizontal size={15} />
           </button>
-          <button type="button" className="gem-icon-btn-xs" onClick={onClose} title="Закрыть">
+          <button type="button" className="gem-icon-btn-xs" onClick={onClose} title={t("close")}>
             <X size={16} />
           </button>
         </div>
@@ -184,7 +187,7 @@ export function SearchModal({
                 checked={!onlyActiveBranch}
                 onChange={(e) => setOnlyActiveBranch(!e.target.checked)}
               />
-              <span>Искать и в других вариантах ответов</span>
+              <span>{t("searchInOtherBranches")}</span>
             </label>
             <label className="checkbox-inline">
               <input
@@ -192,14 +195,16 @@ export function SearchModal({
                 checked={includeThinking}
                 onChange={(e) => setIncludeThinking(e.target.checked)}
               />
-              <span>Искать в рассуждениях модели</span>
+              <span>{t("searchInThinking")}</span>
             </label>
           </div>
         )}
 
-        <div className="gem-search-modal-body" ref={listRef} role="listbox" aria-label="Чаты">
+        <div className="gem-search-modal-body" ref={listRef} role="listbox" aria-label={t("chatsLabel")}>
           {rows.length > 0 && (
-            <div className="ct-palette-label">{searching ? "Чаты" : "Недавние"}</div>
+            <div className="ct-palette-label">
+              {searching ? t("chatsLabel") : t("recentLabel")}
+            </div>
           )}
           {rows.map((row, i) => (
             <button
@@ -238,7 +243,7 @@ export function SearchModal({
           {error && <div className="error-banner">{error}</div>}
           {searching && rows.length === 0 && !error && (
             <div className="gem-search-modal-empty">
-              {loading ? "Ищу…" : "Чатов с таким текстом нет"}
+              {loading ? t("searching") : t("noChatsFound")}
             </div>
           )}
           {canAsk && (
@@ -253,12 +258,10 @@ export function SearchModal({
               <Sparkles size={16} />
               <span className="ct-palette-text">
                 <strong>
-                  Спросить {asksGemini ? "Gemini" : "AI"}: «{text}»
+                  {t("askTargetTitle", { target: asksGemini ? "Gemini" : "AI", text })}
                 </strong>
                 <small>
-                  {asksGemini
-                    ? "Без доступа к архиву. Вопрос скопируется, вставьте его в чат"
-                    : "Ответит по вашему архиву и покажет источники"}
+                  {asksGemini ? t("askGeminiHint") : t("askAiHint")}
                 </small>
               </span>
               <kbd className="gem-kbd">Ctrl Enter</kbd>

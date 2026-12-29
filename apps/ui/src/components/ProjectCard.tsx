@@ -1,16 +1,34 @@
 import type { ProjectKind, ProjectNode, ProjectStatus } from "../api/types";
+import { createTranslator, useI18n, useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
+
+const tProjects = createTranslator(projectsDict);
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
-  active: "Активен",
-  paused: "Пауза",
-  done: "Завершён",
-  ongoing: "Идёт",
+  get active() {
+    return tProjects("statusActive");
+  },
+  get paused() {
+    return tProjects("statusPaused");
+  },
+  get done() {
+    return tProjects("statusDone");
+  },
+  get ongoing() {
+    return tProjects("statusOngoing");
+  },
 };
 
 export const PROJECT_KIND_LABELS: Record<ProjectKind, string> = {
-  project: "Проект",
-  sphere: "Сфера",
-  state: "Состояние",
+  get project() {
+    return tProjects("kindProject");
+  },
+  get sphere() {
+    return tProjects("kindSphere");
+  },
+  get state() {
+    return tProjects("kindState");
+  },
 };
 
 export function ProjectCard({
@@ -22,6 +40,8 @@ export function ProjectCard({
   selected?: boolean;
   onClick?: () => void;
 }) {
+  useTranslator(projectsDict);
+  const { plural } = useI18n();
   const kind: ProjectKind = project.kind ?? "project";
   return (
     <button
@@ -44,7 +64,10 @@ export function ProjectCard({
       </div>
       {project.summary && <p className="proj-card-summary">{project.summary}</p>}
       <div className="proj-card-meta">
-        <span>{project.chat_count} чатов</span>
+        <span>
+          {project.chat_count}{" "}
+          {plural(project.chat_count, ["чат", "чата", "чатов"], ["chat", "chats"])}
+        </span>
         {project.anchors.slice(0, 3).map((a) => (
           <span key={a} className="proj-anchor-chip">
             {a}

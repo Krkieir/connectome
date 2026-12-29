@@ -1,6 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { createTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+
+const tCore = createTranslator(coreDict);
 import type {
   AccountHealthStatus,
   AgentRequest,
@@ -401,7 +405,7 @@ export class TauriApiClient implements ApiClient {
     return invoke<MediaItem[]>("list_media");
   }
 
-  async pickDirectory(title = "Выберите папку архива"): Promise<string | null> {
+  async pickDirectory(title = tCore("pickArchiveFolder")): Promise<string | null> {
     const selected = await open({
       directory: true,
       multiple: false,
@@ -411,7 +415,7 @@ export class TauriApiClient implements ApiClient {
   }
 
   async pickFile(
-    title = "Выберите файл",
+    title = tCore("pickFile"),
     extensions: string[] = ["json"],
   ): Promise<string | null> {
     const selected = await open({
@@ -1274,10 +1278,10 @@ export class HttpApiClient implements ApiClient {
     const res = await fetch(url, { headers });
     if (res.status === 401) {
       window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
-      throw new Error("Требуется токен доступа");
+      throw new Error(tCore("authTokenRequired"));
     }
     if (!res.ok) {
-      throw new Error(`Ошибка экспорта (${res.status})`);
+      throw new Error(tCore("exportError", { status: res.status }));
     }
     const blob = await res.blob();
     const ext = format === "html" ? "html" : format === "md-zip" ? "zip" : "md";
@@ -1381,7 +1385,7 @@ export class HttpApiClient implements ApiClient {
   readonly hasGeminiPane = false;
 
   geminiOpen(): Promise<void> {
-    return Promise.reject(new Error("Встроенный Gemini доступен только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("geminiEmbeddedDesktopOnly")));
   }
 
   async geminiSetBounds(): Promise<void> {}
@@ -1392,7 +1396,7 @@ export class HttpApiClient implements ApiClient {
   async setWindowTheme(): Promise<void> {}
 
   geminiSave(): Promise<GeminiSaveResult> {
-    return Promise.reject(new Error("Сохранение из окна Gemini доступно только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("geminiSaveDesktopOnly")));
   }
 
   async onGeminiPaneEvent(): Promise<() => void> {
@@ -1409,7 +1413,7 @@ export class HttpApiClient implements ApiClient {
     );
     if (start.state === "success") return;
     if (start.state === "error") {
-      throw new Error(start.message || `Ошибка входа в ${provider}`);
+      throw new Error(start.message || tCore("loginError", { provider }));
     }
     const deadline = Date.now() + 210_000;
     while (Date.now() < deadline) {
@@ -1419,10 +1423,10 @@ export class HttpApiClient implements ApiClient {
       );
       if (status.state === "success") return;
       if (status.state === "error") {
-        throw new Error(status.message || `Ошибка входа в ${provider}`);
+        throw new Error(status.message || tCore("loginError", { provider }));
       }
     }
-    throw new Error(`Таймаут ожидания входа в ${provider} через браузер (CDP).`);
+    throw new Error(tCore("loginTimeoutCdp", { provider }));
   }
 
   openGeminiLogin(accountId?: string): Promise<void> {
@@ -1907,19 +1911,19 @@ export class HttpApiClient implements ApiClient {
   }
 
   installCliAgent(): Promise<CliAgentStatus> {
-    return Promise.reject(new Error("Установка доступна только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("installDesktopOnly")));
   }
 
   loginCliAgent(): Promise<void> {
-    return Promise.reject(new Error("Вход доступен только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("cliLoginDesktopOnly")));
   }
 
   logoutCliAgent(): Promise<void> {
-    return Promise.reject(new Error("Выход доступен только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("cliLogoutDesktopOnly")));
   }
 
   removeCliAccountData(): Promise<void> {
-    return Promise.reject(new Error("Удаление аккаунта доступно только в десктопном приложении"));
+    return Promise.reject(new Error(tCore("removeAccountDesktopOnly")));
   }
 
   cliAgentChat(
@@ -2144,7 +2148,7 @@ export class HttpApiClient implements ApiClient {
   }
 
   downloadAndInstallUpdate(): Promise<void> {
-    return Promise.reject(new Error("Обновление из приложения доступно только на Android"));
+    return Promise.reject(new Error(tCore("androidUpdateOnly")));
   }
 
   async openReleaseUrl(url: string): Promise<void> {

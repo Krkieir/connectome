@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Pause, Play, TrendingUp } from "lucide-react";
 import type { ArchiveStats } from "../../api/types";
 import { getProviderColor, getProviderLabel } from "../../utils/providers";
+import { useTranslator } from "../../i18n";
+import { statsDict } from "../../i18n/locales/stats";
 import { type CostMode, formatCompact, formatNum, pickCost } from "./statsFormat";
 
 interface StatsChartsProps {
@@ -21,6 +23,7 @@ export function StatsCharts({
   onSelectChat,
   onFilterProject,
 }: StatsChartsProps) {
+  const t = useTranslator(statsDict);
   const [racePlaying, setRacePlaying] = useState(false);
   const [raceIdx, setRaceIdx] = useState(0);
   const [scatterMode, setScatterMode] = useState<ScatterMode>("msgs_cost");
@@ -135,18 +138,18 @@ export function StatsCharts({
     <>
       <div className="gem-stats-section-title">
         <TrendingUp size={16} />
-        <h3>Визуализации и динамика</h3>
+        <h3>{t("chartsSectionTitle")}</h3>
       </div>
 
       <div className="gem-stats-grid-2">
         {/* Provider Share Migration (100% stacked) */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Миграция долей провайдеров</h4>
-            <span className="gem-stats-muted">% сообщений по месяцам</span>
+            <h4>{t("providerMigrationTitle")}</h4>
+            <span className="gem-stats-muted">{t("providerMigrationSub")}</span>
           </div>
           {providerMigration.months.length === 0 ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <>
               <div className="gem-stats-inline-legend" style={{ marginBottom: 6 }}>
@@ -181,7 +184,12 @@ export function StatsCharts({
                                   height: `${pct}%`,
                                   backgroundColor: getProviderColor(p),
                                 }}
-                                title={`${month} · ${getProviderLabel(p)}: ${Math.round(pct)}% (${formatNum(val)} сообщ.)`}
+                                title={t("providerMigrationTooltip", {
+                                  month,
+                                  provider: getProviderLabel(p),
+                                  pct: Math.round(pct),
+                                  count: formatNum(val),
+                                })}
                               />
                             );
                           })}
@@ -201,26 +209,26 @@ export function StatsCharts({
         {/* Scatter Plot */}
         <div className="gem-stats-card">
           <div className="gem-stats-card-head">
-            <h4>Диаграмма рассеяния (клик открывает)</h4>
+            <h4>{t("scatterTitle")}</h4>
             <div className="gem-stats-segmented small">
               <button
                 type="button"
                 className={scatterMode === "msgs_cost" ? "active" : ""}
                 onClick={() => setScatterMode("msgs_cost")}
               >
-                Сообщ./$
+                {t("scatterMsgsCost")}
               </button>
               <button
                 type="button"
                 className={scatterMode === "user_asst" ? "active" : ""}
                 onClick={() => setScatterMode("user_asst")}
               >
-                Запр./Отв.
+                {t("scatterUserAsst")}
               </button>
             </div>
           </div>
           {!scatter ? (
-            <div className="gem-stats-empty">Нет данных</div>
+            <div className="gem-stats-empty">{t("noData")}</div>
           ) : (
             <svg viewBox={`0 0 ${scatter.W} ${scatter.H}`} style={{ width: "100%", height: "auto" }}>
               <line
@@ -247,8 +255,8 @@ export function StatsCharts({
                 fontSize="10"
               >
                 {scatterMode === "msgs_cost"
-                  ? `макс. ${formatNum(scatter.maxX)} сообщ.`
-                  : `макс. ${formatCompact(scatter.maxX)} симв.`}
+                  ? t("scatterMaxMsgs", { val: formatNum(scatter.maxX) })
+                  : t("scatterMaxChars", { val: formatCompact(scatter.maxX) })}
               </text>
               <text
                 x={scatter.PAD + 6}
@@ -258,7 +266,7 @@ export function StatsCharts({
               >
                 {scatterMode === "msgs_cost"
                   ? fmtMoney(scatter.maxY)
-                  : `${formatCompact(scatter.maxY)} симв.`}
+                  : t("scatterChars", { val: formatCompact(scatter.maxY) })}
               </text>
               {scatter.pts.map((pt, idx) => {
                 const cx =
@@ -280,8 +288,16 @@ export function StatsCharts({
                   >
                     <title>
                       {scatterMode === "msgs_cost"
-                        ? `${pt.title}\n${pt.message_count} сообщ. · ${fmtMoney(scatter.ys[idx])}`
-                        : `${pt.title}\nЗапрос: ~${Math.round(pt.avg_user_chars)} симв. · Ответ: ~${Math.round(pt.avg_assistant_chars)} симв.`}
+                        ? t("scatterTooltipMsgs", {
+                            title: pt.title,
+                            count: pt.message_count,
+                            cost: fmtMoney(scatter.ys[idx]),
+                          })
+                        : t("scatterTooltipUA", {
+                            title: pt.title,
+                            user: Math.round(pt.avg_user_chars),
+                            asst: Math.round(pt.avg_assistant_chars),
+                          })}
                     </title>
                   </circle>
                 );
@@ -297,7 +313,7 @@ export function StatsCharts({
           {raceFrames.length > 0 && currentFrame && (
             <div className="gem-stats-card">
               <div className="gem-stats-card-head">
-                <h4>Гонка моделей: {currentFrame.month}</h4>
+                <h4>{t("raceTitle", { month: currentFrame.month })}</h4>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <button
                     type="button"
@@ -306,7 +322,7 @@ export function StatsCharts({
                       if (!racePlaying && raceIdx >= raceFrames.length - 1) setRaceIdx(0);
                       setRacePlaying((p) => !p);
                     }}
-                    title={racePlaying ? "Пауза" : "Запустить"}
+                    title={racePlaying ? t("pause") : t("play")}
                   >
                     {racePlaying ? <Pause size={14} /> : <Play size={14} />}
                   </button>
@@ -330,7 +346,7 @@ export function StatsCharts({
                     <div key={it.model} className="gem-hbar-item">
                       <div className="gem-hbar-meta">
                         <span className="gem-hbar-name">{it.model}</span>
-                        <span className="gem-hbar-val">{formatNum(it.total)} чат.</span>
+                        <span className="gem-hbar-val">{formatNum(it.total)} {t("chatsShort")}</span>
                       </div>
                       <div className="gem-hbar-track">
                         <div className="gem-hbar-fill accent" style={{ width: `${pct}%` }} />
@@ -345,8 +361,8 @@ export function StatsCharts({
           {ganttData && (
             <div className="gem-stats-card">
               <div className="gem-stats-card-head">
-                <h4>Таймлайн жизни проектов (Gantt)</h4>
-                <span className="gem-stats-muted">Клик фильтрует</span>
+                <h4>{t("ganttTitle")}</h4>
+                <span className="gem-stats-muted">{t("clickToFilter")}</span>
               </div>
               <div className="gem-stats-hbar-list compact">
                 {ganttData.projects.map((p) => {
@@ -363,11 +379,17 @@ export function StatsCharts({
                       type="button"
                       className="gem-hbar-item clickable"
                       onClick={() => onFilterProject(p.project_id)}
-                      title={`${p.name}: ${d1} — ${d2} (${p.chats} чат., ${fmtMoney(pickCost(costMode, p.cost_direct_usd, p.cost_cached_usd, p.cost_context_usd))})`}
+                      title={t("ganttTooltip", {
+                        name: p.name,
+                        d1,
+                        d2,
+                        chats: p.chats,
+                        cost: fmtMoney(pickCost(costMode, p.cost_direct_usd, p.cost_cached_usd, p.cost_context_usd)),
+                      })}
                     >
                       <div className="gem-hbar-meta">
                         <span className="gem-hbar-name">{p.name}</span>
-                        <span className="gem-hbar-val">{p.chats} чат.</span>
+                        <span className="gem-hbar-val">{p.chats} {t("chatsShort")}</span>
                       </div>
                       <div className="gem-hbar-track" style={{ position: "relative" }}>
                         <div

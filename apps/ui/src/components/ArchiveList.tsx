@@ -1,7 +1,9 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Image as ImageIcon, Pin } from "lucide-react";
 import type { ChatSummaryItem } from "../api/types";
-import { dateGroupLabel, formatRelativeDay, pluralRu } from "../utils/format";
+import { useI18n, useTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
+import { dateGroupLabel, formatRelativeDay } from "../utils/format";
 import { isMobileViewport } from "../utils/mobile";
 import { getProviderColor, getProviderLabel } from "../utils/providers";
 
@@ -25,6 +27,8 @@ export const ArchiveList = memo(function ArchiveList({
   onSelectChat,
   onSelectTag,
 }: ArchiveListProps) {
+  const { plural } = useI18n();
+  const t = useTranslator(coreDict);
   const ref = useRef<HTMLDivElement>(null);
   const pageSize = useMemo(() => (isMobileViewport() ? PAGE_MOBILE : PAGE_DESKTOP), []);
   // Enough rows for the remembered position, 45 px being the shortest row.
@@ -69,19 +73,19 @@ export const ArchiveList = memo(function ArchiveList({
                 >
                   <span className="ct-row-title">
                     {c.custom_title ?? c.title}
-                    {c.is_pinned && <Pin size={12} aria-label="Закреплён" />}
+                    {c.is_pinned && <Pin size={12} aria-label={t("pinnedLabel")} />}
                   </span>
                   <span className="ct-row-meta">
                     {[
                       getProviderLabel(c.provider),
                       account,
-                      `${c.message_count} ${pluralRu(c.message_count, "сообщение", "сообщения", "сообщений")}`,
+                      `${c.message_count} ${plural(c.message_count, ["сообщение", "сообщения", "сообщений"], ["message", "messages"])}`,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
                     {c.attachment_count > 0 && (
                       <span className="ct-row-media">
-                        <ImageIcon size={11} aria-label="Вложения" />
+                        <ImageIcon size={11} aria-label={t("attachmentsLabel")} />
                         {c.attachment_count}
                       </span>
                     )}
@@ -107,7 +111,7 @@ export const ArchiveList = memo(function ArchiveList({
             className="btn-secondary ct-list-more"
             onClick={() => setLimit((n) => n + pageSize)}
           >
-            Показать ещё {Math.min(pageSize, chats.length - limit)}
+            {t("showMore", { count: Math.min(pageSize, chats.length - limit) })}
           </button>
         )}
       </div>

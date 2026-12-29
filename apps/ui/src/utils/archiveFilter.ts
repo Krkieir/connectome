@@ -1,7 +1,13 @@
 import type { ChatSummaryItem } from "../api/types";
+import { createTranslator } from "../i18n";
+import { coreDict } from "../i18n/locales/core";
 import { matchesAccountFilter } from "./accounts";
 
+const tCore = createTranslator(coreDict);
+
 export type PeriodPreset = "7d" | "30d" | "90d" | "1y" | "all";
+
+export const PERIOD_PRESETS: readonly PeriodPreset[] = ["all", "7d", "30d", "90d", "1y"];
 
 /** One filter for every view of the archive: list, graph, media and statistics. */
 export interface ArchiveFilter {
@@ -21,12 +27,32 @@ export const EMPTY_FILTER: ArchiveFilter = {
 };
 
 export const PERIOD_LABELS: Record<PeriodPreset, string> = {
-  all: "Всё время",
-  "7d": "7 дней",
-  "30d": "30 дней",
-  "90d": "90 дней",
-  "1y": "Год",
+  get all() {
+    return tCore("periodAll");
+  },
+  get "7d"() {
+    return tCore("period7d");
+  },
+  get "30d"() {
+    return tCore("period30d");
+  },
+  get "90d"() {
+    return tCore("period90d");
+  },
+  get "1y"() {
+    return tCore("period1y");
+  },
 };
+
+export function getPeriodLabels(): Record<PeriodPreset, string> {
+  return {
+    all: tCore("periodAll"),
+    "7d": tCore("period7d"),
+    "30d": tCore("period30d"),
+    "90d": tCore("period90d"),
+    "1y": tCore("period1y"),
+  };
+}
 
 const PERIOD_DAYS: Record<Exclude<PeriodPreset, "all">, number> = {
   "7d": 7,

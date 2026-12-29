@@ -1,4 +1,6 @@
 import type { ProviderDescriptor } from "../api/types";
+import { useTranslator } from "../i18n";
+import { projectsDict } from "../i18n/locales/projects";
 import {
   DEFAULT_PROVIDER_DESCRIPTORS,
   getFilterableProviderIds,
@@ -23,23 +25,27 @@ export function ProviderSelect({
   value,
   onChange,
   allValue = "",
-  allLabel = "Все провайдеры",
+  allLabel,
   availableProviders,
   descriptors = DEFAULT_PROVIDER_DESCRIPTORS,
-  title = "Фильтр по провайдеру",
-  ariaLabel = "Фильтр по провайдеру",
+  title,
+  ariaLabel,
 }: ProviderSelectProps) {
+  const t = useTranslator(projectsDict);
   const ids = getFilterableProviderIds(availableProviders, descriptors);
+  const resolvedAllLabel = allLabel ?? t("providerSelectAll");
+  const resolvedTitle = title ?? t("providerSelectFilterTitle");
+  const resolvedAriaLabel = ariaLabel ?? t("providerSelectFilterTitle");
 
   return (
     <Select
       className={className}
       value={value}
       onChange={onChange}
-      title={title}
-      aria-label={ariaLabel}
+      title={resolvedTitle}
+      aria-label={resolvedAriaLabel}
     >
-      <option value={allValue}>{allLabel}</option>
+      <option value={allValue}>{resolvedAllLabel}</option>
       {ids.map((id) => (
         <option key={id} value={id}>
           {getProviderLabel(id, descriptors)}

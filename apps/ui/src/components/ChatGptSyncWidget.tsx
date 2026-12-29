@@ -11,6 +11,8 @@ import {
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import type { ApiClient } from "../api/client";
 import type { ChatGptAuthStatus, GeminiSyncProgress } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 export function ChatGptSyncWidget({
   client,
@@ -21,6 +23,7 @@ export function ChatGptSyncWidget({
   archiveReady: boolean;
   onSyncFinished?: () => void;
 }) {
+  const t = useTranslator(settingsDict);
   const [auth, setAuth] = useState<ChatGptAuthStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [fullResync, setFullResync] = useState(false);
@@ -132,7 +135,7 @@ export function ChatGptSyncWidget({
       imported: 0,
       skipped: 0,
       errors: 0,
-      chat_title: "Загрузка списка чатов ChatGPT...",
+      chat_title: t("widgetChatGptLoadingList"),
       last_error: null,
       provider: "chatgpt",
     });
@@ -151,7 +154,7 @@ export function ChatGptSyncWidget({
       const text = await file.text();
       const res = await client.importChatGptJson(text);
       setImportMsg(
-        `Импортировано чатов: ${res.imported}, пропущено без изменений: ${res.skipped}`,
+        t("widgetImportedChats", { imported: res.imported, skipped: res.skipped }),
       );
       onSyncFinished?.();
     } catch (err) {
@@ -163,7 +166,7 @@ export function ChatGptSyncWidget({
     <div className="gemini-sync-card">
       <div className="gemini-sync-header">
         <div className="gemini-sync-title">
-          <strong>Синхронизация с ChatGPT</strong>
+          <strong>{t("widgetChatGptTitle")}</strong>
         </div>
         {auth?.authenticated ? (
           <span className="status-pill ok">
@@ -171,12 +174,12 @@ export function ChatGptSyncWidget({
             <span>
               {auth.label && auth.label !== "ChatGPT"
                 ? auth.label
-                : "Сессия активна"}
+                : t("sessionActive")}
               {auth.source ? ` (${auth.source})` : ""}
             </span>
           </span>
         ) : (
-          <span className="status-pill">Не подключено</span>
+          <span className="status-pill">{t("notConnectedNeutral")}</span>
         )}
       </div>
 
@@ -188,7 +191,7 @@ export function ChatGptSyncWidget({
           disabled={syncing}
         >
           <LogIn size={14} />
-          <span>Войти в ChatGPT</span>
+          <span>{t("widgetChatGptSignIn")}</span>
         </button>
 
         <button
@@ -198,7 +201,7 @@ export function ChatGptSyncWidget({
           disabled={syncing}
         >
           <RefreshCw size={14} />
-          <span>Проверить сессию</span>
+          <span>{t("checkSession")}</span>
         </button>
 
         <button
@@ -216,10 +219,10 @@ export function ChatGptSyncWidget({
           className="btn-secondary"
           onClick={() => fileInputRef.current?.click()}
           disabled={syncing || !archiveReady}
-          title="Импорт conversations.json из официального экспорта ChatGPT"
+          title={t("widgetChatGptImportTitle")}
         >
           <Upload size={14} />
-          <span>Импорт JSON</span>
+          <span>{t("importJson")}</span>
         </button>
         <input
           ref={fileInputRef}
@@ -241,7 +244,7 @@ export function ChatGptSyncWidget({
             disabled={syncing}
           >
             <LogOut size={14} />
-            <span>Выйти</span>
+            <span>{t("signOut")}</span>
           </button>
         )}
       </div>
@@ -252,13 +255,13 @@ export function ChatGptSyncWidget({
             rows={2}
             value={manualCookie}
             onChange={(e) => setManualCookie(e.target.value)}
-            placeholder="Строка Cookie из DevTools chatgpt.com (необязательно, если указан accessToken)"
+            placeholder={t("widgetChatGptCookiePlaceholder")}
           />
           <textarea
             rows={2}
             value={manualToken}
             onChange={(e) => setManualToken(e.target.value)}
-            placeholder="accessToken из https://chatgpt.com/api/auth/session (Bearer JWT)"
+            placeholder={t("widgetChatGptTokenPlaceholder")}
           />
           <div className="manual-cookies-actions">
             <button
@@ -266,7 +269,7 @@ export function ChatGptSyncWidget({
               className="btn-primary"
               onClick={handleSaveManual}
             >
-              Сохранить сессию
+              {t("saveSession")}
             </button>
           </div>
         </div>
@@ -281,7 +284,7 @@ export function ChatGptSyncWidget({
             disabled={!archiveReady || !auth?.authenticated}
           >
             <RefreshCw size={14} />
-            <span>Синхронизировать ChatGPT</span>
+            <span>{t("widgetChatGptSyncBtn")}</span>
           </button>
         ) : (
           <button
@@ -290,7 +293,7 @@ export function ChatGptSyncWidget({
             onClick={() => void client.cancelChatGptSync()}
           >
             <Square size={14} />
-            <span>Остановить</span>
+            <span>{t("stop")}</span>
           </button>
         )}
 
@@ -301,7 +304,7 @@ export function ChatGptSyncWidget({
             onChange={(e) => setFullResync(e.target.checked)}
             disabled={syncing}
           />
-          <span>Полная перевыгрузка</span>
+          <span>{t("fullResync")}</span>
         </label>
       </div>
 

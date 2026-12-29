@@ -1,4 +1,8 @@
 import type { AiConfig, CliAgentId, CliAgentsView, ModelChoice } from "../api/types";
+import { createTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
+
+const t = createTranslator(chatDict);
 
 /** Where a conversation goes: to our own backend with the archive, or to the ordinary Gemini page. */
 export type Backend = "connectome" | "gemini";
@@ -6,9 +10,13 @@ export type Backend = "connectome" | "gemini";
 /** Who answers in Connectome: a model added in the settings or a CLI agent. */
 export type AgentId = CliAgentId | `model:${string}`;
 
-export const GEMINI_LIMIT = "Без доступа к архиву";
-export const GEMINI_LIMIT_DETAILS =
-  "Это обычный чат Gemini. Он не видит ваш архив, проекты и заметки: всё нужное добавьте в сообщение сами.";
+export function getGeminiLimit(): string {
+  return t("geminiLimit");
+}
+
+export function getGeminiLimitDetails(): string {
+  return t("geminiLimitDetails");
+}
 
 export interface AgentChoice {
   id: AgentId;
@@ -41,13 +49,15 @@ export function agentChoices(ai: AiConfig | null, cliView: CliAgentsView | null)
       return {
         id: a.id,
         label: a.label,
-        hint: !a.installed
-          ? "Не установлен"
-          : !a.logged_in
-            ? "Нужен вход"
-            : activeAcc
-              ? activeAcc.label
-              : undefined,
+        get hint(): string | undefined {
+          return !a.installed
+            ? t("agentNotInstalled")
+            : !a.logged_in
+              ? t("agentLoginRequired")
+              : activeAcc
+                ? activeAcc.label
+                : undefined;
+        },
       };
     }),
   ];

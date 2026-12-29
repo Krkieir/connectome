@@ -10,6 +10,8 @@ import type {
 } from "../api/types";
 import { extractChatMetadataAccount, resolveChatAccountLabel } from "../utils/accounts";
 import { getProviderLabel } from "../utils/providers";
+import { getIntlLocale, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
 import { ProjectPicker } from "./ProjectPicker";
 
 /** The project a chat belongs to and what the archive knows about its topic. */
@@ -22,6 +24,7 @@ export function ChatProjectSection({
   client: ApiClient;
   onChanged: () => void;
 }) {
+  const t = useTranslator(chatDict);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [currentProject, setCurrentProject] = useState<ProjectSummary | null>(null);
   const [passportIntent, setPassportIntent] = useState<string | null>(null);
@@ -95,14 +98,14 @@ export function ChatProjectSection({
   return (
     <div className="field-group">
       <div className="ct-field-head">
-        <label>Проект</label>
+        <label>{t("project")}</label>
         <ProjectPicker
           client={client}
           chatId={chat.id}
           currentProjectId={currentProject?.id ?? null}
           projects={projects}
           compact
-          label={currentProject ? "Сменить" : "Выбрать"}
+          label={currentProject ? t("change") : t("select")}
           onAssigned={() => {
             void loadProjectContext();
             onChanged();
@@ -110,7 +113,7 @@ export function ChatProjectSection({
         />
       </div>
       <div className="ct-project-card">
-        <strong>{currentProject?.name ?? "Без проекта"}</strong>
+        <strong>{currentProject?.name ?? t("noProject")}</strong>
         {passportIntent && <p>{passportIntent}</p>}
         {chips.length > 0 && (
           <div className="proj-anchors-list">
@@ -134,6 +137,7 @@ export function ChatDetails({
   chat: ChatDocument;
   accounts: GoogleAccountSummary[];
 }) {
+  const t = useTranslator(chatDict);
   const [copied, setCopied] = useState<string | null>(null);
   const nodes = Object.values(chat.nodes);
   const count = (role: string) => nodes.filter((n) => n.role === role).length;
@@ -154,24 +158,31 @@ export function ChatDetails({
     meta.account_label,
   );
   const date = (iso: string) =>
-    new Date(iso).toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" });
+    new Date(iso).toLocaleString(getIntlLocale(), { dateStyle: "medium", timeStyle: "short" });
 
   const facts: [string, string][] = [
-    ["Сервис", getProviderLabel(chat.provider)],
-    ...(account ? [["Аккаунт", account] as [string, string]] : []),
-    ...(deviceName ? [["Устройство", deviceName] as [string, string]] : []),
-    ...(chat.model ? [["Модель", chat.model] as [string, string]] : []),
-    ["Создан", date(chat.created_at)],
-    ["Обновлён", date(chat.updated_at)],
-    ["Сообщения", `${nodes.length} (ваших ${count("user")}, ИИ ${count("assistant")})`],
-    ...(branches > 1 ? [["Ветки", String(branches)] as [string, string]] : []),
-    ...(attachments ? [["Вложения", String(attachments)] as [string, string]] : []),
-    ...(widgets ? [["Виджеты", String(widgets)] as [string, string]] : []),
+    [t("detailProvider"), getProviderLabel(chat.provider)],
+    ...(account ? [[t("detailAccount"), account] as [string, string]] : []),
+    ...(deviceName ? [[t("detailDevice"), deviceName] as [string, string]] : []),
+    ...(chat.model ? [[t("detailModel"), chat.model] as [string, string]] : []),
+    [t("detailCreated"), date(chat.created_at)],
+    [t("detailUpdated"), date(chat.updated_at)],
+    [
+      t("detailMessages"),
+      t("detailMessagesValue", {
+        total: nodes.length,
+        user: count("user"),
+        assistant: count("assistant"),
+      }),
+    ],
+    ...(branches > 1 ? [[t("detailBranches"), String(branches)] as [string, string]] : []),
+    ...(attachments ? [[t("detailAttachments"), String(attachments)] as [string, string]] : []),
+    ...(widgets ? [[t("detailWidgets"), String(widgets)] as [string, string]] : []),
   ];
   const ids: [string, string][] = [
-    ["ID в архиве", chat.id],
-    ["ID в сервисе", chat.external_id],
-    ["Хеш содержимого", chat.content_hash],
+    [t("detailArchiveId"), chat.id],
+    [t("detailProviderId"), chat.external_id],
+    [t("detailContentHash"), chat.content_hash],
   ];
 
   return (
@@ -186,12 +197,12 @@ export function ChatDetails({
       </dl>
       {chat.source_url && (
         <a className="gem-info-link" href={chat.source_url} target="_blank" rel="noreferrer">
-          Открыть оригинал в {getProviderLabel(chat.provider)}
+          {t("openOriginalIn", { provider: getProviderLabel(chat.provider) })}
           <ExternalLink size={12} />
         </a>
       )}
       <details className="ct-more">
-        <summary>Технические данные</summary>
+        <summary>{t("technicalDetails")}</summary>
         <dl className="ct-facts">
           {ids.map(([k, v]) => (
             <div key={k}>
@@ -201,7 +212,7 @@ export function ChatDetails({
                 <button
                   type="button"
                   className="gem-icon-btn-xs"
-                  title={`Копировать: ${k}`}
+                  title={t("copyField", { label: k })}
                   onClick={() => {
                     void navigator.clipboard.writeText(v);
                     setCopied(k);

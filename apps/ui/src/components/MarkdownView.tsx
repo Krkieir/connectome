@@ -25,6 +25,10 @@ import {
   safeUrlTransform,
   type SourceCitation,
 } from "../utils/markdown";
+import { createTranslator, plural, useI18n, useTranslator } from "../i18n";
+import { chatDict } from "../i18n/locales/chat";
+
+const tStatic = createTranslator(chatDict);
 
 type MermaidApi = typeof import("mermaid").default;
 
@@ -112,6 +116,7 @@ function rehypeTableBr() {
 }
 
 function MermaidBlock({ code }: { code: string }) {
+  const t = useTranslator(chatDict);
   const id = useId().replace(/:/g, "_");
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,7 +150,7 @@ function MermaidBlock({ code }: { code: string }) {
   }
 
   if (!svg) {
-    return <div className="mermaid-loading">Рендеринг диаграммы...</div>;
+    return <div className="mermaid-loading">{t("mermaidRendering")}</div>;
   }
 
   return (
@@ -165,6 +170,7 @@ function CarouselBlock({
   provider?: string;
   onOpenChat?: (chatId: string) => void;
 }) {
+  const t = useTranslator(chatDict);
   const slides = useMemo(
     () =>
       raw
@@ -192,7 +198,7 @@ function CarouselBlock({
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => setIdx((safeIdx - 1 + slides.length) % slides.length)}
-            title="Предыдущий слайд"
+            title={t("carouselPrev")}
           >
             <ChevronLeft size={14} />
           </button>
@@ -203,7 +209,7 @@ function CarouselBlock({
             type="button"
             className="gem-icon-btn-xs"
             onClick={() => setIdx((safeIdx + 1) % slides.length)}
-            title="Следующий слайд"
+            title={t("carouselNext")}
           >
             <ChevronRight size={14} />
           </button>
@@ -213,12 +219,15 @@ function CarouselBlock({
   );
 }
 
-const ALERT_META: Record<string, { label: string; Icon: typeof Info }> = {
-  NOTE: { label: "Примечание", Icon: Info },
-  TIP: { label: "Совет", Icon: Lightbulb },
-  IMPORTANT: { label: "Важно", Icon: Info },
-  WARNING: { label: "Внимание", Icon: AlertTriangle },
-  CAUTION: { label: "Осторожно", Icon: Flame },
+const ALERT_META: Record<
+  string,
+  { labelKey: "alertNote" | "alertTip" | "alertImportant" | "alertWarning" | "alertCaution"; Icon: typeof Info }
+> = {
+  NOTE: { labelKey: "alertNote", Icon: Info },
+  TIP: { labelKey: "alertTip", Icon: Lightbulb },
+  IMPORTANT: { labelKey: "alertImportant", Icon: Info },
+  WARNING: { labelKey: "alertWarning", Icon: AlertTriangle },
+  CAUTION: { labelKey: "alertCaution", Icon: Flame },
 };
 
 function parseGithubAlert(children: React.ReactNode): {
@@ -277,6 +286,7 @@ function CodeBlock({
   provider?: string;
   onOpenChat?: (chatId: string) => void;
 }) {
+  const t = useTranslator(chatDict);
   const [copied, setCopied] = useState(false);
   const rawText = extractPlainText(children).replace(/\n$/, "");
   const langMatch = /language-([^\s]+)/.exec(className ?? "");
@@ -307,10 +317,10 @@ function CodeBlock({
           type="button"
           className="icon-btn-sm"
           onClick={handleCopy}
-          title="Копировать код"
+          title={t("copyCodeTitle")}
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}
-          <span>{copied ? "Скопировано" : "Копировать"}</span>
+          <span>{copied ? t("copied") : t("copy")}</span>
         </button>
       </div>
       <pre className="code-block">
@@ -321,6 +331,7 @@ function CodeBlock({
 }
 
 function GemTable({ children }: { children: React.ReactNode }) {
+  const t = useTranslator(chatDict);
   const tableRef = useRef<HTMLTableElement>(null);
   const [copiedMode, setCopiedMode] = useState<"tsv" | "md" | null>(null);
 
@@ -387,25 +398,25 @@ function GemTable({ children }: { children: React.ReactNode }) {
           type="button"
           className="gem-table-copy-btn"
           onClick={handleCopyTable}
-          title="Копировать таблицу (TSV)"
+          title={t("copyTableTsv")}
         >
           {copiedMode === "tsv" ? <Check size={13} /> : <Copy size={13} />}
-          <span>{copiedMode === "tsv" ? "Скопировано" : "Копировать"}</span>
+          <span>{copiedMode === "tsv" ? t("copied") : t("copy")}</span>
         </button>
         <button
           type="button"
           className="gem-table-copy-btn"
           onClick={handleCopyMarkdown}
-          title="Копировать как Markdown"
+          title={t("copyTableMd")}
         >
           {copiedMode === "md" ? <Check size={13} /> : <FileCode2 size={13} />}
-          <span>{copiedMode === "md" ? "Markdown скопирован" : "Markdown"}</span>
+          <span>{copiedMode === "md" ? t("markdownCopied") : "Markdown"}</span>
         </button>
         <button
           type="button"
           className="gem-table-copy-btn"
           onClick={handleDownloadCsv}
-          title="Скачать CSV"
+          title={t("downloadCsv")}
         >
           <Download size={13} />
           <span>CSV</span>
@@ -426,6 +437,7 @@ function CollapsibleList({
   className?: string;
   children: React.ReactNode;
 }) {
+  const t = useTranslator(chatDict);
   const [expanded, setExpanded] = useState(false);
   const items = Children.toArray(children).filter(
     (child) => isValidElement(child) || (typeof child === "string" && child.trim().length > 0),
@@ -455,8 +467,11 @@ function CollapsibleList({
           />
           <span>
             {expanded
-              ? "Свернуть список"
-              : `Показать ещё ${hiddenCount} ${hiddenCount === 1 ? "пункт" : hiddenCount < 5 ? "пункта" : "пунктов"}`}
+              ? t("collapseList")
+              : t("showMoreItems", {
+                  count: hiddenCount,
+                  unit: plural(hiddenCount, ["пункт", "пункта", "пунктов"], ["item", "items"]),
+                })}
           </span>
         </button>
       )}
@@ -465,6 +480,7 @@ function CollapsibleList({
 }
 
 function FileLink({ href, children }: { href: string; children: React.ReactNode }) {
+  const t = useTranslator(chatDict);
   const [copied, setCopied] = useState(false);
   const decoded = useMemo(() => {
     try {
@@ -490,7 +506,7 @@ function FileLink({ href, children }: { href: string; children: React.ReactNode 
       href={href}
       onClick={handleClick}
       className="md-file-link"
-      title={copied ? "Путь скопирован" : decoded}
+      title={copied ? t("pathCopied") : decoded}
     >
       <FileCode2 size={12} />
       <span>{children}</span>
@@ -513,6 +529,7 @@ export const MarkdownView = memo(function MarkdownView({
   onOpenChat?: (chatId: string) => void;
   renderCitationGroup?: (indices: number[], groupKey: string) => React.ReactNode;
 }) {
+  const { locale } = useI18n();
   const normalized = useMemo(
     () =>
       normalizeMarkdownForDisplay(content, {
@@ -555,7 +572,7 @@ export const MarkdownView = memo(function MarkdownView({
             <div className={`md-alert md-alert-${alert.kind.toLowerCase()}`}>
               <div className="md-alert-title">
                 <Icon size={14} />
-                <span>{meta.label}</span>
+                <span>{tStatic(meta.labelKey)}</span>
               </div>
               <div className="md-alert-body">{alert.body}</div>
             </div>
@@ -594,7 +611,7 @@ export const MarkdownView = memo(function MarkdownView({
                 e.preventDefault();
                 onOpenChat(convId.startsWith("antigravity_") ? convId : `antigravity_${convId}`);
               }}
-              title={`Открыть беседу ${convId}`}
+              title={tStatic("openConversation", { id: convId })}
             >
               <MessageSquare size={12} />
               <span>{children}</span>
@@ -645,7 +662,7 @@ export const MarkdownView = memo(function MarkdownView({
         );
       },
     }),
-    [provider, onOpenChat, renderCitationGroup],
+    [provider, onOpenChat, renderCitationGroup, locale],
   );
 
   const remarkPlugins = useMemo(

@@ -1144,6 +1144,7 @@ button.gem-hm-cell:hover {
     max-width: 696px;
   }
 
+  .ct-composer:not(.ct-row-only) .ct-home-top-row,
   .ct-composer:not(.ct-row-only) .ct-home-modes,
   .ct-composer:not(.ct-row-only) .ct-tray {
     display: none;
@@ -1151,6 +1152,7 @@ button.gem-hm-cell:hover {
 
   .ct-composer:not(.ct-row-only) .ct-composer-pills {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-bottom: 10px;
@@ -1174,6 +1176,11 @@ button.gem-hm-cell:hover {
     white-space: nowrap;
     cursor: pointer;
     transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
+  }
+
+  .ct-composer-pill.is-scoped {
+    border-color: color-mix(in srgb, var(--gem-sys-color--primary) 55%, transparent);
+    background: color-mix(in srgb, var(--gem-sys-color--primary) 16%, var(--gem-sys-color--surface-container-high));
   }
 
   .ct-composer-pill:hover,

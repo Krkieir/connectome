@@ -18,6 +18,8 @@ import type {
   GeminiSyncProgress,
   GoogleAccountSummary,
 } from "../api/types";
+import { useTranslator } from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 
 export function GeminiSyncWidget({
   client,
@@ -30,6 +32,7 @@ export function GeminiSyncWidget({
   compact?: boolean;
   onSyncFinished?: () => void;
 }) {
+  const t = useTranslator(settingsDict);
   const [auth, setAuth] = useState<GeminiAuthStatus | null>(null);
   const [accounts, setAccounts] = useState<GoogleAccountSummary[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -186,10 +189,10 @@ export function GeminiSyncWidget({
         {auth?.authenticated ? (
           <span className="auth-badge ok">
             <CheckCircle2 size={12} />
-            <span>Вход выполнен ({auth.source})</span>
+            <span>{t("widgetGeminiSignedIn", { source: auth.source ?? "" })}</span>
           </span>
         ) : (
-          <span className="auth-badge">Не авторизован</span>
+          <span className="auth-badge">{t("widgetGeminiNotAuth")}</span>
         )}
       </div>
 
@@ -201,7 +204,7 @@ export function GeminiSyncWidget({
           disabled={syncing}
         >
           <LogIn size={14} />
-          <span>{auth?.authenticated ? "Обновить вход" : "Войти в Gemini"}</span>
+          <span>{auth?.authenticated ? t("widgetGeminiRefreshLogin") : t("widgetGeminiSignIn")}</span>
         </button>
 
         <button
@@ -209,10 +212,10 @@ export function GeminiSyncWidget({
           className="btn-secondary"
           onClick={() => void handleOpenLogin("new")}
           disabled={syncing}
-          title="Добавить ещё один аккаунт Google"
+          title={t("widgetGeminiAddAccountTitle")}
         >
           <Plus size={14} />
-          <span>Добавить аккаунт</span>
+          <span>{t("addAccount")}</span>
         </button>
 
         <button
@@ -220,7 +223,7 @@ export function GeminiSyncWidget({
           className="btn-secondary"
           onClick={refreshAuth}
           disabled={syncing}
-          title="Проверить куки после входа"
+          title={t("widgetGeminiCheckCookiesTitle")}
         >
           <RefreshCw size={14} />
         </button>
@@ -231,7 +234,7 @@ export function GeminiSyncWidget({
             className="btn-secondary"
             onClick={handleLogout}
             disabled={syncing}
-            title="Выйти из активного аккаунта Gemini"
+            title={t("widgetGeminiLogoutTitle")}
           >
             <LogOut size={14} />
           </button>
@@ -242,7 +245,7 @@ export function GeminiSyncWidget({
         <div className="gem-accounts-list">
           {accounts.map((acc) => (
             <div key={acc.id} className="gem-account-row">
-              <div className="gem-account-select" title="Синхронизируется в единую базу">
+              <div className="gem-account-select" title={t("widgetGeminiUnifiedTitle")}>
                 <Check size={14} className="gem-status-ok" />
                 <span className="gem-account-label">{acc.label}</span>
                 <span className="gem-account-meta">
@@ -255,7 +258,7 @@ export function GeminiSyncWidget({
                 className="gem-icon-btn-xs"
                 onClick={() => void handleOpenLogin(acc.id)}
                 disabled={syncing}
-                title="Обновить вход для этого аккаунта"
+                title={t("widgetGeminiReloginAccTitle")}
               >
                 <LogIn size={13} />
               </button>
@@ -264,7 +267,7 @@ export function GeminiSyncWidget({
                 className="gem-icon-btn-xs"
                 onClick={() => void handleRemoveAccount(acc.id)}
                 disabled={syncing}
-                title="Удалить аккаунт"
+                title={t("widgetGeminiRemoveAccTitle")}
               >
                 <Trash2 size={13} />
               </button>
@@ -283,7 +286,7 @@ export function GeminiSyncWidget({
                 onChange={(e) => setFullResync(e.target.checked)}
                 disabled={syncing}
               />
-              <span>Полная пересинхронизация (без пропуска старых)</span>
+              <span>{t("widgetGeminiFullResync")}</span>
             </label>
           )}
           <div className="gemini-sync-buttons">
@@ -292,17 +295,17 @@ export function GeminiSyncWidget({
               className="btn-primary w-full"
               onClick={handleStartSync}
               disabled={syncing || !archiveReady}
-              title="Синхронизировать чаты Gemini и глубокую историю MyActivity"
+              title={t("widgetGeminiSyncTitle")}
             >
               <RefreshCw size={14} className={syncing ? "spin" : ""} />
-              <span>{syncing ? "Синхронизация..." : "Синхронизировать чаты"}</span>
+              <span>{syncing ? t("widgetGeminiSyncing") : t("widgetGeminiSyncBtn")}</span>
             </button>
             {syncing && (
               <button
                 type="button"
                 className="btn-secondary"
                 onClick={handleCancelSync}
-                title="Отменить синхронизацию"
+                title={t("syncCancelTitle")}
               >
                 <Square size={14} />
               </button>
@@ -326,13 +329,13 @@ export function GeminiSyncWidget({
       >
         <summary>
           <KeyRound size={12} />
-          <span>Проблема со входом в WebView? Вставить Cookie вручную</span>
+          <span>{t("widgetGeminiManualSpoiler")}</span>
         </summary>
         <div className="manual-cookie-body">
           <input
             type="text"
             value={manualLabel}
-            placeholder="Название аккаунта (например, Личный или Рабочий)"
+            placeholder={t("widgetGeminiManualLabel")}
             onChange={(e) => setManualLabel(e.target.value)}
           />
           <input
@@ -347,7 +350,7 @@ export function GeminiSyncWidget({
               checked={manualAsNew}
               onChange={(e) => setManualAsNew(e.target.checked)}
             />
-            <span>Добавить как новый аккаунт</span>
+            <span>{t("widgetGeminiAddAsNew")}</span>
           </label>
           <button
             type="button"
@@ -355,7 +358,7 @@ export function GeminiSyncWidget({
             onClick={handleSaveManual}
             disabled={!manualCookie.trim()}
           >
-            Сохранить Cookie
+            {t("widgetGeminiSaveCookie")}
           </button>
         </div>
       </details>

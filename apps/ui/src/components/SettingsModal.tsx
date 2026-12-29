@@ -15,20 +15,34 @@ import {
 import type { ApiClient } from "../api/client";
 import type { AiConfig, AppConfig, ChatDocument, CliAgentsView } from "../api/types";
 import type { ThemeMode } from "../utils/palette";
+import {
+  SUPPORTED_LOCALES,
+  useI18n,
+  useTranslator,
+  type LocaleSetting,
+} from "../i18n";
+import { settingsDict } from "../i18n/locales/settings";
 import { AiSettingsSection } from "./AiSettingsSection";
 import { AppUpdateSection } from "./AppUpdate";
 import { CloudSyncSection } from "./CloudSyncSection";
 import { McpGatewaySection } from "./McpGatewaySection";
+import { Select } from "./Select";
 
 export type SettingsTab = "general" | "cloud" | "ai" | "mcp" | "service";
 
-const TABS: { id: SettingsTab; label: string; icon: typeof Plug }[] = [
-  { id: "general", label: "Общие", icon: SlidersHorizontal },
-  { id: "cloud", label: "Облако", icon: Cloud },
-  { id: "ai", label: "Модели AI", icon: Sparkles },
-  { id: "mcp", label: "MCP-серверы", icon: Plug },
-  { id: "service", label: "Обслуживание", icon: Wrench },
-];
+function getTabs(t: ReturnType<typeof useTranslator<typeof settingsDict.ru>>): {
+  id: SettingsTab;
+  label: string;
+  icon: typeof Plug;
+}[] {
+  return [
+    { id: "general", label: t("tabGeneral"), icon: SlidersHorizontal },
+    { id: "cloud", label: t("tabCloud"), icon: Cloud },
+    { id: "ai", label: t("tabAi"), icon: Sparkles },
+    { id: "mcp", label: t("tabMcp"), icon: Plug },
+    { id: "service", label: t("tabService"), icon: Wrench },
+  ];
+}
 
 export function SettingsModal({
   config,
@@ -57,6 +71,9 @@ export function SettingsModal({
   onAiConfigSaved: (config: AiConfig) => void;
   onRefreshCli: () => Promise<void>;
 }) {
+  const { setting, setLocaleSetting } = useI18n();
+  const t = useTranslator(settingsDict);
+  const tabs = getTabs(t);
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -90,29 +107,48 @@ export function SettingsModal({
 
   const pickArchiveDir = () =>
     run(async () => {
-      const dir = await client.pickDirectory("Выберите папку архива");
+      const dir = await client.pickDirectory(t("pickArchiveDirPrompt"));
       if (!dir) return null;
       const updated = await client.setArchiveDir(dir);
       onConfigUpdated(updated);
-      return "Папка архива подключена.";
+      return t("archiveDirConnected");
     });
 
   const rebuildIndex = () =>
     run(async () => {
       const report = await client.rebuildIndex();
       onConfigUpdated(await client.getAppConfig());
-      return `Индекс пересобран, чатов: ${report.added_or_updated_chats.length}.`;
+      return t("indexRebuilt", { count: report.added_or_updated_chats.length });
     });
 
   const importFixture = () =>
     run(async () => {
-      const path = await client.pickFile("Выберите Gemini fixture (.fixture.json)", ["json"]);
+      const path = await client.pickFile(t("pickFixturePrompt"), ["json"]);
       if (!path) return null;
       const doc = await client.importGeminiFixture(path);
       onConfigUpdated(await client.getAppConfig());
       onFixtureImported(doc);
-      return `Импортирован чат «${doc.title}».`;
+      return t("fixtureImported", { title: doc.title });
     });
+
+  const languageRow = (
+    <div className="ct-setting ct-setting-row">
+      <h3>{t("language")}</h3>
+      <Select
+        className="gem-input"
+        aria-label={t("language")}
+        value={setting}
+        onChange={(value) => setLocaleSetting(value as LocaleSetting)}
+      >
+        <option value="auto">{t("languageAuto")}</option>
+        {SUPPORTED_LOCALES.map((loc) => (
+          <option key={loc.id} value={loc.id}>
+            {loc.label}
+          </option>
+        ))}
+      </Select>
+    </div>
+  );
 
   return (
     <div
@@ -125,14 +161,14 @@ export function SettingsModal({
         className={`modal-panel ct-settings ${canClose ? "" : "first-run"}`}
         role="dialog"
         aria-modal="true"
-        aria-label="Настройки"
+        aria-label={t("settingsTitle")}
       >
         <div className="modal-header">
           <h2>
-            {canClose ? TABS.find((t) => t.id === tab)?.label : "Где хранить архив?"}
+            {canClose ? tabs.find((item) => item.id === tab)?.label : t("firstRunTitle")}
           </h2>
           {canClose && (
-            <button type="button" className="gem-icon-btn" onClick={onClose} title="Закрыть">
+            <button type="button" className="gem-icon-btn" onClick={onClose} title={t("close")}>
               <X size={18} />
             </button>
           )}
@@ -140,21 +176,21 @@ export function SettingsModal({
 
         <div className="ct-settings-grid">
           {canClose && (
-            <nav className="ct-settings-nav" aria-label="Разделы настроек">
-              {TABS.map((t) => (
+            <nav className="ct-settings-nav" aria-label={t("settingsSectionsAria")}>
+              {tabs.map((item) => (
                 <button
-                  key={t.id}
+                  key={item.id}
                   type="button"
-                  className={tab === t.id ? "active" : ""}
-                  aria-current={tab === t.id ? "page" : undefined}
+                  className={tab === item.id ? "active" : ""}
+                  aria-current={tab === item.id ? "page" : undefined}
                   onClick={() => {
-                    setTab(t.id);
+                    setTab(item.id);
                     setStatus(null);
                     setError(null);
                   }}
                 >
-                  <t.icon size={16} aria-hidden="true" />
-                  {t.label}
+                  <item.icon size={16} aria-hidden="true" />
+                  {item.label}
                 </button>
               ))}
             </nav>
@@ -164,13 +200,10 @@ export function SettingsModal({
             {tab === "general" && (
               <>
                 <div className="ct-setting">
-                  <h3>Папка архива</h3>
-                  <p>
-                    Здесь лежат ваши чаты, заметки и проекты. Папку можно синхронизировать между
-                    компьютерами.
-                  </p>
+                  <h3>{t("archiveFolder")}</h3>
+                  <p>{t("archiveFolderDesc")}</p>
                   <div className="path-box">
-                    <code>{config?.archive_dir ?? "Не выбрана"}</code>
+                    <code>{config?.archive_dir ?? t("archiveNotSelected")}</code>
                     <button
                       type="button"
                       className={canClose ? "btn-secondary" : "btn-primary"}
@@ -178,15 +211,16 @@ export function SettingsModal({
                       disabled={busy}
                     >
                       <FolderOpen size={15} />
-                      <span>{config?.archive_dir ? "Сменить" : "Выбрать папку"}</span>
+                      <span>{config?.archive_dir ? t("change") : t("chooseFolder")}</span>
                     </button>
                   </div>
                 </div>
+                {!canClose && languageRow}
                 {canClose && (
                   <>
                     <div className="ct-setting ct-setting-row">
-                      <h3>Тема</h3>
-                      <div className="ct-segmented" role="group" aria-label="Тема">
+                      <h3>{t("theme")}</h3>
+                      <div className="ct-segmented" role="group" aria-label={t("theme")}>
                         <button
                           type="button"
                           className={theme === "dark" ? "active" : ""}
@@ -194,7 +228,7 @@ export function SettingsModal({
                           onClick={(e) => onThemeChange("dark", e.currentTarget)}
                         >
                           <Moon size={15} />
-                          <span>Тёмная</span>
+                          <span>{t("themeDark")}</span>
                         </button>
                         <button
                           type="button"
@@ -203,10 +237,11 @@ export function SettingsModal({
                           onClick={(e) => onThemeChange("light", e.currentTarget)}
                         >
                           <Sun size={15} />
-                          <span>Светлая</span>
+                          <span>{t("themeLight")}</span>
                         </button>
                       </div>
                     </div>
+                    {languageRow}
                     <AppUpdateSection client={client} />
                   </>
                 )}
@@ -233,8 +268,8 @@ export function SettingsModal({
             {tab === "service" && (
               <>
                 <div className="ct-setting">
-                  <h3>Поисковый индекс</h3>
-                  <p>Пересоберите его, если поиск не находит чаты, которые есть в архиве.</p>
+                  <h3>{t("searchIndex")}</h3>
+                  <p>{t("searchIndexDesc")}</p>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -242,11 +277,11 @@ export function SettingsModal({
                     disabled={busy}
                   >
                     <RefreshCw size={15} className={busy ? "spin" : ""} />
-                    <span>Пересобрать индекс</span>
+                    <span>{t("rebuildIndex")}</span>
                   </button>
                 </div>
                 <div className="ct-setting">
-                  <h3>Для разработчика</h3>
+                  <h3>{t("developer")}</h3>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -254,17 +289,17 @@ export function SettingsModal({
                     disabled={busy}
                   >
                     <FileUp size={15} />
-                    <span>Импортировать фикстуру Gemini</span>
+                    <span>{t("importGeminiFixture")}</span>
                   </button>
                   {config && (
                     <dl className="ct-facts">
                       <div>
-                        <dt>Локальный кэш</dt>
+                        <dt>{t("localCache")}</dt>
                         <dd>{config.local_cache_dir}</dd>
                       </div>
                       <div>
-                        <dt>Сервер виджетов</dt>
-                        <dd>{config.widget_server_base_url ?? "Не запущен"}</dd>
+                        <dt>{t("widgetServer")}</dt>
+                        <dd>{config.widget_server_base_url ?? t("widgetServerStopped")}</dd>
                       </div>
                     </dl>
                   )}
