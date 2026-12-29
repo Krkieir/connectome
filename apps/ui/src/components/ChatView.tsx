@@ -13,7 +13,10 @@ import {
   FileAudio,
   FileText,
   Globe,
+  Info,
+  Laptop,
   Paperclip,
+  Search,
   Sparkles,
   Terminal,
   Wrench,
@@ -482,6 +485,8 @@ export function ChatView({
   const [expandedThinking, setExpandedThinking] = useState<Record<string, boolean>>({});
   const [expandedToolNodes, setExpandedToolNodes] = useState<Record<string, boolean>>({});
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  const [expandedToolCallArgs, setExpandedToolCallArgs] = useState<Record<string, boolean>>({});
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedQueryKey, setCopiedQueryKey] = useState<string | null>(null);
@@ -521,6 +526,9 @@ export function ChatView({
           toolCalls: ToolCallMeta[];
           responseMetaLine: string | null;
           relatedQueries: string[];
+          tips: string[];
+          searchQueries: string[];
+          researchPlan: { goals: string[]; queries: string[] } | null;
           batchTagMeta: BatchTagMetadataPayload | undefined;
           segments: ReturnType<typeof extractElicitations>["segments"];
           elicitationGroups: ReturnType<typeof extractElicitations>["groups"];
@@ -645,9 +653,28 @@ export function ChatView({
     }
   };
 
+  const deviceName =
+    chat.metadata &&
+    typeof chat.metadata === "object" &&
+    !Array.isArray(chat.metadata) &&
+    typeof (chat.metadata as Record<string, unknown>).device_name === "string"
+      ? ((chat.metadata as Record<string, unknown>).device_name as string).trim()
+      : "";
+
   return (
     <div ref={scrollRef} className="gem-chat-scroll" onScroll={handleScroll}>
       <div className="gem-chat-column">
+        {deviceName && (
+          <div className="gem-device-badge-row">
+            <span
+              className="gem-device-badge"
+              title={tStatic("deviceBadgeTitle", { device: deviceName })}
+            >
+              <Laptop size={12} />
+              <span>{deviceName}</span>
+            </span>
+          </div>
+        )}
         {hiddenCount > 0 && (
           <div className="gem-load-earlier-wrap">
             <button
@@ -733,6 +760,30 @@ export function ChatView({
                   (q): q is string => typeof q === "string" && q.trim().length > 0,
                 )
               : [];
+            const tips = Array.isArray(meta?.tips)
+              ? (meta.tips as unknown[]).filter(
+                  (s): s is string => typeof s === "string" && s.trim().length > 0,
+                )
+              : [];
+            const searchQueries = Array.isArray(meta?.search_queries)
+              ? (meta.search_queries as unknown[]).filter(
+                  (s): s is string => typeof s === "string" && s.trim().length > 0,
+                )
+              : [];
+            const rawPlan =
+              meta?.research_plan && typeof meta.research_plan === "object"
+                ? (meta.research_plan as Record<string, unknown>)
+                : null;
+            const planGoals = rawPlan && Array.isArray(rawPlan.goals)
+              ? rawPlan.goals.filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+              : [];
+            const planQueries = rawPlan && Array.isArray(rawPlan.queries)
+              ? rawPlan.queries.filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+              : [];
+            const researchPlan =
+              planGoals.length > 0 || planQueries.length > 0
+                ? { goals: planGoals, queries: planQueries }
+                : null;
             const batchTagMeta = meta?.batch_tag as BatchTagMetadataPayload | undefined;
 
             const isModel = node.role === "assistant";
@@ -867,6 +918,9 @@ export function ChatView({
               toolCalls,
               responseMetaLine,
               relatedQueries,
+              tips,
+              searchQueries,
+              researchPlan,
               batchTagMeta,
               segments,
               elicitationGroups,
@@ -1030,6 +1084,8 @@ export function ChatView({
             if (isCollapsibleSystem) {
               const isSysOpen = Boolean(expandedToolNodes[node.id]);
               const sender = typeof meta?.system_sender === "string" ? meta.system_sender : null;
+              const priority =
+                typeof meta?.system_priority === "string" ? meta.system_priority.trim() : null;
               const label =
                 stepType === "CHECKPOINT"
                   ? tStatic("systemCheckpoint")
@@ -1050,6 +1106,11 @@ export function ChatView({
                   >
                     <Sparkles size={12} />
                     <span className="gem-tool-pill-label">{label}</span>
+                    {priority && (
+                      <span className="gem-sys-priority-badge">
+                        {tStatic("systemPriority", { priority })}
+                      </span>
+                    )}
                     <ChevronDown
                       size={14}
                       className={`gem-thinking-chevron ${isSysOpen ? "open" : ""}`}
@@ -1088,6 +1149,9 @@ export function ChatView({
             toolCalls,
             responseMetaLine,
             relatedQueries,
+            tips,
+            searchQueries,
+            researchPlan,
             batchTagMeta,
             segments,
             elicitationGroups,
@@ -1104,6 +1168,11 @@ export function ChatView({
           } = cached;
 
           const isSourcesOpen = Boolean(expandedSources[node.id]);
+          const isStepsOpen = Boolean(expandedSteps[node.id]);
+          const showTopSourcesStrip =
+            chat.provider === "perplexity" && webCitations.length > 0;
+          const allPlanQueries =
+            researchPlan?.queries.length ? researchPlan.queries : searchQueries;
 
           return (
             <div key={node.id} className="gem-turn gem-turn-model">
@@ -1156,20 +1225,152 @@ export function ChatView({
                     </div>
                   ) : null}
 
+                  {showTopSourcesStrip && (
+                    <div className="px-sources-strip" aria-label={tStatic("sourcesCount", { count: webCitations.length })}>
+                      {webCitations.slice(0, 4).map((c, idx) => {
+                        const href = c.url ?? "";
+                        const label = c.title || c.name || hostFromUrl(href);
+                        const num = c.cite_index ?? idx + 1;
+                        return (
+                          <a
+                            key={`strip_${href}_${num}`}
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-source-strip-card"
+                            title={label}
+                          >
+                            <span className="web-source-head">
+                              <span className="web-source-idx">{num}</span>
+                              <span className="web-source-host">
+                                {c.site_name || hostFromUrl(href)}
+                              </span>
+                            </span>
+                            <span className="web-source-title">{label}</span>
+                          </a>
+                        );
+                      })}
+                      {webCitations.length > 4 && (
+                        <button
+                          type="button"
+                          className="px-source-strip-more"
+                          onClick={() =>
+                            setExpandedSources((prev) => ({
+                              ...prev,
+                              [node.id]: !isSourcesOpen,
+                            }))
+                          }
+                        >
+                          <Globe size={13} />
+                          <span>
+                            {tStatic("moreSourcesBadge", { count: webCitations.length - 4 })}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {(researchPlan || allPlanQueries.length > 0) && (
+                    <div className="gem-thinking-wrap">
+                      <button
+                        type="button"
+                        className={`gem-thinking-pill ${isStepsOpen ? "open" : ""}`}
+                        onClick={() =>
+                          setExpandedSteps((prev) => ({
+                            ...prev,
+                            [node.id]: !isStepsOpen,
+                          }))
+                        }
+                      >
+                        <Search size={13} />
+                        <span>
+                          {tStatic("researchStepsCount", {
+                            count:
+                              (researchPlan?.goals.length ?? 0) + allPlanQueries.length,
+                          })}
+                        </span>
+                        <ChevronDown
+                          size={14}
+                          className={`gem-thinking-chevron ${isStepsOpen ? "open" : ""}`}
+                        />
+                      </button>
+                      {isStepsOpen && (
+                        <div className="gem-steps-panel">
+                          {researchPlan && researchPlan.goals.length > 0 && (
+                            <ul className="gem-plan-goals">
+                              {researchPlan.goals.map((g, gIdx) => (
+                                <li key={gIdx}>{g}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {allPlanQueries.length > 0 && (
+                            <div className="gem-query-chips-wrap">
+                              <span className="gem-query-chips-label">
+                                {tStatic("searchQueriesLabel")}
+                              </span>
+                              <div className="gem-query-chips">
+                                {allPlanQueries.map((q, qIdx) => (
+                                  <span key={qIdx} className="gem-query-chip">
+                                    <Search size={11} />
+                                    <span>{q}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {tips.length > 0 && (
+                    <div className="gem-tips-stack">
+                      {tips.map((tip, tIdx) => (
+                        <div key={tIdx} className="gem-tip-banner">
+                          <Info size={13} />
+                          <span>{tip}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {toolCalls.length > 0 && (
                     <div className="gem-tool-calls-row">
                       {toolCalls.map((tc, idx) => {
                         const summary = summarizeToolCallArg(tc);
+                        const tcKey = `${node.id}_tc_${idx}`;
+                        const tcOpen = Boolean(expandedToolCallArgs[tcKey]);
+                        const hasArgs = Boolean(tc.args && Object.keys(tc.args).length > 0);
                         return (
-                          <span
-                            key={`${tc.name ?? "tool"}_${idx}`}
-                            className="gem-tool-call-badge"
-                            title={tc.args ? JSON.stringify(tc.args, null, 2).slice(0, 400) : tc.name}
-                          >
-                            <Wrench size={11} />
-                            <span>{tc.name ?? "tool"}</span>
-                            {summary && <span className="gem-tool-call-arg">· {summary}</span>}
-                          </span>
+                          <div key={tcKey} className="gem-tool-call-item">
+                            <button
+                              type="button"
+                              className={`gem-tool-call-badge ${hasArgs ? "clickable" : ""} ${tcOpen ? "open" : ""}`}
+                              title={tc.args ? JSON.stringify(tc.args, null, 2).slice(0, 400) : tc.name}
+                              onClick={() => {
+                                if (!hasArgs) return;
+                                setExpandedToolCallArgs((prev) => ({
+                                  ...prev,
+                                  [tcKey]: !tcOpen,
+                                }));
+                              }}
+                            >
+                              <Wrench size={11} />
+                              <span>{tc.name ?? "tool"}</span>
+                              {summary && <span className="gem-tool-call-arg">· {summary}</span>}
+                              {hasArgs && (
+                                <ChevronDown
+                                  size={11}
+                                  className={`gem-thinking-chevron ${tcOpen ? "open" : ""}`}
+                                />
+                              )}
+                            </button>
+                            {tcOpen && hasArgs && (
+                              <pre className="gem-tool-call-detail">
+                                {JSON.stringify(tc.args, null, 2)}
+                              </pre>
+                            )}
+                          </div>
                         );
                       })}
                     </div>

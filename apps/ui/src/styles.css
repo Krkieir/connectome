@@ -6560,3 +6560,165 @@ html, body, #root {
   flex: 1;
   min-width: 0;
 }
+
+.code-safe-preview-frame {
+  display: block;
+  width: 100%;
+  min-height: 220px;
+  border: 0;
+  border-top: 1px solid var(--gem-sys-color--outline-variant);
+  background: #ffffff;
+}
+
+.gem-device-badge-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.gem-device-badge,
+.gem-sys-priority-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.px-sources-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 8px;
+  margin-bottom: 8px;
+}
+
+.px-source-strip-card {
+  flex: 0 0 175px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.px-source-strip-card:hover,
+.px-source-strip-more:hover {
+  background: var(--gem-sys-color--surface-container-high);
+}
+
+.px-source-strip-more {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 82px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gem-steps-panel {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gem-plan-goals {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--gem-sys-color--on-surface);
+}
+
+.gem-query-chips-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gem-query-chips-label {
+  font-size: 11px;
+  color: var(--gem-sys-color--on-surface-low);
+}
+
+.gem-query-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gem-query-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 11.5px;
+}
+
+.gem-tips-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.gem-tip-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface-low);
+  font-size: 12px;
+}
+
+.gem-tool-call-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.gem-tool-call-badge.clickable {
+  cursor: pointer;
+}
+
+.gem-tool-call-detail {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  background: var(--gem-sys-color--surface-container);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 11px;
+  overflow-x: auto;
+  max-height: 220px;
+}

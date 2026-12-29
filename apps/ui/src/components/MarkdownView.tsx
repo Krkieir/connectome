@@ -10,8 +10,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Code2,
   Copy,
   Download,
+  Eye,
   FileCode2,
   Flame,
   Info,
@@ -288,6 +290,7 @@ function CodeBlock({
 }) {
   const t = useTranslator(chatDict);
   const [copied, setCopied] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const rawText = extractPlainText(children).replace(/\n$/, "");
   const langMatch = /language-([^\s]+)/.exec(className ?? "");
   const lang = langMatch?.[1]?.toLowerCase() ?? "";
@@ -298,6 +301,13 @@ function CodeBlock({
   if (lang === "carousel") {
     return <CarouselBlock raw={rawText} provider={provider} onOpenChat={onOpenChat} />;
   }
+
+  const canPreview =
+    (lang === "html" || lang === "htm" || lang === "svg") && rawText.trim().length > 0;
+  const previewSrcDoc =
+    lang === "svg"
+      ? `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"><style>body{margin:0;padding:12px;display:flex;justify-content:center;align-items:center;min-height:100vh;box-sizing:border-box;background:#ffffff;}</style></head><body>${rawText}</body></html>`
+      : `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;"></head><body>${rawText}</body></html>`;
 
   const handleCopy = async () => {
     try {
@@ -313,19 +323,42 @@ function CodeBlock({
     <div className="code-wrapper">
       <div className="code-header">
         <span className="code-lang">{lang || "text"}</span>
-        <button
-          type="button"
-          className="icon-btn-sm"
-          onClick={handleCopy}
-          title={t("copyCodeTitle")}
-        >
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          <span>{copied ? t("copied") : t("copy")}</span>
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          {canPreview && (
+            <button
+              type="button"
+              className="icon-btn-sm"
+              onClick={() => setShowPreview((v) => !v)}
+              title={showPreview ? t("previewCode") : t("previewRender")}
+            >
+              {showPreview ? <Code2 size={14} /> : <Eye size={14} />}
+              <span>{showPreview ? t("previewCode") : t("previewRender")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn-sm"
+            onClick={handleCopy}
+            title={t("copyCodeTitle")}
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+            <span>{copied ? t("copied") : t("copy")}</span>
+          </button>
+        </div>
       </div>
-      <pre className="code-block">
-        <code className={className}>{children}</code>
-      </pre>
+      {showPreview && canPreview ? (
+        <iframe
+          className="code-safe-preview-frame"
+          sandbox=""
+          referrerPolicy="no-referrer"
+          title={`${lang.toUpperCase()} preview`}
+          srcDoc={previewSrcDoc}
+        />
+      ) : (
+        <pre className="code-block">
+          <code className={className}>{children}</code>
+        </pre>
+      )}
     </div>
   );
 }
