@@ -1011,11 +1011,12 @@ function Dock({
   cliView,
   onRefreshCli,
   notice,
+  isComposer = false,
   children,
-}: DockProps & { children: ReactNode }) {
+}: DockProps & { isComposer?: boolean; children: ReactNode }) {
   const agent = findCliAgent(options, cliView);
   return (
-    <div className="gem-bottom-fade">
+    <div className={isComposer ? "gem-bottom-fade is-composer" : "gem-bottom-fade"}>
       {notice && (
         <div className="gem-composer-toast" role="status">
           {notice}
@@ -1399,7 +1400,7 @@ export function Composer({
   const t = useTranslator(chatDict);
   const dictation = useDictation({ onText: onValueChange, onError: dock.onNotice });
   return (
-    <Dock {...dock}>
+    <Dock {...dock} isComposer>
       <div className="ct-composer">
         <ComposerPills {...dock} inChat={inChat} />
         <div className="gem-composer-capsule is-ask">

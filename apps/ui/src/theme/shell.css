@@ -398,6 +398,30 @@ textarea:focus-visible {
   pointer-events: none;
 }
 
+/* В открытом чате и сессии ИИ композер стоит в потоке под лентой, чтобы пузырьки
+   и многострочный ввод никогда не перекрывали ответ. На главной и в Gemini остаётся overlay. */
+.gem-bottom-fade.is-composer {
+  position: relative;
+  inset: auto;
+  flex-shrink: 0;
+  padding-top: 8px;
+  background: var(--gem-sys-color--surface);
+  pointer-events: auto;
+}
+
+.gem-bottom-fade.is-composer::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 calc(100% - 1px);
+  height: 24px;
+  background: linear-gradient(to bottom, transparent, var(--gem-sys-color--surface));
+  pointer-events: none;
+}
+
+.gem-chat-scroll:has(+ .gem-bottom-fade.is-composer) {
+  padding-bottom: 28px;
+}
+
 /* Строка ввода: карточка с полем и выемка под ней. Выемка заходит под нижние углы карточки. */
 .ct-composer {
   --composer-line: color-mix(in srgb, var(--gem-sys-color--on-surface) 13%, transparent);
