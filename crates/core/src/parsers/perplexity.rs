@@ -256,10 +256,17 @@ fn extract_entry_attachments(entry: &Value, base_id: &str) -> Vec<AttachmentRef>
     out
 }
 
+#[derive(Default)]
+struct PerplexityResearchPlan {
+    goals: Vec<String>,
+    queries: Vec<String>,
+}
+
 fn extract_from_blocks(
     blocks: &[Value],
     answer_parts: &mut Vec<String>,
     thinking_parts: &mut Vec<String>,
+    research_plan: &mut PerplexityResearchPlan,
     citations: &mut Vec<Value>,
     media_attachments: &mut Vec<AttachmentRef>,
     seen_media_urls: &mut HashSet<String>,
@@ -321,10 +328,16 @@ fn extract_from_blocks(
                         if !thinking_parts.iter().any(|existing| existing == desc) {
                             thinking_parts.push(desc.to_string());
                         }
-                    } else if let Some(s) = g.as_str().map(str::trim).filter(|s| !s.is_empty())
-                        && !thinking_parts.iter().any(|existing| existing == s)
-                    {
-                        thinking_parts.push(s.to_string());
+                        if !research_plan.goals.iter().any(|existing| existing == desc) {
+                            research_plan.goals.push(desc.to_string());
+                        }
+                    } else if let Some(s) = g.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        if !thinking_parts.iter().any(|existing| existing == s) {
+                            thinking_parts.push(s.to_string());
+                        }
+                        if !research_plan.goals.iter().any(|existing| existing == s) {
+                            research_plan.goals.push(s.to_string());
+                        }
                     }
                 }
             }
@@ -344,6 +357,9 @@ fn extract_from_blocks(
                                 let line = format!("Поиск: {qs}");
                                 if !thinking_parts.iter().any(|existing| existing == &line) {
                                     thinking_parts.push(line);
+                                }
+                                if !research_plan.queries.iter().any(|existing| existing == qs) {
+                                    research_plan.queries.push(qs.to_string());
                                 }
                             }
                         }
@@ -404,18 +420,20 @@ fn extract_entry_answer_and_sources(
     entry: &Value,
     entry_id: &str,
     unknown: &mut Vec<UnknownBlock>,
-) -> (String, Option<String>, Vec<Value>, Vec<AttachmentRef>) {
+) -> (String, Option<String>, Vec<Value>, Vec<AttachmentRef>, Option<Value>) {
     let mut answer_parts = Vec::new();
     let mut thinking_parts = Vec::new();
     let mut citations = Vec::new();
     let mut media_attachments = Vec::new();
     let mut seen_media_urls = HashSet::new();
+    let mut research_plan = PerplexityResearchPlan::default();
 
     if let Some(blocks) = entry.get("blocks").and_then(Value::as_array) {
         extract_from_blocks(
             blocks,
             &mut answer_parts,
             &mut thinking_parts,
+            &mut research_plan,
             &mut citations,
             &mut media_attachments,
             &mut seen_media_urls,
@@ -492,7 +510,15 @@ fn extract_entry_answer_and_sources(
     }
 
     let thinking = (!thinking_parts.is_empty()).then(|| thinking_parts.join("\n"));
-    (md, thinking, citations, media_attachments)
+    let plan_meta = if !research_plan.goals.is_empty() || !research_plan.queries.is_empty() {
+        Some(json!({
+            "goals": research_plan.goals,
+            "queries": research_plan.queries,
+        }))
+    } else {
+        None
+    };
+    (md, thinking, citations, media_attachments, plan_meta)
 }
 
 fn extract_from_json_payload(
@@ -691,12 +717,15 @@ pub fn parse_perplexity_thread(raw: &Value, slug_fallback: Option<&str>) -> Resu
             model_name = Some(m.trim().to_string());
         }
 
-        let (answer_md, thinking, citations, assistant_attachments) =
+        let (answer_md, thinking, citations, assistant_attachments, research_plan) =
             extract_entry_answer_and_sources(entry, &base_id, &mut unknown_blocks);
         if !answer_md.is_empty() || !assistant_attachments.is_empty() {
             let mut m = serde_json::Map::new();
             if !citations.is_empty() {
                 m.insert("citations".to_string(), Value::Array(citations));
+            }
+            if let Some(plan) = research_plan {
+                m.insert("research_plan".to_string(), plan);
             }
             if let Some(src) = entry.get("sources") {
                 m.insert("sources".to_string(), src.clone());
