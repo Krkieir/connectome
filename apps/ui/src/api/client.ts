@@ -26,6 +26,7 @@ import type {
   AppUpdateProgress,
   ApplySynthesisReport,
   ApplySynthesisRequest,
+  ArchiveDoctorReport,
   ArchiveStats,
   AskRequest,
   AskResponse,
@@ -90,6 +91,7 @@ export interface ApiClient {
   getAppConfig(): Promise<AppConfig>;
   setArchiveDir(path: string): Promise<AppConfig>;
   rebuildIndex(): Promise<SyncReport>;
+  runArchiveDoctor(): Promise<ArchiveDoctorReport>;
   importGeminiFixture(path: string): Promise<ChatDocument>;
   listChats(limit?: number, offset?: number): Promise<ChatSummaryItem[]>;
   searchArchive(query: SearchQuery): Promise<SearchHit[]>;
@@ -265,6 +267,12 @@ export interface ApiClient {
   mergeProjects(sourceId: string, targetId: string): Promise<ProjectSummary>;
   pinChatToProject(projectId: string, chatId: string): Promise<ChatProjectLink>;
   unpinChatFromProject(projectId: string, chatId: string): Promise<boolean>;
+  exportProjectObsidianZip(
+    projectId: string,
+    projectName: string,
+    includeThinking?: boolean,
+    includeImages?: boolean,
+  ): Promise<void>;
   listInboxChats(limit?: number, offset?: number): Promise<InboxChatItem[]>;
   aiExtractPassports(
     onProgress?: (progress: ExtractPassportsProgress) => void,
@@ -308,6 +316,10 @@ export class TauriApiClient implements ApiClient {
 
   rebuildIndex(): Promise<SyncReport> {
     return invoke<SyncReport>("rebuild_index");
+  }
+
+  runArchiveDoctor(): Promise<ArchiveDoctorReport> {
+    return invoke<ArchiveDoctorReport>("run_archive_doctor_cmd");
   }
 
   importGeminiFixture(path: string): Promise<ChatDocument> {
@@ -1024,6 +1036,26 @@ export class TauriApiClient implements ApiClient {
     return invoke<boolean>("unpin_chat_from_project_cmd", { projectId, chatId });
   }
 
+  async exportProjectObsidianZip(
+    projectId: string,
+    projectName: string,
+    includeThinking = true,
+    includeImages = true,
+  ): Promise<void> {
+    const safeName = projectName.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 48) || projectId;
+    const target = await save({
+      defaultPath: `${safeName}.zip`,
+      filters: [{ name: "Obsidian ZIP", extensions: ["zip"] }],
+    });
+    if (!target) return;
+    await invoke("export_project_obsidian_zip_cmd", {
+      id: projectId,
+      targetPath: target,
+      includeThinking,
+      includeImages,
+    });
+  }
+
   listInboxChats(limit = 200, offset = 0): Promise<InboxChatItem[]> {
     return invoke<InboxChatItem[]>("list_inbox_chats_cmd", { limit, offset });
   }
@@ -1211,6 +1243,10 @@ export class HttpApiClient implements ApiClient {
 
   rebuildIndex(): Promise<SyncReport> {
     return this.request<SyncReport>("/api/v1/index/rebuild", { method: "POST" });
+  }
+
+  runArchiveDoctor(): Promise<ArchiveDoctorReport> {
+    return this.request<ArchiveDoctorReport>("/api/v1/archive/doctor");
   }
 
   importGeminiFixture(path: string): Promise<ChatDocument> {
@@ -2080,6 +2116,39 @@ export class HttpApiClient implements ApiClient {
       { method: "DELETE" },
     );
     return res.deleted;
+  }
+
+  async exportProjectObsidianZip(
+    projectId: string,
+    projectName: string,
+    includeThinking = true,
+    includeImages = true,
+  ): Promise<void> {
+    const token = getStoredApiToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const url = `/api/v1/projects/${encodeURIComponent(projectId)}/export?thinking=${includeThinking}&images=${includeImages}`;
+    const res = await fetch(url, { headers });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+      throw new Error(tCore("authTokenRequired"));
+    }
+    if (!res.ok) {
+      throw new Error(tCore("exportError", { status: res.status }));
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get("Content-Disposition");
+    const match = disp?.match(/filename="([^"]+)"/);
+    const safeName = projectName.replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 48) || projectId;
+    const filename = match?.[1] ?? `${safeName}.zip`;
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(objUrl);
   }
 
   listInboxChats(limit = 200, offset = 0): Promise<InboxChatItem[]> {

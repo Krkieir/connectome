@@ -155,6 +155,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/config", get(api::get_config).post(api::set_config))
         .route("/config/archive-dir", post(api::set_config))
         .route("/index/rebuild", post(api::rebuild_index))
+        .route("/archive/doctor", get(api::run_archive_doctor_route))
         .route("/chats", get(api::list_chats))
         .route("/search", post(api::search_chats_post))
         .route("/chats/{id}", get(api::get_chat))
@@ -276,6 +277,10 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(projects::delete_project_route),
         )
         .route("/projects/{id}/chats", get(projects::list_project_chats_route))
+        .route(
+            "/projects/{id}/export",
+            get(projects::export_project_obsidian_zip_route),
+        )
         .route(
             "/projects/{id}/chats/{chat_id}",
             post(projects::pin_chat_to_project_route).delete(projects::unpin_chat_from_project_route),

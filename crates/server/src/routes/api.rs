@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use connectome_core::{ArchiveStore, ChatAnnotation, ChatDocument};
+use connectome_core::{ArchiveDoctorReport, ArchiveStore, ChatAnnotation, ChatDocument, run_archive_doctor};
 use connectome_index::{
     ArchiveStats, ArchiveWatcher, GraphConfig, GraphData, IndexDb, IndexStats, MediaItem,
     SearchQuery, StatsQuery, SyncReport, TagCount, get_archive_stats, get_graph, list_media_items,
@@ -237,6 +237,22 @@ pub async fn rebuild_index(State(state): State<AppState>) -> ApiResult<SyncRepor
     .await
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(report))
+}
+
+pub async fn run_archive_doctor_route(State(state): State<AppState>) -> ApiResult<ArchiveDoctorReport> {
+    let store = {
+        let rt = state.runtime.read().await;
+        rt.store
+            .clone()
+            .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Archive directory not configured"))?
+    };
+
+    let report = tokio::task::spawn_blocking(move || run_archive_doctor(&store))
+        .await
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     Ok(Json(report))
 }

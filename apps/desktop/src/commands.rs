@@ -7,17 +7,17 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use connectome_core::{
-    AccountHealthStatus, ArchiveStore, AttachmentRef, AutoSyncConfig, AutoSyncStatus,
-    ChatAnnotation, ChatDocument, ChatGptSyncClient, DEFAULT_EARLY_STOP_THRESHOLD,
+    AccountHealthStatus, ArchiveDoctorReport, ArchiveStore, AttachmentRef, AutoSyncConfig,
+    AutoSyncStatus, ChatAnnotation, ChatDocument, ChatGptSyncClient, DEFAULT_EARLY_STOP_THRESHOLD,
     DeltaEarlyStop, GeminiIndexMap, GeminiSyncClient, GoogleAccountRecord, GoogleAccountSummary,
     MarkdownExportOptions, MyActivityClient, ProvidersSnapshot, WidgetKind, WidgetRef,
     build_providers_snapshot, chat_matches_local_with_cached_media,
     check_all_accounts_health, collect_sync_accounts, detect_google_account_email,
-    export_chat_to_file, is_auto_pause_error, is_default_account_label, is_sync_history_complete, load_auto_sync_config,
-    load_chatgpt_session_file, load_gemini_session_file, load_google_accounts,
-    myactivity_entry_to_chat_document, next_new_account_id_and_label,
+    export_chat_to_file, is_auto_pause_error, is_default_account_label, is_sync_history_complete,
+    load_auto_sync_config, load_chatgpt_session_file, load_gemini_session_file,
+    load_google_accounts, myactivity_entry_to_chat_document, next_new_account_id_and_label,
     parse_chatgpt_conversations_export, parse_gemini_fixture_json, remove_chatgpt_session_file,
-    save_auto_sync_config, save_chatgpt_session_file, save_google_accounts,
+    run_archive_doctor, save_auto_sync_config, save_chatgpt_session_file, save_google_accounts,
     set_sync_history_complete, store_downloaded_attachment, summarize_google_accounts,
     update_account_label_if_default, update_chatgpt_session_identity,
     upsert_google_account_cookies, write_atomic,
@@ -111,6 +111,22 @@ pub async fn rebuild_index(state: State<'_, AppState>) -> Result<SyncReport, Str
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn run_archive_doctor_cmd(
+    state: State<'_, AppState>,
+) -> Result<ArchiveDoctorReport, String> {
+    let store = {
+        let rt = state.runtime.read().await;
+        rt.store
+            .clone()
+            .ok_or_else(|| "Папка архива не выбрана".to_string())?
+    };
+
+    tokio::task::spawn_blocking(move || run_archive_doctor(&store).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

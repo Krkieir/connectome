@@ -159,6 +159,8 @@ const ru = {
 
   providerSelectAll: "Все провайдеры",
   providerSelectFilterTitle: "Фильтр по провайдеру",
+  drawerExportZip: "Экспорт ZIP (Obsidian)",
+  drawerExportZipDone: "Проект экспортирован в ZIP",
 };
 
 export const projectsDict: LocaleDict<typeof ru> = {
@@ -322,5 +324,7 @@ export const projectsDict: LocaleDict<typeof ru> = {
 
     providerSelectAll: "All providers",
     providerSelectFilterTitle: "Filter by provider",
+    drawerExportZip: "Export ZIP (Obsidian)",
+    drawerExportZipDone: "Project exported to ZIP",
   },
 };

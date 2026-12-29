@@ -3,6 +3,10 @@ use connectome_ai::{
     ProjectSynthesisPreview, RouteChatResult, SynthesizeProjectsRequest, apply_project_synthesis,
     extract_chat_passports, preview_project_synthesis, route_chat_to_project,
 };
+use connectome_core::{
+    MarkdownExportOptions, ProjectExportMeta, ProjectExportStats, export_project_to_obsidian_zip,
+    write_atomic,
+};
 use connectome_index::{
     ChatProjectContext, ChatProjectLink, CreateProjectInput, InboxChatItem, Project,
     ProjectChatItem, ProjectLinkRole, ProjectSummary, UpdateProjectInput, create_project,
@@ -318,4 +322,65 @@ pub async fn ai_route_chat_to_project_cmd(
         .await;
     }
     Ok(res)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportProjectResponse {
+    pub exported_chats: usize,
+    pub skipped_chats: usize,
+    pub included_media: usize,
+    pub target_path: String,
+}
+
+#[tauri::command]
+pub async fn export_project_obsidian_zip_cmd(
+    id: String,
+    target_path: String,
+    include_thinking: Option<bool>,
+    include_images: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<ExportProjectResponse, String> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| "Archive directory is not configured".to_string())?;
+        (rt.db.clone(), store)
+    };
+    let thinking = include_thinking.unwrap_or(true);
+    let images = include_images.unwrap_or(true);
+    let out_path = std::path::PathBuf::from(&target_path);
+
+    let stats: ProjectExportStats = tokio::task::spawn_blocking(move || -> Result<ProjectExportStats, String> {
+        let summary = get_project(&db, &id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("Project '{id}' not found"))?;
+        let chats = list_project_chats(&db, &id).map_err(|e| e.to_string())?;
+        let meta = ProjectExportMeta {
+            id: summary.id,
+            name: summary.name,
+            kind: summary.kind.as_str().to_string(),
+            status: summary.status.as_str().to_string(),
+            summary_md: summary.summary,
+            chat_ids: chats.into_iter().map(|c| c.chat_id).collect(),
+        };
+        let opts = MarkdownExportOptions {
+            include_thinking: thinking,
+            ..MarkdownExportOptions::default()
+        };
+        let (zip, stats) = export_project_to_obsidian_zip(&meta, &store, &opts, images)
+            .map_err(|e| e.to_string())?;
+        write_atomic(&out_path, &zip).map_err(|e| e.to_string())?;
+        Ok(stats)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    Ok(ExportProjectResponse {
+        exported_chats: stats.exported_chats,
+        skipped_chats: stats.skipped_chats,
+        included_media: stats.included_media,
+        target_path,
+    })
 }

@@ -62,6 +62,14 @@ const ru = {
   searchIndex: "Поисковый индекс",
   searchIndexDesc: "Пересоберите его, если поиск не находит чаты, которые есть в архиве.",
   rebuildIndex: "Пересобрать индекс",
+  archiveDoctor: "Диагностика архива",
+  archiveDoctorDesc:
+    "Проверка целостности SHA-256, ссылок на медиа и виджеты, валидности JSON и сводка по unknown_blocks (без изменения файлов).",
+  archiveDoctorRun: "Проверить архив",
+  archiveDoctorOk: "Архив исправен: {chats} чатов, {media} медиа, {unknown} unknown_blocks.",
+  archiveDoctorIssues:
+    "Найдены проблемы: битый JSON {invalid}, отсутствуют медиа/виджеты/vendor {missing}, несовпадение SHA-256 {hash}, осиротевшие заметки {orphans}.",
+  archiveDoctorUnknownTitle: "Сводка unknown_blocks ({count}):",
   developer: "Для разработчика",
   importGeminiFixture: "Импортировать фикстуру Gemini",
   localCache: "Локальный кэш",
@@ -509,6 +517,14 @@ const en: Record<keyof typeof ru, string> = {
   searchIndex: "Search index",
   searchIndexDesc: "Rebuild it if search cannot find chats that exist in the archive.",
   rebuildIndex: "Rebuild index",
+  archiveDoctor: "Archive diagnostics",
+  archiveDoctorDesc:
+    "Read-only check of SHA-256 checksums, media/widget references, JSON validity, and unknown_blocks summary.",
+  archiveDoctorRun: "Check archive",
+  archiveDoctorOk: "Archive is healthy: {chats} chats, {media} media, {unknown} unknown_blocks.",
+  archiveDoctorIssues:
+    "Issues found: invalid JSON {invalid}, missing media/widgets/vendor {missing}, SHA-256 mismatch {hash}, orphaned annotations {orphans}.",
+  archiveDoctorUnknownTitle: "unknown_blocks summary ({count}):",
   developer: "Developer",
   importGeminiFixture: "Import Gemini fixture",
   localCache: "Local cache",

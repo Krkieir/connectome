@@ -6,6 +6,7 @@ import {
   Moon,
   Plug,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -13,7 +14,13 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
-import type { AiConfig, AppConfig, ChatDocument, CliAgentsView } from "../api/types";
+import type {
+  AiConfig,
+  AppConfig,
+  ArchiveDoctorReport,
+  ChatDocument,
+  CliAgentsView,
+} from "../api/types";
 import type { ThemeMode } from "../utils/palette";
 import {
   SUPPORTED_LOCALES,
@@ -78,6 +85,7 @@ export function SettingsModal({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [doctorReport, setDoctorReport] = useState<ArchiveDoctorReport | null>(null);
 
   useEffect(() => {
     if (!canClose) return;
@@ -119,6 +127,26 @@ export function SettingsModal({
       const report = await client.rebuildIndex();
       onConfigUpdated(await client.getAppConfig());
       return t("indexRebuilt", { count: report.added_or_updated_chats.length });
+    });
+
+  const runDoctor = () =>
+    run(async () => {
+      const report = await client.runArchiveDoctor();
+      setDoctorReport(report);
+      const c = report.counts;
+      if (report.ok) {
+        return t("archiveDoctorOk", {
+          chats: c.chats,
+          media: c.media_files,
+          unknown: c.unknown_blocks_total,
+        });
+      }
+      return t("archiveDoctorIssues", {
+        invalid: c.invalid_json + c.invalid_paths,
+        missing: c.missing_media + c.missing_widgets + c.missing_vendor,
+        hash: c.hash_mismatches,
+        orphans: c.orphaned_annotations,
+      });
     });
 
   const importFixture = () =>
@@ -279,6 +307,36 @@ export function SettingsModal({
                     <RefreshCw size={15} className={busy ? "spin" : ""} />
                     <span>{t("rebuildIndex")}</span>
                   </button>
+                </div>
+                <div className="ct-setting">
+                  <h3>{t("archiveDoctor")}</h3>
+                  <p>{t("archiveDoctorDesc")}</p>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => void runDoctor()}
+                    disabled={busy}
+                  >
+                    <ShieldCheck size={15} />
+                    <span>{t("archiveDoctorRun")}</span>
+                  </button>
+                  {doctorReport && doctorReport.unknown_blocks.length > 0 && (
+                    <dl className="ct-facts" style={{ marginTop: 10 }}>
+                      <div>
+                        <dt>
+                          {t("archiveDoctorUnknownTitle", {
+                            count: doctorReport.counts.unknown_blocks_total,
+                          })}
+                        </dt>
+                        <dd>
+                          {doctorReport.unknown_blocks
+                            .slice(0, 8)
+                            .map((ub) => `${ub.provider}/${ub.context}: ${ub.count}`)
+                            .join(" · ")}
+                        </dd>
+                      </div>
+                    </dl>
+                  )}
                 </div>
                 <div className="ct-setting">
                   <h3>{t("developer")}</h3>

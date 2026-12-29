@@ -1689,3 +1689,63 @@ export interface AppUpdateProgress {
   total_bytes: number | null;
   percent: number | null;
 }
+
+export type DoctorIssueKind =
+  | "invalid_json"
+  | "invalid_path"
+  | "missing_media"
+  | "missing_widget"
+  | "missing_vendor"
+  | "hash_mismatch"
+  | "orphaned_annotation";
+
+export interface DoctorIssue {
+  kind: DoctorIssueKind;
+  path: string;
+  ref_path?: string | null;
+  expected_sha256?: string | null;
+  actual_sha256?: string | null;
+  detail: string;
+}
+
+export interface UnknownBlockSummary {
+  provider: string;
+  context: string;
+  count: number;
+  sample_keys: string[];
+}
+
+export interface ArchiveDoctorCounts {
+  chats: number;
+  annotations: number;
+  projects: number;
+  passports: number;
+  media_files: number;
+  vendor_files: number;
+  widgets: number;
+  invalid_json: number;
+  invalid_paths: number;
+  missing_media: number;
+  missing_widgets: number;
+  missing_vendor: number;
+  hash_mismatches: number;
+  orphaned_annotations: number;
+  unreferenced_media: number;
+  unreferenced_vendor: number;
+  unknown_blocks_total: number;
+}
+
+export interface ArchiveDoctorReport {
+  ok: boolean;
+  counts: ArchiveDoctorCounts;
+  issues: DoctorIssue[];
+  truncated_issues: number;
+  unknown_blocks: UnknownBlockSummary[];
+}
+
+export interface ProjectExportResult {
+  exported_chats: number;
+  skipped_chats: number;
+  included_media: number;
+  target_path?: string;
+}

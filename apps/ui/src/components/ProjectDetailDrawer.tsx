@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Check,
+  Download,
   GitMerge,
   Loader2,
   Pin,
@@ -172,6 +173,18 @@ export function ProjectDetailDrawer({
     }
   };
 
+  const handleExportZip = async () => {
+    if (!project) return;
+    setError(null);
+    setStatusMsg(null);
+    try {
+      await client.exportProjectObsidianZip(projectId, project.name, true, true);
+      setStatusMsg(t("drawerExportZipDone"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <aside className="proj-drawer" aria-label={t("drawerAria")}>
       <div className="proj-drawer-head">
@@ -186,6 +199,17 @@ export function ProjectDetailDrawer({
           )}
         </div>
         <div style={{ display: "flex", gap: 4 }}>
+          {project && (
+            <button
+              type="button"
+              className="gem-icon-btn-xs"
+              onClick={() => void handleExportZip()}
+              title={t("drawerExportZip")}
+              aria-label={t("drawerExportZip")}
+            >
+              <Download size={14} />
+            </button>
+          )}
           {deleteArmed ? (
             <button
               type="button"

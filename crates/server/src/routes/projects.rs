@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::Response;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use connectome_core::{MarkdownExportOptions, ProjectExportMeta, export_project_to_obsidian_zip};
 use connectome_ai::{
     AiConfig, ApplySynthesisReport, ApplySynthesisRequest, ProjectSynthesisPreview,
     RouteChatResult, SynthesizeProjectsRequest, apply_project_synthesis, extract_chat_passports,
@@ -403,4 +406,78 @@ pub async fn ai_route_chat_to_project(
         .await;
     }
     Ok(Json(res))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExportProjectQuery {
+    pub thinking: Option<bool>,
+    pub images: Option<bool>,
+}
+
+pub async fn export_project_obsidian_zip_route(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(params): Query<ExportProjectQuery>,
+) -> Result<Response, (StatusCode, Json<ApiErrorBody>)> {
+    let (db, store) = {
+        let rt = state.runtime.read().await;
+        let store = rt
+            .store
+            .clone()
+            .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "Archive directory not configured"))?;
+        (rt.db.clone(), store)
+    };
+
+    let include_thinking = params.thinking.unwrap_or(true);
+    let include_images = params.images.unwrap_or(true);
+
+    let result = tokio::task::spawn_blocking(move || -> Result<Option<(String, Vec<u8>)>, String> {
+        let Some(summary) = get_project(&db, &id).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let chats = list_project_chats(&db, &id).map_err(|e| e.to_string())?;
+        let meta = ProjectExportMeta {
+            id: summary.id.clone(),
+            name: summary.name.clone(),
+            kind: summary.kind.as_str().to_string(),
+            status: summary.status.as_str().to_string(),
+            summary_md: summary.summary.clone(),
+            chat_ids: chats.into_iter().map(|c| c.chat_id).collect(),
+        };
+        let opts = MarkdownExportOptions {
+            include_thinking,
+            ..MarkdownExportOptions::default()
+        };
+        let (zip, _stats) = export_project_to_obsidian_zip(&meta, &store, &opts, include_images)
+            .map_err(|e| e.to_string())?;
+        let safe_slug: String = summary
+            .name
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .take(48)
+            .collect();
+        let slug = if safe_slug.trim_matches('_').is_empty() {
+            summary.id
+        } else {
+            safe_slug.trim_matches('_').to_string()
+        };
+        Ok(Some((slug, zip)))
+    })
+    .await
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let Some((slug, zip)) = result else {
+        return Err(api_err(StatusCode::NOT_FOUND, "Project not found"));
+    };
+
+    let mut resp = Response::new(axum::body::Body::from(zip));
+    *resp.status_mut() = StatusCode::OK;
+    if let Ok(ct) = HeaderValue::from_str("application/zip") {
+        resp.headers_mut().insert(CONTENT_TYPE, ct);
+    }
+    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{slug}.zip\"")) {
+        resp.headers_mut().insert(CONTENT_DISPOSITION, cd);
+    }
+    Ok(resp)
 }
