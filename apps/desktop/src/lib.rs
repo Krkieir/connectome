@@ -218,6 +218,7 @@ pub fn run() {
             cloud_sync_commands::get_cloud_sync_snapshot,
             cloud_sync_commands::save_cloud_sync_config_cmd,
             cloud_sync_commands::filen_sign_in_cmd,
+            cloud_sync_commands::webdav_sign_in_cmd,
             cloud_sync_commands::cloud_sign_out_cmd,
             cloud_sync_commands::cloud_list_folders_cmd,
             cloud_sync_commands::cloud_create_folder_cmd,

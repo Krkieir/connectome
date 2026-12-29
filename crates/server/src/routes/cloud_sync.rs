@@ -8,7 +8,7 @@ use chrono::Utc;
 use connectome_core::cloud::{
     CLOUD_PROVIDER_NONE, CloudPersistedStatus, CloudSyncConfig, CloudSyncDirection,
     CloudSyncEngine, CloudSyncProgress, CloudSyncSnapshot, FilenService, RemoteFolder,
-    build_cloud_sync_snapshot, find_cloud_service, load_cloud_persisted_status,
+    WebDavService, build_cloud_sync_snapshot, find_cloud_service, load_cloud_persisted_status,
     load_cloud_sync_config, save_cloud_persisted_status, save_cloud_sync_config,
 };
 use connectome_index::{GraphConfig, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
@@ -148,6 +148,51 @@ pub async fn filen_login(
     let mut cfg = load_cloud_sync_config(&cache_dir);
     if cfg.provider == CLOUD_PROVIDER_NONE {
         cfg.provider = "filen".to_string();
+        let _ = save_cloud_sync_config(&cache_dir, &cfg);
+    }
+    state.cloud_sync_notify.notify_one();
+    Ok(Json(current_snapshot(&state).await))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WebDavLoginRequest {
+    pub provider: String,
+    pub base_url: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub root_path: String,
+}
+
+pub async fn webdav_login(
+    State(state): State<AppState>,
+    Json(req): Json<WebDavLoginRequest>,
+) -> ApiResult<CloudSyncSnapshot> {
+    let service = match req.provider.as_str() {
+        "nextcloud" => WebDavService::nextcloud(),
+        "webdav" => WebDavService::webdav(),
+        other => {
+            return Err(api_err(
+                StatusCode::BAD_REQUEST,
+                format!("Unsupported WebDAV provider: {other}"),
+            ));
+        }
+    };
+    if req.base_url.trim().is_empty() || req.username.trim().is_empty() || req.password.is_empty() {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "Provide server URL, username, and password",
+        ));
+    }
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    service
+        .sign_in(&cache_dir, &req.base_url, &req.username, &req.password, &req.root_path)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let mut cfg = load_cloud_sync_config(&cache_dir);
+    if cfg.provider == CLOUD_PROVIDER_NONE {
+        cfg.provider = req.provider;
         let _ = save_cloud_sync_config(&cache_dir, &cfg);
     }
     state.cloud_sync_notify.notify_one();

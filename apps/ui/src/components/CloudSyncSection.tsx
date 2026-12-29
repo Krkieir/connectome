@@ -77,6 +77,12 @@ export function CloudSyncSection({
   const [password, setPassword] = useState("");
   const [twoFactor, setTwoFactor] = useState("");
 
+  // WebDAV / Nextcloud login form
+  const [davUrl, setDavUrl] = useState("");
+  const [davUser, setDavUser] = useState("");
+  const [davPass, setDavPass] = useState("");
+  const [davRoot, setDavRoot] = useState("/");
+
   // Folder browser
   const [browsing, setBrowsing] = useState(false);
   const [stack, setStack] = useState<{ id: string; name: string }[]>([]);
@@ -143,6 +149,23 @@ export function CloudSyncSection({
       setPassword("");
       setTwoFactor("");
       setStatus(t("cloudFilenSignedIn"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWebDavLogin = async (e: React.FormEvent, providerId: "webdav" | "nextcloud", label: string) => {
+    e.preventDefault();
+    setError(null);
+    setStatus(null);
+    setBusy(true);
+    try {
+      const snap = await client.webdavSignIn(providerId, davUrl, davUser, davPass, davRoot);
+      setSnapshot(snap);
+      setDavPass("");
+      setStatus(t("cloudWebDavSignedIn", { name: label }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -348,6 +371,74 @@ export function CloudSyncSection({
           </form>
         </section>
       )}
+
+      {(activeProvider?.id === "webdav" || activeProvider?.id === "nextcloud") &&
+        !activeProvider.account && (
+          <section className="ct-setting">
+            <h3>{t("cloudWebDavSignInTitle", { name: activeProvider.display_name })}</h3>
+            <p>{t("cloudWebDavSignInDesc")}</p>
+            <form
+              className="ct-cloud-form"
+              onSubmit={(e) =>
+                void handleWebDavLogin(
+                  e,
+                  activeProvider.id === "nextcloud" ? "nextcloud" : "webdav",
+                  activeProvider.display_name,
+                )
+              }
+            >
+              <label className="ct-cloud-field">
+                <span>{t("cloudWebDavUrl")}</span>
+                <input
+                  type="url"
+                  placeholder={
+                    activeProvider.id === "nextcloud"
+                      ? "https://cloud.example.com"
+                      : "https://dav.example.com/connectome"
+                  }
+                  value={davUrl}
+                  onChange={(e) => setDavUrl(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="ct-cloud-field">
+                <span>{t("cloudWebDavUsername")}</span>
+                <input
+                  type="text"
+                  value={davUser}
+                  onChange={(e) => setDavUser(e.target.value)}
+                  required
+                  autoComplete="username"
+                />
+              </label>
+              <label className="ct-cloud-field">
+                <span>{t("cloudFilenPassword")}</span>
+                <input
+                  type="password"
+                  value={davPass}
+                  onChange={(e) => setDavPass(e.target.value)}
+                  required
+                  autoComplete="current-password"
+                />
+              </label>
+              <label className="ct-cloud-field">
+                <span>{t("cloudWebDavRootPath")}</span>
+                <input
+                  type="text"
+                  placeholder="/"
+                  value={davRoot}
+                  onChange={(e) => setDavRoot(e.target.value)}
+                />
+              </label>
+              <div className="ct-cloud-actions">
+                <button type="submit" className="btn-primary" disabled={busy}>
+                  {busy ? <Loader2 size={15} className="spin" /> : <Cloud size={15} />}
+                  <span>{t("cloudWebDavSignInBtn", { name: activeProvider.display_name })}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
 
       {activeProvider?.implemented && activeProvider.account && (
         <>

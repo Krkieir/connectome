@@ -206,6 +206,13 @@ export interface ApiClient {
   getCloudSyncSnapshot(): Promise<CloudSyncSnapshot>;
   saveCloudSyncConfig(config: CloudSyncConfig): Promise<CloudSyncSnapshot>;
   filenSignIn(email: string, password: string, twoFactorCode: string): Promise<CloudSyncSnapshot>;
+  webdavSignIn(
+    provider: "webdav" | "nextcloud",
+    baseUrl: string,
+    username: string,
+    password: string,
+    rootPath: string,
+  ): Promise<CloudSyncSnapshot>;
   cloudSignOut(provider: string): Promise<CloudSyncSnapshot>;
   cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]>;
   cloudCreateFolder(provider: string, parentId: string, name: string): Promise<string>;
@@ -815,6 +822,22 @@ export class TauriApiClient implements ApiClient {
 
   filenSignIn(email: string, password: string, twoFactorCode: string): Promise<CloudSyncSnapshot> {
     return invoke<CloudSyncSnapshot>("filen_sign_in_cmd", { email, password, twoFactorCode });
+  }
+
+  webdavSignIn(
+    provider: "webdav" | "nextcloud",
+    baseUrl: string,
+    username: string,
+    password: string,
+    rootPath: string,
+  ): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("webdav_sign_in_cmd", {
+      provider,
+      baseUrl,
+      username,
+      password,
+      rootPath,
+    });
   }
 
   cloudSignOut(provider: string): Promise<CloudSyncSnapshot> {
@@ -1760,6 +1783,25 @@ export class HttpApiClient implements ApiClient {
         email,
         password,
         two_factor_code: twoFactorCode,
+      }),
+    });
+  }
+
+  webdavSignIn(
+    provider: "webdav" | "nextcloud",
+    baseUrl: string,
+    username: string,
+    password: string,
+    rootPath: string,
+  ): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/webdav/login", {
+      method: "POST",
+      body: JSON.stringify({
+        provider,
+        base_url: baseUrl,
+        username,
+        password,
+        root_path: rootPath,
       }),
     });
   }

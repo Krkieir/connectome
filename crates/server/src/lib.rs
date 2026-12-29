@@ -239,6 +239,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/cloud/status", get(cloud_sync::get_cloud_status))
         .route("/cloud/config", put(cloud_sync::save_cloud_config))
         .route("/cloud/filen/login", post(cloud_sync::filen_login))
+        .route("/cloud/webdav/login", post(cloud_sync::webdav_login))
         .route("/cloud/{provider}/logout", post(cloud_sync::cloud_logout))
         .route(
             "/cloud/{provider}/folders/list",
