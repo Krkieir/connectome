@@ -233,7 +233,16 @@ pub fn save_chatgpt_session_file(
         updated_at: Utc::now().to_rfc3339(),
     };
     let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
-    write_atomic(&path, &bytes).map_err(|e| e.to_string())
+    write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+    crate::sync::provider_accounts::sync_active_account_from_legacy_save(
+        local_cache_dir,
+        "chatgpt",
+        cookie_header,
+        access_token,
+        user_agent,
+        source,
+    );
+    Ok(())
 }
 
 pub fn update_chatgpt_session_identity(
@@ -255,6 +264,12 @@ pub fn update_chatgpt_session_identity(
 }
 
 pub fn remove_chatgpt_session_file(local_cache_dir: &Path) -> Result<(), String> {
+    if crate::sync::provider_accounts::remove_active_account_from_legacy_logout(
+        local_cache_dir,
+        "chatgpt",
+    )? {
+        return Ok(());
+    }
     let path = local_cache_dir.join("chatgpt_session.json");
     if path.exists() {
         fs::remove_file(&path).map_err(|e| e.to_string())?;

@@ -7,6 +7,7 @@ pub mod deepseek_client;
 pub mod gemini_client;
 pub mod myactivity_client;
 pub mod perplexity_client;
+pub mod provider_accounts;
 pub mod providers;
 mod session_identity;
 
@@ -54,6 +55,13 @@ pub use gemini_client::{
     extract_wiz_global_data, is_plausible_email, parse_list_accounts_email,
 };
 pub use myactivity_client::MyActivityClient;
+pub use provider_accounts::{
+    ProviderAccountRecord, ProviderAccountSummary, ProviderAccountsStore,
+    collect_provider_sync_accounts, is_supported_multi_account_provider, list_provider_accounts,
+    load_provider_accounts, next_provider_account_id_and_label, remove_provider_account,
+    rename_provider_account, save_provider_accounts, set_active_provider_account,
+    summarize_provider_accounts, update_provider_account_identity, upsert_provider_account,
+};
 pub use providers::{
     AccountHealthStatus, ProviderDescriptor, ProviderSyncSource, ProvidersSnapshot,
     ServiceAccountSummary, all_provider_descriptors, build_providers_snapshot,

@@ -3,10 +3,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ChatGptSessionInfo, ChatGptSyncClient, CoreError, DeepSeekSyncClient, GeminiSyncClient, PerplexitySyncClient,
-    load_chatgpt_session_file, load_deepseek_session_file, load_google_accounts,
-    load_perplexity_session_file, summarize_google_accounts, update_chatgpt_session_identity,
-    update_deepseek_session_identity, update_perplexity_session_identity,
+    ChatGptSessionInfo, ChatGptSyncClient, CoreError, DeepSeekSyncClient, GeminiSyncClient,
+    PerplexitySyncClient, collect_provider_sync_accounts, load_google_accounts,
+    summarize_google_accounts, update_provider_account_identity,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,7 +77,7 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             supports_webview_login: true,
             supports_manual_auth: true,
             supports_json_import: true,
-            supports_multi_account: false,
+            supports_multi_account: true,
             coming_soon: false,
             sync_sources: vec![ProviderSyncSource {
                 id: "chatgpt".to_string(),
@@ -93,7 +92,7 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             supports_webview_login: true,
             supports_manual_auth: true,
             supports_json_import: true,
-            supports_multi_account: false,
+            supports_multi_account: true,
             coming_soon: false,
             sync_sources: vec![ProviderSyncSource {
                 id: "perplexity".to_string(),
@@ -108,7 +107,7 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             supports_webview_login: true,
             supports_manual_auth: true,
             supports_json_import: true,
-            supports_multi_account: false,
+            supports_multi_account: true,
             coming_soon: false,
             sync_sources: vec![ProviderSyncSource {
                 id: "deepseek".to_string(),
@@ -186,13 +185,11 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
         });
     }
 
-    if let Some(gpt) = load_chatgpt_session_file(local_cache_dir)
-        && (!gpt.cookie_header.is_empty() || gpt.access_token.is_some())
-    {
+    for gpt in collect_provider_sync_accounts(local_cache_dir, "chatgpt") {
         out.push(ServiceAccountSummary {
-            id: "chatgpt_default".to_string(),
+            id: format!("chatgpt_{}", gpt.id),
             provider: "chatgpt".to_string(),
-            label: gpt.effective_label(),
+            label: gpt.effective_label("chatgpt"),
             source: gpt.source,
             authenticated: true,
             has_myactivity: false,
@@ -200,13 +197,11 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
         });
     }
 
-    if let Some(ds) = load_deepseek_session_file(local_cache_dir)
-        && (!ds.cookie_header.is_empty() || ds.bearer_token.is_some())
-    {
+    for ds in collect_provider_sync_accounts(local_cache_dir, "deepseek") {
         out.push(ServiceAccountSummary {
-            id: "deepseek_default".to_string(),
+            id: format!("deepseek_{}", ds.id),
             provider: "deepseek".to_string(),
-            label: ds.effective_label(),
+            label: ds.effective_label("deepseek"),
             source: ds.source,
             authenticated: true,
             has_myactivity: false,
@@ -214,13 +209,11 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
         });
     }
 
-    if let Some(px) = load_perplexity_session_file(local_cache_dir)
-        && !px.cookie_header.is_empty()
-    {
+    for px in collect_provider_sync_accounts(local_cache_dir, "perplexity") {
         out.push(ServiceAccountSummary {
-            id: "perplexity_default".to_string(),
+            id: format!("perplexity_{}", px.id),
             provider: "perplexity".to_string(),
-            label: px.effective_label(),
+            label: px.effective_label("perplexity"),
             source: px.source,
             authenticated: true,
             has_myactivity: false,
@@ -321,20 +314,20 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
         });
     }
 
-    if let Some(gpt) = load_chatgpt_session_file(local_cache_dir)
-        && (!gpt.cookie_header.is_empty() || gpt.access_token.is_some())
-    {
-        let mut resolved_label = gpt.effective_label();
+    for gpt in collect_provider_sync_accounts(local_cache_dir, "chatgpt") {
+        let mut resolved_label = gpt.effective_label("chatgpt");
         let (status, message, needs_reauth) = match ChatGptSyncClient::new(
             &gpt.cookie_header,
-            gpt.access_token.as_deref(),
+            gpt.token.as_deref(),
             gpt.user_agent.as_deref(),
         ) {
             Ok(client) => match check_chatgpt_login(&client, &gpt.cookie_header).await {
                 Ok(info) => {
                     if info.email.is_some() || info.name.is_some() {
-                        update_chatgpt_session_identity(
+                        update_provider_account_identity(
                             local_cache_dir,
+                            "chatgpt",
+                            &gpt.id,
                             info.email.as_deref(),
                             info.email.as_deref().or(info.name.as_deref()),
                         );
@@ -360,7 +353,7 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
         };
 
         results.push(AccountHealthStatus {
-            id: "chatgpt_default".to_string(),
+            id: format!("chatgpt_{}", gpt.id),
             provider: "chatgpt".to_string(),
             label: resolved_label,
             status,
@@ -372,20 +365,20 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
         });
     }
 
-    if let Some(ds) = load_deepseek_session_file(local_cache_dir)
-        && (!ds.cookie_header.is_empty() || ds.bearer_token.is_some())
-    {
-        let mut resolved_label = ds.effective_label();
+    for ds in collect_provider_sync_accounts(local_cache_dir, "deepseek") {
+        let mut resolved_label = ds.effective_label("deepseek");
         let (status, message, needs_reauth) = match DeepSeekSyncClient::new(
             &ds.cookie_header,
-            ds.bearer_token.as_deref(),
+            ds.token.as_deref(),
             ds.user_agent.as_deref(),
         ) {
             Ok(client) => match client.fetch_user_info().await {
                 Ok(info) => {
                     if info.email.is_some() || info.name.is_some() {
-                        update_deepseek_session_identity(
+                        update_provider_account_identity(
                             local_cache_dir,
+                            "deepseek",
+                            &ds.id,
                             info.email.as_deref(),
                             info.email.as_deref().or(info.name.as_deref()),
                         );
@@ -410,7 +403,7 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
             Err(e) => ("expired".to_string(), e.to_string(), true),
         };
         results.push(AccountHealthStatus {
-            id: "deepseek_default".to_string(),
+            id: format!("deepseek_{}", ds.id),
             provider: "deepseek".to_string(),
             label: resolved_label,
             status,
@@ -422,17 +415,17 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
         });
     }
 
-    if let Some(px) = load_perplexity_session_file(local_cache_dir)
-        && !px.cookie_header.is_empty()
-    {
-        let mut resolved_label = px.effective_label();
+    for px in collect_provider_sync_accounts(local_cache_dir, "perplexity") {
+        let mut resolved_label = px.effective_label("perplexity");
         let (status, message, needs_reauth) =
             match PerplexitySyncClient::new(&px.cookie_header, px.user_agent.as_deref()) {
                 Ok(client) => match client.fetch_session_info().await {
                     Ok(info) => {
                         if info.email.is_some() || info.username.is_some() {
-                            update_perplexity_session_identity(
+                            update_provider_account_identity(
                                 local_cache_dir,
+                                "perplexity",
+                                &px.id,
                                 info.email.as_deref(),
                                 info.email.as_deref().or(info.username.as_deref()),
                             );
@@ -457,7 +450,7 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
                 Err(e) => ("expired".to_string(), e.to_string(), true),
             };
         results.push(AccountHealthStatus {
-            id: "perplexity_default".to_string(),
+            id: format!("perplexity_{}", px.id),
             provider: "perplexity".to_string(),
             label: resolved_label,
             status,
