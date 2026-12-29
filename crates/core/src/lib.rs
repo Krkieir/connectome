@@ -7,8 +7,10 @@ pub mod sync;
 
 pub use error::CoreError;
 pub use export::{
-    MarkdownExportOptions, collect_branch_nodes, export_chat_to_file, export_chat_to_html,
-    export_chat_to_markdown, export_chat_to_markdown_with_images, export_chat_to_obsidian_zip,
+    MarkdownExportOptions, ProjectExportMeta, ProjectExportStats, collect_branch_nodes,
+    export_chat_to_file, export_chat_to_html, export_chat_to_markdown,
+    export_chat_to_markdown_with_images, export_chat_to_obsidian_zip,
+    export_project_to_obsidian_zip,
 };
 pub use model::{
     AttachmentRef, ChatAnnotation, ChatDocument, ChatId, CURRENT_ANNOTATION_SCHEMA,
@@ -27,7 +29,10 @@ pub use parsers::{
     parse_gemini_h_nv_q_hb, parse_myactivity_ds4_value, parse_myactivity_html,
     parse_myactivity_json, parse_perplexity_export, parse_perplexity_thread,
 };
-pub use storage::{ArchiveStore, validate_relative_path, write_atomic};
+pub use storage::{
+    ArchiveDoctorCounts, ArchiveDoctorReport, ArchiveStore, DoctorIssue, DoctorIssueKind,
+    UnknownBlockSummary, run_archive_doctor, validate_relative_path, write_atomic,
+};
 pub use sync::{
     AccountHealthStatus, AntigravitySyncReport, AutoSyncConfig, AutoSyncStatus, CHROME_USER_AGENT,
     ChatGptSessionFile, ChatGptSessionInfo, ChatGptSyncClient, DEFAULT_EARLY_STOP_THRESHOLD,
