@@ -20,7 +20,10 @@ pub enum DoctorIssueKind {
     MissingWidget,
     MissingVendor,
     HashMismatch,
+    ContentHashMismatch,
     OrphanedAnnotation,
+    OrphanedPassport,
+    MissingProjectRef,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,7 +63,13 @@ pub struct ArchiveDoctorCounts {
     pub missing_widgets: usize,
     pub missing_vendor: usize,
     pub hash_mismatches: usize,
+    #[serde(default)]
+    pub content_hash_mismatches: usize,
     pub orphaned_annotations: usize,
+    #[serde(default)]
+    pub orphaned_passports: usize,
+    #[serde(default)]
+    pub missing_project_refs: usize,
     pub unreferenced_media: usize,
     pub unreferenced_vendor: usize,
     pub unknown_blocks_total: usize,
@@ -72,6 +81,10 @@ pub struct ArchiveDoctorReport {
     pub counts: ArchiveDoctorCounts,
     pub issues: Vec<DoctorIssue>,
     pub truncated_issues: usize,
+    #[serde(default)]
+    pub unreferenced_media: Vec<String>,
+    #[serde(default)]
+    pub unreferenced_vendor: Vec<String>,
     pub unknown_blocks: Vec<UnknownBlockSummary>,
 }
 
@@ -127,21 +140,32 @@ fn list_json_files(dir: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-fn list_all_files(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
+fn collect_files_recursive(base: &Path, current: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(current) else {
+        return;
     };
-    let mut out: Vec<String> = entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let path = e.path();
-            if path.is_file() {
-                path.file_name().and_then(|n| n.to_str()).map(String::from)
-            } else {
-                None
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files_recursive(base, &path, out);
+        } else if path.is_file()
+            && let Ok(rel) = path.strip_prefix(base)
+        {
+            let norm = rel
+                .components()
+                .filter_map(|c| c.as_os_str().to_str())
+                .collect::<Vec<_>>()
+                .join("/");
+            if !norm.is_empty() {
+                out.push(norm);
             }
-        })
-        .collect();
+        }
+    }
+}
+
+fn list_all_files(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_files_recursive(dir, dir, &mut out);
     out.sort();
     out
 }
@@ -245,9 +269,10 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
 
     let vendor_by_prefix: BTreeMap<String, Vec<String>> = {
         let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for name in &vendor_files {
-            let prefix = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
-            map.entry(prefix).or_default().push(name.clone());
+        for rel in &vendor_files {
+            let fname = rel.rsplit('/').next().unwrap_or(rel);
+            let prefix = fname.split('.').next().unwrap_or(fname).to_ascii_lowercase();
+            map.entry(prefix).or_default().push(rel.clone());
         }
         map
     };
@@ -303,6 +328,27 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
         };
         chat_ids.insert(chat.id.clone());
 
+        // Verify deterministic content_hash when stored.
+        if !chat.content_hash.trim().is_empty()
+            && let Ok(computed) = chat.compute_content_hash()
+            && !computed.eq_ignore_ascii_case(chat.content_hash.trim())
+        {
+            counts.content_hash_mismatches += 1;
+            push_issue(
+                &mut issues,
+                &mut per_kind,
+                &mut truncated_issues,
+                DoctorIssue {
+                    kind: DoctorIssueKind::ContentHashMismatch,
+                    path: rel_chat.clone(),
+                    ref_path: None,
+                    expected_sha256: Some(chat.content_hash.trim().to_ascii_lowercase()),
+                    actual_sha256: Some(computed),
+                    detail: "Chat content_hash does not match canonical payload".to_string(),
+                },
+            );
+        }
+
         // Check unknown blocks summary (keys only).
         for ub in &chat.unknown_blocks {
             counts.unknown_blocks_total += 1;
@@ -339,10 +385,13 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
                         continue;
                     }
                 };
-                if att.relative_path.starts_with("assets/media/")
-                    && let Some(name) = resolved.file_name().and_then(|n| n.to_str())
+                if let Some(sub_rel) = att
+                    .relative_path
+                    .trim_start_matches("./")
+                    .strip_prefix("assets/media/")
                 {
-                    referenced_media.insert(name.to_string());
+                    let norm = sub_rel.replace('\\', "/");
+                    referenced_media.insert(norm);
                 }
                 if !resolved.is_file() {
                     counts.missing_media += 1;
@@ -559,25 +608,33 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
         }
     }
 
-    // 3. Scan projects/*.json and passports/*.json for JSON validity
-    for (dir_name, counter) in [
-        ("projects", &mut counts.projects),
-        ("passports", &mut counts.passports),
-    ] {
-        let paths = list_json_files(&root.join(dir_name));
-        *counter = paths.len();
-        for path in paths {
-            let fname = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown.json");
-            let rel = format!("{dir_name}/{fname}");
-            let parsed = fs::read(&path)
-                .map_err(|e| short_err(e))
-                .and_then(|bytes| {
-                    serde_json::from_slice::<Value>(&bytes).map_err(|e| short_err(e))
-                });
-            if let Err(detail) = parsed {
+    // 3. Scan projects/*.json and passports/*.json for JSON validity and cross-references
+    let mut known_project_ids = BTreeSet::new();
+    let project_paths = list_json_files(&root.join("projects"));
+    counts.projects = project_paths.len();
+    for path in project_paths {
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown.json");
+        let rel = format!("projects/{fname}");
+        let parsed = fs::read(&path)
+            .map_err(short_err)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(short_err));
+        match parsed {
+            Ok(val) => {
+                if let Some(pid) = val
+                    .get("project")
+                    .and_then(|p| p.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    known_project_ids.insert(pid.to_string());
+                } else if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    known_project_ids.insert(stem.to_string());
+                }
+            }
+            Err(detail) => {
                 counts.invalid_json += 1;
                 push_issue(
                     &mut issues,
@@ -596,18 +653,114 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
         }
     }
 
-    // 4. Count unreferenced media/vendor blobs (informational, not a failure)
-    counts.unreferenced_media = media_files
+    let passport_paths = list_json_files(&root.join("passports"));
+    counts.passports = passport_paths.len();
+    for path in passport_paths {
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown.json");
+        let rel = format!("passports/{fname}");
+        let parsed = fs::read(&path)
+            .map_err(short_err)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(short_err));
+        match parsed {
+            Ok(val) => {
+                if let Some(cid) = val
+                    .get("chat_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    && !chat_ids.contains(cid)
+                {
+                    counts.orphaned_passports += 1;
+                    push_issue(
+                        &mut issues,
+                        &mut per_kind,
+                        &mut truncated_issues,
+                        DoctorIssue {
+                            kind: DoctorIssueKind::OrphanedPassport,
+                            path: rel.clone(),
+                            ref_path: Some(format!("chats/{cid}.json")),
+                            expected_sha256: None,
+                            actual_sha256: None,
+                            detail: "Passport references a missing chat".to_string(),
+                        },
+                    );
+                }
+                if !known_project_ids.is_empty()
+                    && let Some(links) = val.get("project_links").and_then(Value::as_array)
+                {
+                    for link in links {
+                        if let Some(pid) = link
+                            .get("project_id")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            && !known_project_ids.contains(pid)
+                        {
+                            counts.missing_project_refs += 1;
+                            push_issue(
+                                &mut issues,
+                                &mut per_kind,
+                                &mut truncated_issues,
+                                DoctorIssue {
+                                    kind: DoctorIssueKind::MissingProjectRef,
+                                    path: rel.clone(),
+                                    ref_path: Some(format!("projects/{pid}.json")),
+                                    expected_sha256: None,
+                                    actual_sha256: None,
+                                    detail: "Passport link references a missing project"
+                                        .to_string(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+            Err(detail) => {
+                counts.invalid_json += 1;
+                push_issue(
+                    &mut issues,
+                    &mut per_kind,
+                    &mut truncated_issues,
+                    DoctorIssue {
+                        kind: DoctorIssueKind::InvalidJson,
+                        path: rel,
+                        ref_path: None,
+                        expected_sha256: None,
+                        actual_sha256: None,
+                        detail,
+                    },
+                );
+            }
+        }
+    }
+
+    // 4. Collect unreferenced media/vendor blobs (informational, not a failure)
+    let all_unreferenced_media: Vec<String> = media_files
         .iter()
-        .filter(|name| !referenced_media.contains(*name))
-        .count();
-    counts.unreferenced_vendor = vendor_files
+        .filter(|rel| !referenced_media.contains(*rel))
+        .cloned()
+        .collect();
+    counts.unreferenced_media = all_unreferenced_media.len();
+    let unreferenced_media: Vec<String> = all_unreferenced_media
+        .into_iter()
+        .take(MAX_ISSUES_PER_CATEGORY)
+        .collect();
+
+    let all_unreferenced_vendor: Vec<String> = vendor_files
         .iter()
-        .filter(|name| {
-            let prefix = name.split('.').next().unwrap_or(name).to_ascii_lowercase();
+        .filter(|rel| {
+            let fname = rel.rsplit('/').next().unwrap_or(rel);
+            let prefix = fname.split('.').next().unwrap_or(fname).to_ascii_lowercase();
             !referenced_vendor_hashes.contains(&prefix)
         })
-        .count();
+        .cloned()
+        .collect();
+    counts.unreferenced_vendor = all_unreferenced_vendor.len();
+    let unreferenced_vendor: Vec<String> = all_unreferenced_vendor
+        .into_iter()
+        .take(MAX_ISSUES_PER_CATEGORY)
+        .collect();
 
     let mut unknown_blocks: Vec<UnknownBlockSummary> = unknown_map
         .into_iter()
@@ -625,13 +778,16 @@ pub fn run_archive_doctor(store: &ArchiveStore) -> Result<ArchiveDoctorReport, C
         && counts.missing_media == 0
         && counts.missing_widgets == 0
         && counts.missing_vendor == 0
-        && counts.hash_mismatches == 0;
+        && counts.hash_mismatches == 0
+        && counts.content_hash_mismatches == 0;
 
     Ok(ArchiveDoctorReport {
         ok,
         counts,
         issues,
         truncated_issues,
+        unreferenced_media,
+        unreferenced_vendor,
         unknown_blocks,
     })
 }
@@ -774,6 +930,51 @@ mod tests {
         assert_eq!(report.counts.invalid_json, 1);
         assert_eq!(report.counts.orphaned_annotations, 1);
         assert_eq!(report.counts.unreferenced_media, 1);
+        assert_eq!(report.unreferenced_media, vec!["orphan.png".to_string()]);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn doctor_detects_content_hash_mismatch_and_passport_refs() {
+        let (dir, store) = make_temp_store();
+        write_sample_chat(&store, "gemini_ok", b"hello-media");
+        // Corrupt stored content_hash in chat JSON.
+        let chat_path = store.root().join("chats/gemini_ok.json");
+        let mut raw: Value =
+            serde_json::from_slice(&fs::read(&chat_path).expect("read")).expect("parse");
+        raw["content_hash"] = Value::String("0".repeat(64));
+        let _ = fs::write(&chat_path, serde_json::to_vec(&raw).expect("ser"));
+
+        // Add one valid project and one passport pointing at a missing chat & missing project.
+        let _ = fs::write(
+            store.root().join("projects/p1.json"),
+            serde_json::json!({ "schema_version": 1, "project": { "id": "p1" } }).to_string(),
+        );
+        let _ = fs::write(
+            store.root().join("passports/missing.json"),
+            serde_json::json!({
+                "schema_version": 1,
+                "chat_id": "gemini_gone",
+                "project_links": [{ "project_id": "p_missing" }]
+            })
+            .to_string(),
+        );
+        // Add nested unreferenced media file.
+        let nested_dir = store.root().join("assets/media/nested");
+        let _ = fs::create_dir_all(&nested_dir);
+        let _ = fs::write(nested_dir.join("extra.png"), b"png");
+
+        let report = run_archive_doctor(&store).expect("doctor ok");
+        assert!(!report.ok);
+        assert_eq!(report.counts.content_hash_mismatches, 1);
+        assert_eq!(report.counts.orphaned_passports, 1);
+        assert_eq!(report.counts.missing_project_refs, 1);
+        assert_eq!(report.counts.unreferenced_media, 1);
+        assert_eq!(
+            report.unreferenced_media,
+            vec!["nested/extra.png".to_string()]
+        );
 
         let _ = fs::remove_dir_all(dir);
     }
