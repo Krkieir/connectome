@@ -52,12 +52,7 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 
 ## Release Signing
 
-1. Generate a keystore with JDK 21's `keytool` (keep it out of git):
-   ```powershell
-   keytool -genkeypair -v -keystore connectome-release.jks -alias connectome -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Configure `apps/desktop/gen/android/keystore.properties` (already ignored by `.gitignore`) with `storePassword`, `keyPassword`, `keyAlias`, and `storeFile`.
-3. Run `tauri android build --target aarch64 --apk --ci --config $override` (without `--debug`).
+Release APKs use **APK Signature Scheme v3/v3.1 key rotation** from the legacy debug keystore to the RSA-4096 release keystore via `apps/desktop/gen/android/keystore.properties` (gitignored). See the full step-by-step signing, verification, and publishing guide in [docs/releasing.md](./releasing.md).
 
 ## Installing and Debugging
 
@@ -67,11 +62,11 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 & "$env:ANDROID_HOME\platform-tools\adb.exe" logcat -s RustStdoutStderr:* chromium:* AndroidRuntime:E
 ```
 
-## Storage & Sync (Filen E2EE)
+## Storage & Sync (Filen E2EE / WebDAV / Nextcloud)
 
 - App cache, `cache.sqlite`, WAL files and credentials live in Android's internal `app_local_data_dir()` (private app storage, never inside the archive).
 - On first launch, `app_local_data_dir()/archive` is auto-initialized so no `MANAGE_EXTERNAL_STORAGE` permission is needed.
-- Open Settings → Cloud / Filen, sign in with your Filen credentials (and 2FA if enabled), choose your synced archive folder, and run sync.
+- Open Settings → Cloud, sign in with your Filen credentials (and 2FA if enabled) or WebDAV / Nextcloud URL & credentials, choose your synced archive folder, and run sync.
 - Incremental `sync_from_archive` runs automatically when the app returns to the foreground (`RunEvent::Resumed`).
 
 ## Network Security
@@ -84,7 +79,7 @@ Note: debug APKs include unstripped `arm64-v8a` debug symbols (~270–280 MB). R
 - Local SQLite/FTS5 index, search, graph view, chat viewer, annotations, tags, projects, stats.
 - Media playback/images via `http://archive-media.localhost/...` (with byte-range 206 support).
 - Sandboxed interactive widgets served from `127.0.0.1:0`.
-- Filen E2EE cloud sync.
+- Filen E2EE and WebDAV / Nextcloud cloud sync.
 - Native WebView login windows for Gemini, MyActivity, ChatGPT, DeepSeek, and Perplexity (`WebViewLoginPlugin` + `LoginWebViewActivity` with isolated `androidx.webkit` `ProfileStore` profiles when supported by System WebView).
 - Embedded Gemini pane (`GeminiPanePlugin` + `ClippedPaneLayout`) sharing the same `google_<account_id>` `ProfileStore` profile, with `gemini_pane.css`/`gemini_frame.js` document-start injection, clipped start-screen shape + touch pass-through, menu holes, and auto-saving opened chats (no JS bridge).
 - **Local CLI agents (`antigravity`, `codex`, `claude_code`, `opencode`) and standalone `stdio` MCP servers** via clean-room native Termux Bionic runtime (`targetSdk = 28`, zero `proot`/`dpkg`/`apt-get`): official `bootstrap-aarch64.zip` (SHA-256 verified, ~35 MB) extracted into `files/usr`, plus our pure-Rust `.deb` package installer (`crates/ai/src/android_pkg.rs`) for base tools (`ca-certificates`, `openssl`, `curl`, `nodejs-lts`, `npm`, `git`, `python`) and native Termux `opencode`/`codex`, and Google's official `android_arm64` Bionic build for `antigravity` (`agy`). Native `LinuxTerminalActivity` (clickable OAuth URLs) + `LinuxRuntimeService` (Foreground Service + WakeLock).

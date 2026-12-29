@@ -100,16 +100,20 @@ connectome/
   - `schema_version`, `chat_id`, `custom_title`, `tags: Vec<String>`, `pinned_node_ids: Vec<NodeId>`, `notes_md`, `manual_links: Vec<ManualEdge>`, `updated_at`.
 - **Парсеры (`parsers/`):**
   - `gemini.rs`: разбор сырых позиционных массивов `batchexecute` (`MaZiqc`, `hNvQHb`) и JSON-фикстур через конфигурируемый `GeminiIndexMap` (без жёстко зашитых смещений); поддержка пользовательских документов, immersive-карточек и HTML-виджетов. Неожиданные фрагменты логируются и сохраняются в `unknown_blocks`.
-  - `chatgpt.rs`: разбор экспортов и сетевых payload'ов ChatGPT в единое дерево `ChatDocument`.
+  - `chatgpt.rs`, `deepseek.rs`, `perplexity.rs`, `antigravity.rs`, `claude.rs`, `cli_sessions.rs`: разбор экспортов и сетевых payload'ов провайдеров, read-only импорт Antigravity и локальных CLI-сессий (Claude Code, Codex, OpenCode) в единое дерево `ChatDocument`.
   - `myactivity.rs`: импорт и разбор `myactivity.google.com/product/gemini` и `MyActivity.json`.
-- **Клиенты синхронизации (`sync/`):**
+- **Клиенты синхронизации и облака (`sync/`):**
   - `gemini_client.rs`: прямой HTTP-клиент синхронизации Gemini (`WizGlobalData`/`SNlM0e`, курсор `gemini_list_cursor.json`, fallback размера страницы `100 -> 20 -> 10 -> 5` для обхода таймаута Google `BardErrorInfo(1096)` на глубине >900 чатов, скачивание вложений в `assets/media/`).
-  - `chatgpt_client.rs`: прямой клиент синхронизации ChatGPT.
+  - `chatgpt_client.rs`, `deepseek_client.rs`, `perplexity_client.rs`: прямые клиенты синхронизации с автоопределением аккаунта.
   - `myactivity_client.rs`: гибридная синхронизация через `myactivity.google.com/product/gemini`.
-  - `accounts.rs`, `providers.rs`: профили мультиаккаунтов (включая автоименование по email), статус здоровья провайдеров и обработка CAPTCHA.
+  - `accounts.rs`, `provider_accounts.rs`, `providers.rs`: профили мультиаккаунтов для Gemini (`google_accounts.json`), ChatGPT, DeepSeek и Perplexity (`<provider>_accounts.json` с ленивой миграцией и зеркалированием активного аккаунта в `<provider>_session.json`), статус здоровья провайдеров и обработка CAPTCHA.
+  - `cloud/`: облачная синхронизация **Filen E2EE** и **WebDAV / Nextcloud** (`webdav.rs`).
+- **Диагностика (`storage/doctor.rs`):**
+  - Read-only проверка `manifest.json`, `chats/*.json` (включая `content_hash`), `annotations/*.json`, `projects/*.json`, `passports/*.json` (проверка ссылок `chat_id` и `project_links`), рекурсивный обход `assets/media/`, `assets/vendor/` и `widgets/`, проверка SHA-256, списки `unreferenced_media`/`unreferenced_vendor` и сводка ключей `unknown_blocks`.
 - **Экспортёры (`export/`):**
   - `markdown.rs`: экспорт чата (или ветки) в `.md` с YAML frontmatter.
   - `html.rs`: автономный HTML-экспорт чата с оформлением, унифицированным с основным UI.
+  - `project.rs`: экспорт проекта/контура в **Obsidian ZIP** с wiki-ссылками и дедупликацией медиа.
 
 ## 2. `crates/widgets` — Vendor Harvester и изолированный рендер
 - **Vendor Harvester (`harvester.rs`, `rewriter.rs`):**
@@ -121,8 +125,8 @@ connectome/
     - `Content-Security-Policy: default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'none'; frame-ancestors 'self' http://localhost:* http://127.0.0.1:* tauri://localhost https://tauri.localhost;`
     - `X-Content-Type-Options: nosniff`
 
-## 3. `crates/index` — Локальный индекс v7, File Watcher, граф и проекты
-- **SQLite (`db.rs`, `schema.sql`, `INDEX_SCHEMA_VERSION = "7"`, `rusqlite` bundled):**
+## 3. `crates/index` — Локальный индекс v8, File Watcher, граф и проекты
+- **SQLite (`db.rs`, `schema.sql`, `INDEX_SCHEMA_VERSION = "8"`, `rusqlite` bundled):**
   - Таблицы: `meta`, `chats`, `messages`, `chat_tags`, `graph_edges`, `embedding_meta`, `ai_chat_summaries`, `projects`, `chat_passports`, `chat_projects`, `project_embeddings`, `chat_passport_embeddings`.
   - External-content **FTS5** таблицы `messages_fts` (`content_md_norm`, `thinking_norm`) и `chats_fts` (`title_norm`, `custom_title_norm`, `notes_md_norm`) с триггерами синхронизации, токенизатором `unicode61 remove_diacritics 0` и Rust-нормализацией `ё/Ё -> е/Е` (`normalize_yo()`).
   - Инкрементальная синхронизация (`sync.rs`): при старте сканирует `chats/` и `annotations/`, сравнивает `(mtime, size, content_hash)` и переиндексирует только дельты.
@@ -159,15 +163,15 @@ connectome/
   - **Блоки визуализации (`WidgetFrame.tsx`):** `<iframe sandbox="allow-scripts allow-same-origin">` (чтобы `'self'` в CSP соответствовал origin `WidgetServer`), переключение высоты, перезагрузка, полноэкранный режим, просмотр исходного HTML.
   - **WebGL-граф связей (`GraphView.tsx`):** `sigma` + `graphology` (`graphology-layout-forceatlas2`), семантический зум, адаптивный размер узлов, раскраска с учётом текущей темы, порог и типы связей в настройках графа, остальные фильтры — общие для архива.
   - **Проекты, статистика, медиа, поиск:** карточки и детали проектов (`ProjectCard.tsx`, `ProjectDetailDrawer.tsx`, `ProjectPicker.tsx`, `ProjectSynthesisPreviewModal.tsx`), дашборд статистики (`StatsView.tsx`), медиа-галерея (`MediaView.tsx`), палитра поиска (`SearchModal.tsx`, `utils/useChatSearch.ts`: полнотекстовый поиск плюс совпадения в названиях).
-  - **AI и синхронизация:** ввод вопросов и параметры ответа (`Composer.tsx`), AI-сессии и настройки (`AiHomeSessionView.tsx`, `AiSettingsSection.tsx`, `BatchTagPreviewCard.tsx`), экран «Источники» с аккаунтами, состоянием входа и автообновлением (`SourcesModal.tsx`, `GeminiSyncWidget.tsx`, `ChatGptSyncWidget.tsx`, `DeepSeekSyncWidget.tsx`, `PerplexitySyncWidget.tsx`, `SyncProgressPanel.tsx`).
+  - **AI и синхронизация:** ввод вопросов и параметры ответа (`Composer.tsx`), AI-сессии и настройки (`AiHomeSessionView.tsx`, `AiSettingsSection.tsx`, `ArchiveDoctorPanel.tsx`, `BatchTagPreviewCard.tsx`, `CloudSyncSection.tsx`), экран «Источники» с аккаунтами, мультиаккаунт-панелью `ProviderAccountsBar.tsx`, состоянием входа и автообновлением (`SourcesModal.tsx`, `GeminiSyncWidget.tsx`, `ChatGptSyncWidget.tsx`, `DeepSeekSyncWidget.tsx`, `PerplexitySyncWidget.tsx`, `SyncProgressPanel.tsx`).
 
 ## 6. `crates/server` и `crates/mcp` — Кроссплатформенность и ИИ-интеграция
 - **Headless Web Server (`crates/server`):**
   - Один нативный бинарник (`axum` + `rust-embed` со встроенным `apps/ui/dist`), поднимаемый поверх `<ARCHIVE_DIR>`.
   - Авторизация по Bearer-токену (`CONNECTOME_TOKEN`, автогенерация в `<LOCAL_CACHE_DIR>/config.json`, флаг `--no-auth`, поддержка `?token=` для `EventSource`, `<img>`, `<iframe>`).
   - REST/SSE API `/api/v1/*`:
-    - Архив и индекс: `/status`, `/config`, `/config/archive-dir`, `/index/rebuild`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/export`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/annotations/{id}`, `/tags`, `/graph`, `/graph/rebuild`, `/stats`, `/media`, `/media/{*path}`, `/widgets/{sha256}`, `/widgets/{sha256}/source`, `/events`.
-    - Синхронизация и провайдеры: `/sync`, `/sync/gemini*` (включая `/accounts*` и `/login`), `/sync/chatgpt*`, `/sync/deepseek*`, `/sync/perplexity*`, `/sync/antigravity`, `/sync/myactivity`, `/sync/provider/{provider}*` (включая `/login` и `/login/status` через Node/Playwright CDP-хелпер с уважением `CONNECTOME_CDP_URL`), `/sync/auto*`, `/import/{chatgpt,deepseek,perplexity}`, `/providers`, `/providers/health`, `/sync/status`.
+    - Архив и индекс: `/status`, `/config`, `/config/archive-dir`, `/archive/doctor`, `/index/rebuild`, `/chats`, `/search`, `/chats/{id}`, `/chats/{id}/export`, `/chats/{id}/annotation`, `/chats/{id}/pin`, `/annotations/{id}`, `/tags`, `/graph`, `/graph/rebuild`, `/stats`, `/media`, `/media/{*path}`, `/widgets/{sha256}`, `/widgets/{sha256}/source`, `/events`.
+    - Синхронизация и провайдеры: `/sync`, `/sync/gemini*` (включая `/accounts*` и `/login`), `/sync/chatgpt*`, `/sync/deepseek*`, `/sync/perplexity*`, `/sync/antigravity`, `/sync/myactivity`, `/sync/providers/{provider}/accounts*`, `/sync/provider/{provider}*` (включая `/login` и `/login/status` через Node/Playwright CDP-хелпер с уважением `CONNECTOME_CDP_URL`), `/sync/auto*`, `/import/{chatgpt,deepseek,perplexity}`, `/providers`, `/providers/health`, `/sync/status`, облачный синк Filen E2EE / WebDAV / Nextcloud.
     - AI: `/ai/config`, `/ai/models`, `/ai/agent`, `/ai/ask`, `/ai/synthesize`, `/ai/batch-tag/{preview,apply}`, `/ai/chat/{id}/{action,fork,continue}`, `/ai/embeddings/{status,rebuild}`.
     - Проекты: `/projects`, `/projects/inbox`, `/projects/merge`, `/projects/{id}/chats` и сопутствующие маршруты синтеза и назначения чатов.
 - **CLI-агенты (`crates/ai/src/cli_agents.rs`):** ответы в чате через установленные `agy`, `codex` и `claude`. Каждый ход – отдельный headless-процесс, история передаётся из архива через stdin. По запросу (`use_mcp`) Claude Code получает MCP-сервер на один процесс: `connectome-server` или десктопное приложение, запущенные с аргументом `mcp-agent-gateway`, отдают только инструменты с `expose_to_agent`. REST: `GET /api/v1/ai/cli`, `POST /api/v1/ai/cli/chat`; установка через winget и вход – только в десктопном приложении.
@@ -208,4 +212,5 @@ connectome/
 - **Фаза 4 (`crates/server`, `crates/mcp`, PWA):** ✅ Выполнена (включая AI- и project-маршруты и 16 MCP-инструментов).
 - **Фаза 5 (AI-слой, гибридный поиск и ChatGPT):** ✅ Выполнена (`crates/ai`, общий реестр инструментов для `agent_turn` и MCP, LLM Wiki `wiki/{INDEX,LOG}.md`, валидация качества планов контуров, авто-обнаружение Ollama/LM Studio и профиль OpenCode zero-retention).
 - **Фаза 6 (Авто-синхронизация, Antigravity, File-First контуры, Умный граф, Remote MCP, DeepSeek/Perplexity):** ✅ Выполнена (Fast Delta Sync с early-stop + `AutoSyncScheduler` + тихий авто-подхват в `gemini_pane.rs`; read-only импорт Antigravity из `transcript_full.jsonl` и `conversation_summaries.db` для старых `.pb`; File-First синхронизация `projects/<id>.json` и `passports/<chat_id>.json` с приоритетом `is_manual=1`; взвешенное обнаружение сообществ/мостов и `shared_facet` в графе; `POST /mcp` Streamable HTTP с Bearer-авторизацией и read-only по умолчанию; **полный паритет синхронизации DeepSeek и Perplexity** с Gemini/ChatGPT: клиенты, автоопределение email/логина в ChatGPT/DeepSeek/Perplexity + отдельное поле `email` в Gemini, WebView-вход в десктопе, **серверный CDP-логин** для всех 4 провайдеров через `extractors/bulk-cdp/src/login.ts` без новых Rust-зависимостей, честная детекция Cloudflare/CAPTCHA и авто-пауза).
-- **В планах (опционально):** ⏭️ Проверка DeepSeek/Perplexity на полных пользовательских экспортах и долговременной работе с ротацией Cloudflare `cf_clearance`, уточнение `MyActivity`, адаптер Claude.
+- **Фаза 7 (Индекс v8, WebDAV/Nextcloud, Мультиаккаунты, Archive Doctor, Obsidian ZIP, Rich-карточки, CI):** ✅ Выполнена (схема индекса v8 с аналитикой токенов и Wrapped; бэкенд и UI для **WebDAV / Nextcloud**; `ru`/`en` i18n и project scope; **мультиаккаунты** для ChatGPT, DeepSeek и Perplexity с обходом всех аккаунтов в авто-синке и health-check; расширенный read-only **Archive Doctor** с проверкой `content_hash`, рекурсивным сканом, ссылками `passports`, списками orphan-блобов и полным UI-отчётом; экспорт проектов в **Obsidian ZIP**; rich-карточки для Perplexity/DeepSeek/Antigravity и безопасный предпросмотр HTML/SVG; парсеры Claude и read-only CLI-сессий; **GitHub Actions CI** с `check:i18n` и Playwright smoke-тестом; подпись Android APK v3/v3.1 key rotation; пререлиз `v0.3.1-rc.4`).
+- **В планах (опционально):** ⏭️ Полный синк и UI-карточки Claude, авто-импорт локальных CLI-сессий, Android Share Intent ([docs/android-share-intent-design.md](./docs/android-share-intent-design.md)), проверка DeepSeek/Perplexity на долговременной ротации Cloudflare `cf_clearance`, уточнение `MyActivity`.

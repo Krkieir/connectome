@@ -12,7 +12,8 @@ How to bump versions, build, sign, verify, and publish **Connectome** releases (
   - Note: never use `--debug` when building release APKs (debug builds bundle ~297 MB of unstripped symbols instead of ~37 MB).
 - **Keep `versionCode` strictly increasing** in `apps/desktop/tauri.android.conf.json` (e.g. `0.2.1-android.20` -> `20120`, `0.3.0` -> `30000`).
 - **Keep `targetSdk = 28` and `REQUEST_INSTALL_PACKAGES`** in Android builds (direct Bionic `execve()` and in-app APK updates depend on them).
-- **Do not replace `Latest`** with an Android-only pre-release: pass `--prerelease` for Android-only builds; pass `--latest` only when publishing a unified release containing **both** Windows zip and Android APK.
+- **Do not replace `Latest`** with a pre-release: pass `--prerelease` for Android-only builds or unified pre-releases (e.g. `v0.3.1-rc.4`); pass `--latest` only when publishing a stable unified release containing **both** Windows zip and Android APK.
+- **Prerelease numbering (`apps/desktop/src/updater.rs`):** `parse_version` compares the numeric part of the prerelease suffix, so keep it strictly increasing within the same `major.minor.patch` (e.g. `0.3.1-rc.4` > `0.3.1-android.3`).
 - **Match in-app updater asset names** (`apps/desktop/src/updater.rs`):
   - Android: `connectome-v<VER>-arm64.apk` + `.sha256` (no `fdroid` in filename).
   - Windows: `connectome-v<VER>-windows-x86_64.zip` + `.sha256`, containing `connectome-desktop.exe` at archive root (or one folder deep), `connectome-server.exe`, `connectome-mcp.exe`, and `README.md`.
@@ -156,10 +157,16 @@ Use the GitHub plugin CLI (`gh.cmd` on Windows) after pushing `main`.
   ```powershell
   & $gh release create "v$ver" "$dir\connectome-v$ver-arm64.apk" "$dir\connectome-v$ver-arm64.apk.sha256" -R Krkieir/connectome --target main --title "v$ver (...)" --notes-file "$dir\notes.md" --prerelease
   ```
+- **Unified pre-release (Windows + Android)**:
+  ```powershell
+  & $gh release create "v$ver" "$dir\connectome-v$ver-windows-x86_64.zip" "$dir\connectome-v$ver-windows-x86_64.zip.sha256" "$dir\connectome-v$ver-arm64.apk" "$dir\connectome-v$ver-arm64.apk.sha256" -R Krkieir/connectome --target main --title "v$ver (Windows + Android pre-release)" --notes-file "$dir\notes.md" --prerelease
+  ```
 - **Unified Latest release**:
   ```powershell
   & $gh release create "v$ver" "$dir\connectome-v$ver-windows-x86_64.zip" "$dir\connectome-v$ver-windows-x86_64.zip.sha256" "$dir\connectome-v$ver-arm64.apk" "$dir\connectome-v$ver-arm64.apk.sha256" -R Krkieir/connectome --target main --title "v$ver" --notes-file "$dir\notes.md" --latest
   ```
+
+> **Note:** `.github/workflows/release.yml` also triggers automatically on pushes of `v*` tags (building Windows, Linux and macOS artifacts). If you already published the release manually with `gh release create`, its final `publish-draft` step will report that the release already exists — this does not affect the published release.
 
 ## Step 5 — Post-Build Cleanup
 

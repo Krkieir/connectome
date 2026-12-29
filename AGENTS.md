@@ -23,11 +23,11 @@ Run from the repository root.
 - Releases & Android pre-releases (version bumps, signing, zip/APK packaging, `gh release create`): `docs/releasing.md`
 
 ### Full Verification
-There is no CI, linter or UI test runner. Before finishing, run the rows that match your change (docs only: none):
+GitHub Actions CI (`.github/workflows/ci.yml`) runs UI (`check:i18n`, `typecheck`, `build`), `bulk-cdp`, Rust tests/`check`/`clippy`, and Playwright `smoke-ui`. Before finishing, run the rows that match your change (docs only: none):
 
 | Changed | Run |
 |---|---|
-| `apps/ui` | `npm --prefix apps/ui run typecheck && npm --prefix apps/ui run build` |
+| `apps/ui` | `npm --prefix apps/ui run check:i18n && npm --prefix apps/ui run typecheck && npm --prefix apps/ui run build` |
 | `extractors/bulk-cdp` | `npm --prefix extractors/bulk-cdp run typecheck && npm --prefix extractors/bulk-cdp run build && npm --prefix extractors/bulk-cdp test` |
 | `crates/*` | `cargo test -q --workspace --exclude connectome-desktop` |
 | `apps/desktop` or a public crate API | `cargo check -q -p connectome-desktop` |

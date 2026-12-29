@@ -152,7 +152,9 @@
 
 ---
 
-## 6. Claude (`claude`, запланировано)
+## 6. Claude (`claude`, база парсеров готова)
+
+- Парсеры: [claude.rs](file:///d:/git/connectome/crates/core/src/parsers/claude.rs) (JSON-экспорт) и `extractors/bulk-cdp/src/adapters/claude.ts` (канонический `content_hash`). Синхронизация и UI-карточки пока в планах.
 
 - [ ] **Artifacts (React / HTML / SVG / Mermaid / Code / Document)** — карточка-чип артефакта в тексте + открытие в `WidgetFrame` / редакторе.
 - [ ] **Extended Thinking** — сворачиваемый блок рассуждений с таймером и пошаговым содержанием.

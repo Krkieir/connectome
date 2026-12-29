@@ -4,7 +4,7 @@
 
 ## Возможности
 - Подключение к живой сессии браузера без хранения паролей и обхода капч.
-- Абстракция `ProviderAdapter` (первая реализация — Google Gemini).
+- Абстракция `ProviderAdapter` (`src/adapters/adapter.ts`): **Google Gemini** (`gemini.ts`), **ChatGPT** (`chatgpt.ts`), **DeepSeek** (`deepseek.ts`), **Perplexity** (`perplexity.ts`) и парсер диалогов **Claude** (`claude.ts`, с каноническим `content_hash`).
 - Гибридный сбор для Gemini:
   - Перехват RPC `batchexecute` (`MaZiqc` для списка чатов, `hNvQHb` для веток и сырого Markdown).
   - DOM-fallback для извлечения Canvas, динамических SVG/HTML-виджетов.
