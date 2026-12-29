@@ -1,0 +1,173 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.3.1)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub release as pre-release"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-ui:
+    name: Build shared UI dist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - run: npm --prefix apps/ui ci
+      - run: npm --prefix apps/ui run check:i18n
+      - run: npm --prefix apps/ui run typecheck
+      - run: npm --prefix apps/ui run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+          retention-days: 1
+
+  windows-portable:
+    name: Windows x86_64 portable bundle
+    needs: build-ui
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        shell: pwsh
+        run: |
+          cargo build --release -p connectome-desktop --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release -p connectome-server -p connectome-mcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package portable zip and SHA-256
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag || github.ref_name }}"
+          $ver = $tag.TrimStart("v")
+          $stage = Join-Path $RUNNER_TEMP "win-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target/release/connectome-desktop.exe $stage
+          Copy-Item target/release/connectome-server.exe $stage
+          Copy-Item target/release/connectome-mcp.exe $stage
+          Copy-Item README.md $stage
+          $zipName = "connectome-v$ver-windows-x86_64.zip"
+          $zipPath = Join-Path $RUNNER_TEMP $zipName
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "$zipPath.sha256" -Value "$hash  $zipName" -Encoding ASCII -NoNewline
+          Write-Host "Packaged $zipName ($hash)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: |
+            ${{ runner.temp }}/connectome-v*-windows-x86_64.zip
+            ${{ runner.temp }}/connectome-v*-windows-x86_64.zip.sha256
+
+  linux-server:
+    name: Linux x86_64 server & MCP binaries
+    needs: build-ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p connectome-server -p connectome-mcp
+      - name: Package Linux server tarball and SHA-256
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/linux-stage"
+          mkdir -p "$STAGE"
+          cp target/release/connectome-server target/release/connectome-mcp README.md "$STAGE/"
+          NAME="connectome-v${VER}-linux-x86_64.tar.gz"
+          tar -czf "$RUNNER_TEMP/$NAME" -C "$STAGE" .
+          (cd "$RUNNER_TEMP" && sha256sum "$NAME" > "$NAME.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-server-bundle
+          path: |
+            ${{ runner.temp }}/connectome-v*-linux-x86_64.tar.gz
+            ${{ runner.temp }}/connectome-v*-linux-x86_64.tar.gz.sha256
+
+  macos-server:
+    name: macOS arm64 server & MCP binaries
+    needs: build-ui
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: apps/ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p connectome-server -p connectome-mcp
+      - name: Package macOS server tarball and SHA-256
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          STAGE="$RUNNER_TEMP/macos-stage"
+          mkdir -p "$STAGE"
+          cp target/release/connectome-server target/release/connectome-mcp README.md "$STAGE/"
+          NAME="connectome-v${VER}-macos-arm64.tar.gz"
+          tar -czf "$RUNNER_TEMP/$NAME" -C "$STAGE" .
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$NAME" > "$NAME.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-server-bundle
+          path: |
+            ${{ runner.temp }}/connectome-v*-macos-arm64.tar.gz
+            ${{ runner.temp }}/connectome-v*-macos-arm64.tar.gz.sha256
+
+  publish-draft:
+    name: Create draft GitHub release
+    needs: [windows-portable, linux-server, macos-server]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Create draft release with release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          PRERELEASE_FLAG=""
+          if [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "$TAG" dist-artifacts/* \
+            --draft \
+            --title "$TAG" \
+            --notes "Automated draft release. Attach signed Android APK (connectome-${TAG}-arm64.apk + .sha256) signed with APK Signature Scheme v3/v3.1 key rotation per docs/releasing.md before publishing." \
+            $PRERELEASE_FLAG
