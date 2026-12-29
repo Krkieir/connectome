@@ -2,6 +2,7 @@ pub mod engine;
 pub mod filen;
 pub mod merge;
 pub mod state;
+pub mod webdav;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -19,6 +20,7 @@ pub use engine::{
 };
 pub use filen::{FilenApi, FilenClient, FilenService, FilenSession};
 pub use state::{CloudSyncBaseline, CloudSyncBaselineEntry, CloudSyncScope};
+pub use webdav::{WebDavService, WebDavSession, WebDavStorage};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -219,9 +221,13 @@ pub struct CloudSyncSnapshot {
     pub status: CloudPersistedStatus,
 }
 
-/// Returns all implemented cloud services. Add Nextcloud, WebDAV, Dropbox and Google Drive here.
+/// Returns all implemented cloud services. Add Dropbox and Google Drive once OAuth client IDs are configured.
 pub fn implemented_cloud_services() -> Vec<Arc<dyn CloudService>> {
-    vec![Arc::new(FilenService)]
+    vec![
+        Arc::new(FilenService),
+        Arc::new(WebDavService::nextcloud()),
+        Arc::new(WebDavService::webdav()),
+    ]
 }
 
 pub fn find_cloud_service(id: &str) -> Option<Arc<dyn CloudService>> {
@@ -247,10 +253,8 @@ pub fn list_cloud_providers(cache_dir: &Path, config: &CloudSyncConfig) -> Vec<C
         })
         .collect();
 
-    // Planned providers from Sponka to be plugged into the same CloudService trait.
+    // Planned providers requiring OAuth client IDs to plug into the same CloudService trait.
     for (id, display_name) in [
-        ("nextcloud", "Nextcloud"),
-        ("webdav", "WebDAV"),
         ("dropbox", "Dropbox"),
         ("gdrive", "Google Drive"),
     ] {
