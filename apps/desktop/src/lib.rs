@@ -2,6 +2,7 @@
 mod android_linux;
 #[cfg(target_os = "android")]
 mod android_login;
+mod audio_pulse;
 mod cloud_sync_commands;
 mod commands;
 mod commands_ext;
@@ -38,6 +39,7 @@ pub fn run() {
     let builder = builder
         .plugin(android_login::plugin())
         .plugin(android_linux::plugin())
+        .plugin(audio_pulse::plugin())
         .plugin(gemini_pane::plugin())
         .plugin(updater::plugin());
 
@@ -275,6 +277,7 @@ pub fn run() {
             updater::check_app_update,
             updater::download_and_install_update,
             updater::open_release_url,
+            audio_pulse::set_audio_pulse_enabled,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|err| {
@@ -330,7 +333,11 @@ pub fn run() {
                 });
             }
             #[cfg(not(mobile))]
-            let _ = (app_handle, event);
+            if matches!(event, tauri::RunEvent::Exit) {
+                audio_pulse::shutdown();
+            }
+            #[cfg(not(mobile))]
+            let _ = app_handle;
         });
 }
 
