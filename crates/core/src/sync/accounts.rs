@@ -362,6 +362,24 @@ pub fn chat_matches_local_with_cached_media(
             {
                 return false;
             }
+            let remote_wants_video = r_node.attachments.iter().any(|a| {
+                let lm = a.mime_type.to_ascii_lowercase();
+                let ln = a.filename.to_ascii_lowercase();
+                lm.starts_with("video/") || ln.ends_with(".mp4") || ln.ends_with(".webm")
+            });
+            let local_has_poster_only = l_node.attachments.iter().any(|a| {
+                let lm = a.mime_type.to_ascii_lowercase();
+                let ln = a.filename.to_ascii_lowercase();
+                (ln.ends_with(".mp4") || ln.ends_with(".webm")) && lm.starts_with("image/")
+            });
+            let already_attempted = l_node
+                .metadata
+                .get("video_fetch_attempted")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if remote_wants_video && local_has_poster_only && !already_attempted {
+                return false;
+            }
         } else if l_node.attachments != r_node.attachments {
             return false;
         }

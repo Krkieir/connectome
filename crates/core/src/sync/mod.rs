@@ -436,15 +436,41 @@ where
 
     let mut count = 0usize;
     for node in doc.nodes.values_mut() {
+        let mut had_video_fallback = false;
+        let mut had_video_success = false;
         for att in &mut node.attachments {
             let original_url = att.relative_path.clone();
+            let lower_mime_before = att.mime_type.to_ascii_lowercase();
+            let lower_name_before = att.filename.to_ascii_lowercase();
+            let expected_video = lower_mime_before.starts_with("video/")
+                || lower_name_before.ends_with(".mp4")
+                || lower_name_before.ends_with(".webm");
             if let Some((sha, mime, size_bytes, rel)) = downloaded.get(&original_url) {
+                if expected_video {
+                    if mime.to_ascii_lowercase().starts_with("video/") {
+                        had_video_success = true;
+                    } else {
+                        had_video_fallback = true;
+                    }
+                }
                 reconcile_downloaded_filename(att, &original_url, rel, mime);
                 att.sha256 = sha.clone();
                 att.mime_type = mime.clone();
                 att.size_bytes = *size_bytes;
                 att.relative_path = rel.clone();
                 count += 1;
+            }
+        }
+        if had_video_success || had_video_fallback {
+            if node.metadata.is_null() {
+                node.metadata = serde_json::Value::Object(serde_json::Map::new());
+            }
+            if let Some(obj) = node.metadata.as_object_mut() {
+                if had_video_fallback && !had_video_success {
+                    obj.insert("video_fetch_attempted".to_string(), serde_json::Value::Bool(true));
+                } else {
+                    obj.remove("video_fetch_attempted");
+                }
             }
         }
         cleanup_node_attachments(&mut node.attachments);
@@ -828,6 +854,189 @@ pub fn normalize_full_size_media_url(url: &str) -> String {
     }
 }
 
+/// Re-fetches a single Gemini generated video attachment for an already-archived chat.
+/// Tries the saved `download_url` across video stream params (`=dv`, `=m37`, `=m22`, `=m18`,
+/// `=mm,22`, `=mm,18`); if expired or poster-only, refreshes the chat via `hNvQHb` and retries.
+pub async fn refetch_gemini_video_for_chat(
+    store: &ArchiveStore,
+    local_cache_dir: &std::path::Path,
+    chat_id: &str,
+    node_id: &str,
+    attachment_id: Option<&str>,
+) -> Result<ChatDocument, CoreError> {
+    let mut doc = store
+        .read_chat(chat_id)?
+        .ok_or_else(|| CoreError::Sync("Чат не найден в архиве".to_string()))?;
+    if doc.provider != crate::Provider::Gemini {
+        return Err(CoreError::Sync("Повторная загрузка видео поддерживается только для Gemini".to_string()));
+    }
+
+    let mut accounts = collect_sync_accounts(local_cache_dir);
+    if accounts.is_empty() {
+        return Err(CoreError::Sync("Не выполнена авторизация в Gemini".to_string()));
+    }
+    if let Some(acc_id) = doc.metadata.get("account_id").and_then(|v| v.as_str()) {
+        accounts.sort_by_key(|a| if a.id == acc_id { 0 } else { 1 });
+    }
+
+    let saved_download_url: Option<String> = doc.nodes.get(node_id).and_then(|node| {
+        let vids = node.metadata.get("generated_videos")?.as_array()?;
+        let found = if let Some(aid) = attachment_id {
+            vids.iter().find(|v| v.get("attachment_id").and_then(|x| x.as_str()) == Some(aid))
+        } else {
+            vids.first()
+        };
+        found
+            .and_then(|v| v.get("download_url"))
+            .and_then(|u| u.as_str())
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(ToString::to_string)
+    });
+
+    let external_id = doc.external_id.clone();
+    let title = doc.title.clone();
+    let mut video_result: Option<(Vec<u8>, String, String)> = None;
+    let mut last_err: Option<String> = None;
+
+    for account in &accounts {
+        let client = match GeminiSyncClient::new(&account.cookie_header) {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = Some(e.to_string());
+                continue;
+            }
+        };
+
+        // 1. Fast path: try the stored download URL with video stream parameters.
+        if let Some(ref raw_url) = saved_download_url {
+            let fetch_url = fife_video_url_with_param(raw_url, "dv")
+                .unwrap_or_else(|| raw_url.clone());
+            match client.download_attachment(&fetch_url).await {
+                Ok((bytes, mime)) if is_video_bytes_or_mime(&mime, &bytes) => {
+                    video_result = Some((bytes, mime, raw_url.clone()));
+                    break;
+                }
+                Ok((_, mime)) => {
+                    last_err = Some(format!("Gemini вернул {mime} вместо видео"));
+                }
+                Err(e) => {
+                    last_err = Some(e.to_string());
+                }
+            }
+        }
+
+        // 2. Fallback: fetch fresh hNvQHb URLs (signed URLs expire after some time).
+        let tokens = match client.fetch_session_tokens().await {
+            Ok(t) => t,
+            Err(e) => {
+                last_err = Some(e.to_string());
+                continue;
+            }
+        };
+        let index_map = crate::GeminiIndexMap::default();
+        let fresh_doc = match client
+            .fetch_chat(&tokens, &external_id, Some(&title), &index_map)
+            .await
+        {
+            Ok(d) => d,
+            Err(e) => {
+                last_err = Some(e.to_string());
+                continue;
+            }
+        };
+        let fresh_url = fresh_doc.nodes.get(node_id).and_then(|node| {
+            let vids = node.metadata.get("generated_videos").and_then(|x| x.as_array());
+            let from_meta = vids.and_then(|list| {
+                let item = if let Some(aid) = attachment_id {
+                    list.iter().find(|v| v.get("attachment_id").and_then(|x| x.as_str()) == Some(aid))
+                } else {
+                    list.first()
+                };
+                item.and_then(|v| v.get("download_url")).and_then(|x| x.as_str())
+            });
+            let from_att = node.attachments.iter().find(|a| {
+                if let Some(aid) = attachment_id
+                    && a.id == aid
+                {
+                    return true;
+                }
+                let lm = a.mime_type.to_ascii_lowercase();
+                let ln = a.filename.to_ascii_lowercase();
+                lm.starts_with("video/") || ln.ends_with(".mp4") || ln.ends_with(".webm")
+            }).map(|a| a.relative_path.as_str());
+            from_meta
+                .or(from_att)
+                .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                .map(ToString::to_string)
+        });
+        if let Some(raw_url) = fresh_url {
+            let fetch_url = fife_video_url_with_param(&raw_url, "dv")
+                .unwrap_or_else(|| raw_url.clone());
+            match client.download_attachment(&fetch_url).await {
+                Ok((bytes, mime)) if is_video_bytes_or_mime(&mime, &bytes) => {
+                    video_result = Some((bytes, mime, raw_url));
+                    break;
+                }
+                Ok((_, mime)) => {
+                    last_err = Some(format!("Gemini вернул {mime} вместо видео (возможно, Google отдаёт только постер по этому URL)"));
+                }
+                Err(e) => {
+                    last_err = Some(e.to_string());
+                }
+            }
+        }
+    }
+
+    let Some((bytes, mime, used_url)) = video_result else {
+        let reason = last_err.unwrap_or_else(|| "Google не вернул видеопоток".to_string());
+        return Err(CoreError::Sync(reason));
+    };
+
+    let (sha, resolved_mime, size_bytes, rel_path) =
+        persist_attachment_bytes(store, &used_url, &bytes, mime)?;
+
+    let node = doc
+        .nodes
+        .get_mut(node_id)
+        .ok_or_else(|| CoreError::Sync("Сообщение не найдено в чате".to_string()))?;
+
+    let target_att = if let Some(aid) = attachment_id {
+        node.attachments.iter_mut().find(|a| a.id == aid)
+    } else {
+        node.attachments.iter_mut().find(|a| {
+            let ln = a.filename.to_ascii_lowercase();
+            ln.ends_with(".mp4") || ln.ends_with(".webm")
+        })
+    };
+
+    if let Some(att) = target_att {
+        reconcile_downloaded_filename(att, &used_url, &rel_path, &resolved_mime);
+        att.sha256 = sha;
+        att.mime_type = resolved_mime;
+        att.size_bytes = size_bytes;
+        att.relative_path = rel_path;
+    } else {
+        let new_id = attachment_id
+            .map(ToString::to_string)
+            .unwrap_or_else(|| format!("vid_{}", node.attachments.len()));
+        node.attachments.push(AttachmentRef {
+            id: new_id,
+            sha256: sha,
+            filename: "video.mp4".to_string(),
+            mime_type: resolved_mime,
+            size_bytes,
+            relative_path: rel_path,
+        });
+    }
+
+    if let Some(obj) = node.metadata.as_object_mut() {
+        obj.remove("video_fetch_attempted");
+    }
+    doc.refresh_content_hash()?;
+    store.write_chat(&doc)?;
+    Ok(doc)
+}
+
 fn is_fife_media_host(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
@@ -876,13 +1085,13 @@ pub fn fife_video_candidate_urls(url: &str) -> Vec<String> {
         return Vec::new();
     };
     let is_video_param = params.split('-').any(|tok| {
-        matches!(tok, "dv" | "mm" | "m18" | "m22" | "m37")
+        matches!(tok, "dv" | "mm" | "m18" | "m22" | "m37") || tok.starts_with("mm,")
     });
     if !is_video_param {
         return Vec::new();
     }
     let mut out = vec![url.to_string()];
-    for p in ["dv", "m37", "m22", "m18"] {
+    for p in ["dv", "m37", "m22", "m18", "mm,22", "mm,18"] {
         if let Some(cand) = fife_video_url_with_param(url, p)
             && !out.contains(&cand)
         {
@@ -907,6 +1116,7 @@ pub fn is_video_bytes_or_mime(mime: &str, bytes: &[u8]) -> bool {
 fn is_google_media_itag_params(params: &str) -> bool {
     params.split('-').any(|tok| {
         matches!(tok, "dv" | "mm")
+            || tok.starts_with("mm,")
             || tok
                 .strip_prefix('m')
                 .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))

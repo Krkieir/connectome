@@ -61,6 +61,7 @@ pub use sync::{
     load_perplexity_session_file, load_provider_accounts, list_provider_accounts,
     next_new_account_id_and_label, next_provider_account_id_and_label, parse_deepseek_user_token,
     parse_list_accounts_email,
+    refetch_gemini_video_for_chat,
     remove_chatgpt_session_file, remove_deepseek_session_file, remove_perplexity_session_file,
     remove_provider_account, rename_provider_account,
     sanitize_device_id, save_auto_sync_config, save_chatgpt_session_file,
