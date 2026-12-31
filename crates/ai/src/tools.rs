@@ -4,7 +4,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use connectome_core::{
     ArchiveStore, CURRENT_ANNOTATION_SCHEMA, ChatAnnotation, ChatDocument, MarkdownExportOptions,
-    ManualEdge, export_chat_to_markdown,
+    ManualEdge, MessageNode, Role, collect_branch_nodes, export_chat_to_markdown,
 };
 use connectome_index::{
     CURRENT_PASSPORT_VERSION, ChatPassport, GraphConfig, IndexDb, ProjectLinkRole,
@@ -13,7 +13,7 @@ use connectome_index::{
     export_project_to_archive, get_chat_project_context, get_graph, get_project,
     get_related_chats, list_all_chat_passports, list_chats_needing_passport, list_inbox_chats,
     list_project_chats, list_projects, load_active_messages_for_ai, mark_chat_one_off,
-    merge_projects, now_unix_secs, pin_chat_to_project, rebuild_graph_edges,
+    merge_projects, normalize_yo, now_unix_secs, pin_chat_to_project, rebuild_graph_edges,
     remove_project_from_archive, search_archive, sync_from_archive, update_project,
     upsert_chat_passport,
 };
@@ -89,14 +89,15 @@ pub fn shared_tool_definitions(allow_write: bool) -> Value {
                     "project_id": { "type": "string", "description": "Optional project_id filter" },
                     "date_from": { "type": "string", "description": "Optional ISO date lower bound (YYYY-MM-DD)" },
                     "date_to": { "type": "string", "description": "Optional ISO date upper bound (YYYY-MM-DD)" },
-                    "limit": { "type": "integer", "default": 20 }
+                    "limit": { "type": "integer", "default": 20 },
+                    "compact": { "type": "boolean", "default": false, "description": "When true, return compact one-line hit summaries instead of full hit objects." }
                 },
                 "required": ["query"]
             }
         }),
         json!({
             "name": "read_chat",
-            "description": "Read a chat dialogue in Markdown with optional pagination, thinking blocks, and max_chars.",
+            "description": "Read a chat dialogue in Markdown with optional atomic message range (from/to/tail), pagination (offset/limit), thinking blocks, and max_chars.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -104,9 +105,42 @@ pub fn shared_tool_definitions(allow_write: bool) -> Value {
                     "include_thinking": { "type": "boolean", "default": false },
                     "max_chars": { "type": "integer", "default": 16000 },
                     "offset": { "type": "integer", "default": 0 },
-                    "limit": { "type": "integer", "default": 80 }
+                    "limit": { "type": "integer", "default": 80 },
+                    "from": { "type": "integer", "description": "Inclusive 0-based message index on the active branch" },
+                    "to": { "type": "integer", "description": "Inclusive 0-based message index on the active branch" },
+                    "tail": { "type": "integer", "description": "Read the last N messages on the active branch (keeps newest message if max_chars is hit)" }
                 },
                 "required": ["chat_id"]
+            }
+        }),
+        json!({
+            "name": "sketch_chat",
+            "description": "Return a lightweight structural outline of a chat (index, role, timestamp, size, flags, one-line preview per message) without LLM calls.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat_id": { "type": "string" },
+                    "from": { "type": "integer", "default": 0, "description": "Inclusive 0-based starting message index" },
+                    "limit": { "type": "integer", "default": 200, "description": "Max entries to return (1..=500)" },
+                    "preview_chars": { "type": "integer", "default": 100, "description": "Max preview length per message (30..=300)" }
+                },
+                "required": ["chat_id"]
+            }
+        }),
+        json!({
+            "name": "scan_chat",
+            "description": "Search for an exact literal substring inside a single chat (case-insensitive and yo->e normalized by default) and return matching message indices and snippets.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat_id": { "type": "string" },
+                    "query": { "type": "string", "description": "Literal text, error code, URL, or identifier to locate" },
+                    "case_sensitive": { "type": "boolean", "default": false },
+                    "include_thinking": { "type": "boolean", "default": false },
+                    "context_chars": { "type": "integer", "default": 120, "description": "Characters of surrounding context per snippet (20..=400)" },
+                    "limit": { "type": "integer", "default": 25, "description": "Max matching entries to return (1..=100)" }
+                },
+                "required": ["chat_id", "query"]
             }
         }),
         json!({
@@ -453,6 +487,167 @@ fn save_and_sync_annotation(
     Ok(())
 }
 
+fn single_line_preview(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_ws = true;
+    let mut count = 0usize;
+    let mut truncated = false;
+    for ch in raw.chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                if count >= max_chars {
+                    truncated = true;
+                    break;
+                }
+                out.push(' ');
+                count += 1;
+                prev_ws = true;
+            }
+        } else {
+            if count >= max_chars {
+                truncated = true;
+                break;
+            }
+            out.push(ch);
+            count += 1;
+            prev_ws = false;
+        }
+    }
+    let trimmed = out.trim_end();
+    if truncated {
+        format!("{trimmed}…")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn role_as_str(role: Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::System => "system",
+        Role::Tool => "tool",
+    }
+}
+
+fn format_branch_message(idx: usize, node: &MessageNode, include_thinking: bool) -> String {
+    let role = role_as_str(node.role).to_uppercase();
+    let ts_part = node
+        .timestamp
+        .map(|t| format!(" ({})", t.to_rfc3339()))
+        .unwrap_or_default();
+    let mut out = format!("### [{idx}] {role}{ts_part}\n\n");
+    if include_thinking
+        && let Some(thinking) = node.thinking.as_deref().map(str::trim)
+        && !thinking.is_empty()
+    {
+        out.push_str("<details>\n<summary>Thinking</summary>\n\n");
+        out.push_str(thinking);
+        out.push_str("\n\n</details>\n\n");
+    }
+    out.push_str(&node.content_md);
+    if !node.attachments.is_empty() || !node.widgets.is_empty() {
+        let mut meta = Vec::new();
+        if !node.attachments.is_empty() {
+            meta.push(format!("attachments: {}", node.attachments.len()));
+        }
+        if !node.widgets.is_empty() {
+            meta.push(format!("widgets: {}", node.widgets.len()));
+        }
+        out.push_str(&format!("\n\n_[{}]_", meta.join(", ")));
+    }
+    out.push_str("\n\n");
+    out
+}
+
+fn find_literal_match_snippet(
+    text: &str,
+    query: &str,
+    case_sensitive: bool,
+    context_chars: usize,
+) -> Option<(usize, String)> {
+    let orig_chars: Vec<char> = text.chars().collect();
+    if orig_chars.is_empty() {
+        return None;
+    }
+
+    let (hay_chars, needle_chars): (Vec<char>, Vec<char>) = if case_sensitive {
+        (orig_chars.clone(), query.chars().collect())
+    } else {
+        // Normalize char-by-char so indices stay 1:1 with `orig_chars` when possible;
+        // fall back to normalized string slicing if case-folding changes char count.
+        let needle_norm = normalize_yo(query).to_lowercase();
+        let hay_norm = normalize_yo(text).to_lowercase();
+        let needle_c: Vec<char> = needle_norm.chars().collect();
+        let hay_c: Vec<char> = hay_norm.chars().collect();
+        if hay_c.len() == orig_chars.len() {
+            (hay_c, needle_c)
+        } else {
+            let mut occurrences = 0usize;
+            let mut first_pos: Option<usize> = None;
+            let mut search_from = 0usize;
+            while let Some(rel) = hay_norm[search_from..].find(&needle_norm) {
+                let abs = search_from + rel;
+                if first_pos.is_none() {
+                    first_pos = Some(abs);
+                }
+                occurrences += 1;
+                search_from = abs + needle_norm.len().max(1);
+            }
+            let pos = first_pos?;
+            let match_char_start = hay_norm[..pos].chars().count();
+            let match_char_end = match_char_start + needle_c.len();
+            let win_start = match_char_start.saturating_sub(context_chars);
+            let win_end = (match_char_end + context_chars).min(hay_c.len());
+            let mut snippet = String::new();
+            if win_start > 0 {
+                snippet.push('…');
+            }
+            let mid: String = hay_c[win_start..win_end].iter().collect();
+            snippet.push_str(&single_line_preview(&mid, context_chars * 2 + needle_c.len() + 16));
+            if win_end < hay_c.len() {
+                snippet.push('…');
+            }
+            return Some((occurrences, snippet));
+        }
+    };
+
+    let n_len = needle_chars.len();
+    if n_len == 0 || hay_chars.len() < n_len {
+        return None;
+    }
+
+    let mut occurrences = 0usize;
+    let mut first_idx: Option<usize> = None;
+    let mut i = 0usize;
+    while i + n_len <= hay_chars.len() {
+        if hay_chars[i..i + n_len] == needle_chars[..] {
+            if first_idx.is_none() {
+                first_idx = Some(i);
+            }
+            occurrences += 1;
+            i += n_len;
+        } else {
+            i += 1;
+        }
+    }
+
+    let match_start = first_idx?;
+    let match_end = match_start + n_len;
+    let win_start = match_start.saturating_sub(context_chars);
+    let win_end = (match_end + context_chars).min(orig_chars.len());
+    let mut snippet = String::new();
+    if win_start > 0 {
+        snippet.push('…');
+    }
+    let mid: String = orig_chars[win_start..win_end].iter().collect();
+    snippet.push_str(&single_line_preview(&mid, context_chars * 2 + n_len + 16));
+    if win_end < orig_chars.len() {
+        snippet.push('…');
+    }
+    Some((occurrences, snippet))
+}
+
 /// Shared executor used by both built-in `agent_turn` and `connectome-mcp` (stdio + Streamable HTTP).
 pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Value, String> {
     match name {
@@ -462,6 +657,7 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 return Err("Missing 'query' parameter".to_string());
             }
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20).clamp(1, 200) as usize;
+            let compact = args.get("compact").and_then(Value::as_bool).unwrap_or(false);
             let provider = args.get("provider").and_then(Value::as_str).map(ToString::to_string);
             let account_id = args.get("account_id").and_then(Value::as_str).map(ToString::to_string);
             let date_from = args.get("date_from").and_then(Value::as_str).map(ToString::to_string);
@@ -495,7 +691,37 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 },
             )
             .map_err(|e| e.to_string())?;
-            serde_json::to_value(hits).map_err(|e| e.to_string())
+            if compact {
+                let lines: Vec<String> = hits
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, h)| {
+                        let date = h.updated_at.get(..10).unwrap_or(&h.updated_at);
+                        let raw_title = h.custom_title.as_deref().unwrap_or(&h.title);
+                        let title = single_line_preview(raw_title, 60);
+                        let snippet = single_line_preview(&h.snippet, 100);
+                        format!(
+                            "{}. [{:.2}] {} | {} | {} | {} — {} -> read_chat/scan_chat",
+                            idx + 1,
+                            h.score,
+                            h.chat_id,
+                            date,
+                            h.provider,
+                            title,
+                            snippet
+                        )
+                    })
+                    .collect();
+                let text = lines.join("\n");
+                Ok(json!({
+                    "compact": true,
+                    "total": lines.len(),
+                    "lines": lines,
+                    "text": text,
+                }))
+            } else {
+                serde_json::to_value(hits).map_err(|e| e.to_string())
+            }
         }
         "read_chat" => {
             let chat_id = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
@@ -507,6 +733,9 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
             let max_chars = args.get("max_chars").and_then(Value::as_u64).unwrap_or(16000).clamp(500, 200_000) as usize;
             let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(80).clamp(1, 500) as usize;
+            let from_arg = args.get("from").and_then(Value::as_u64).map(|v| v as usize);
+            let to_arg = args.get("to").and_then(Value::as_u64).map(|v| v as usize);
+            let tail_arg = args.get("tail").and_then(Value::as_u64).map(|v| v.clamp(1, 500) as usize);
 
             let doc: ChatDocument = ctx
                 .store
@@ -514,26 +743,97 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Chat not found: {chat_id}"))?;
             let ann = ctx.store.read_annotation(chat_id).map_err(|e| e.to_string())?;
+            let branch = collect_branch_nodes(&doc, None);
+            let total_messages = branch.len();
 
-            if offset > 0 || args.get("limit").is_some() {
-                let rows = load_active_messages_for_ai(&ctx.db, chat_id).map_err(|e| e.to_string())?;
-                let total_messages = rows.len();
-                let mut md = format!("# {}\n\n", ann.as_ref().and_then(|a| a.custom_title.as_deref()).unwrap_or(&doc.title));
-                for r in rows.into_iter().skip(offset).take(limit) {
-                    md.push_str(&format!("### {}\n\n{}\n\n", r.role.to_uppercase(), r.content_md));
-                    if md.chars().count() >= max_chars {
-                        break;
+            let use_slice = tail_arg.is_some()
+                || from_arg.is_some()
+                || to_arg.is_some()
+                || offset > 0
+                || args.get("limit").is_some();
+
+            if use_slice {
+                let display_title = ann
+                    .as_ref()
+                    .and_then(|a| a.custom_title.as_deref())
+                    .unwrap_or(&doc.title);
+                let header = format!("# {display_title}\n\n");
+                let budget = max_chars.saturating_sub(header.chars().count()).max(1);
+                let mut truncated = false;
+                let mut rendered_chunks: Vec<(usize, String)> = Vec::new();
+                let mut used_chars = 0usize;
+
+                if let Some(tail_n) = tail_arg {
+                    let start_bound = total_messages.saturating_sub(tail_n);
+                    for idx in (start_bound..total_messages).rev() {
+                        let chunk = format_branch_message(idx, branch[idx], include_thinking);
+                        let chunk_len = chunk.chars().count();
+                        if !rendered_chunks.is_empty() && used_chars + chunk_len > budget {
+                            truncated = true;
+                            break;
+                        }
+                        if chunk_len > budget {
+                            let clipped: String = chunk.chars().take(budget).collect();
+                            rendered_chunks.push((idx, clipped));
+                            truncated = true;
+                            break;
+                        }
+                        rendered_chunks.push((idx, chunk));
+                        used_chars += chunk_len;
+                    }
+                    rendered_chunks.reverse();
+                } else {
+                    let start = from_arg.unwrap_or(offset).min(total_messages);
+                    let end = to_arg
+                        .map(|t| t.saturating_add(1))
+                        .unwrap_or_else(|| start.saturating_add(limit))
+                        .min(total_messages)
+                        .max(start);
+                    for idx in start..end {
+                        let chunk = format_branch_message(idx, branch[idx], include_thinking);
+                        let chunk_len = chunk.chars().count();
+                        if !rendered_chunks.is_empty() && used_chars + chunk_len > budget {
+                            truncated = true;
+                            break;
+                        }
+                        if chunk_len > budget {
+                            let clipped: String = chunk.chars().take(budget).collect();
+                            rendered_chunks.push((idx, clipped));
+                            truncated = true;
+                            break;
+                        }
+                        rendered_chunks.push((idx, chunk));
+                        used_chars += chunk_len;
                     }
                 }
-                let truncated = md.chars().count() > max_chars;
-                let text: String = md.chars().take(max_chars).collect();
+
+                let actual_from = rendered_chunks.first().map(|(i, _)| *i);
+                let actual_to = rendered_chunks.last().map(|(i, _)| *i);
+                let returned = rendered_chunks.len();
+                let mut md = header;
+                for (_, chunk) in rendered_chunks {
+                    md.push_str(&chunk);
+                }
+                let has_more_before = actual_from.is_some_and(|f| f > 0);
+                let has_more_after = actual_to.is_some_and(|t| t + 1 < total_messages);
+                let next_from = if has_more_after {
+                    actual_to.map(|t| t + 1)
+                } else {
+                    None
+                };
                 Ok(json!({
                     "chat_id": chat_id,
                     "title": doc.title,
                     "total_messages": total_messages,
-                    "offset": offset,
+                    "offset": actual_from.unwrap_or(0),
+                    "from": actual_from,
+                    "to": actual_to,
+                    "returned": returned,
                     "truncated": truncated,
-                    "markdown": text,
+                    "has_more_before": has_more_before,
+                    "has_more_after": has_more_after,
+                    "next_from": next_from,
+                    "markdown": md,
                 }))
             } else {
                 let full_md = export_chat_to_markdown(
@@ -553,10 +853,157 @@ pub fn execute_shared_tool(ctx: &ToolContext, name: &str, args: &Value) -> Resul
                 Ok(json!({
                     "chat_id": chat_id,
                     "title": doc.title,
+                    "total_messages": total_messages,
                     "truncated": truncated,
                     "markdown": markdown,
                 }))
             }
+        }
+        "sketch_chat" => {
+            let chat_id = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
+            if chat_id.is_empty() {
+                return Err("Missing 'chat_id' parameter".to_string());
+            }
+            ensure_chat_in_scope(ctx, chat_id)?;
+            let from = args.get("from").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(200).clamp(1, 500) as usize;
+            let preview_chars = args.get("preview_chars").and_then(Value::as_u64).unwrap_or(100).clamp(30, 300) as usize;
+
+            let doc: ChatDocument = ctx
+                .store
+                .read_chat(chat_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Chat not found: {chat_id}"))?;
+            let branch = collect_branch_nodes(&doc, None);
+            let total_messages = branch.len();
+            let start = from.min(total_messages);
+            let end = start.saturating_add(limit).min(total_messages);
+
+            let mut entries = Vec::with_capacity(end.saturating_sub(start));
+            let mut lines = Vec::with_capacity(end.saturating_sub(start));
+            for (idx, node) in branch.iter().enumerate().take(end).skip(start) {
+                let chars = node.content_md.chars().count();
+                let has_thinking = node.thinking.as_deref().is_some_and(|t| !t.trim().is_empty());
+                let preview = single_line_preview(&node.content_md, preview_chars);
+                let ts_short = node
+                    .timestamp
+                    .map(|t| t.format("%Y-%m-%d").to_string())
+                    .unwrap_or_else(|| "-".to_string());
+                let mut flags = Vec::new();
+                if has_thinking {
+                    flags.push("think".to_string());
+                }
+                if !node.attachments.is_empty() {
+                    flags.push(format!("att:{}", node.attachments.len()));
+                }
+                if !node.widgets.is_empty() {
+                    flags.push(format!("wid:{}", node.widgets.len()));
+                }
+                let flag_str = if flags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", flags.join(","))
+                };
+                lines.push(format!(
+                    "[{idx}] {} {ts_short} ({chars}ch){flag_str}: {preview}",
+                    role_as_str(node.role).to_uppercase(),
+                ));
+                entries.push(json!({
+                    "index": idx,
+                    "node_id": node.id,
+                    "role": role_as_str(node.role),
+                    "timestamp": node.timestamp.map(|t| t.to_rfc3339()),
+                    "chars": chars,
+                    "has_thinking": has_thinking,
+                    "attachments": node.attachments.len(),
+                    "widgets": node.widgets.len(),
+                    "preview": preview,
+                }));
+            }
+
+            Ok(json!({
+                "chat_id": chat_id,
+                "title": doc.title,
+                "total_messages": total_messages,
+                "from": start,
+                "returned": entries.len(),
+                "has_more": end < total_messages,
+                "entries": entries,
+                "text": lines.join("\n"),
+            }))
+        }
+        "scan_chat" => {
+            let chat_id = args.get("chat_id").and_then(Value::as_str).unwrap_or("").trim();
+            if chat_id.is_empty() {
+                return Err("Missing 'chat_id' parameter".to_string());
+            }
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            if query.is_empty() {
+                return Err("Missing 'query' parameter".to_string());
+            }
+            ensure_chat_in_scope(ctx, chat_id)?;
+            let case_sensitive = args.get("case_sensitive").and_then(Value::as_bool).unwrap_or(false);
+            let include_thinking = args.get("include_thinking").and_then(Value::as_bool).unwrap_or(false);
+            let context_chars = args.get("context_chars").and_then(Value::as_u64).unwrap_or(120).clamp(20, 400) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(25).clamp(1, 100) as usize;
+
+            let doc: ChatDocument = ctx
+                .store
+                .read_chat(chat_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Chat not found: {chat_id}"))?;
+            let branch = collect_branch_nodes(&doc, None);
+            let total_messages = branch.len();
+            let mut matches = Vec::new();
+            let mut total_occurrences = 0usize;
+
+            for (idx, node) in branch.iter().enumerate() {
+                if let Some((occ, snippet)) =
+                    find_literal_match_snippet(&node.content_md, query, case_sensitive, context_chars)
+                {
+                    total_occurrences += occ;
+                    if matches.len() < limit {
+                        matches.push(json!({
+                            "index": idx,
+                            "node_id": node.id,
+                            "role": role_as_str(node.role),
+                            "timestamp": node.timestamp.map(|t| t.to_rfc3339()),
+                            "field": "content",
+                            "occurrences": occ,
+                            "snippet": snippet,
+                        }));
+                    }
+                }
+                if include_thinking
+                    && let Some(thinking) = node.thinking.as_deref()
+                    && !thinking.is_empty()
+                    && let Some((occ, snippet)) =
+                        find_literal_match_snippet(thinking, query, case_sensitive, context_chars)
+                {
+                    total_occurrences += occ;
+                    if matches.len() < limit {
+                        matches.push(json!({
+                            "index": idx,
+                            "node_id": node.id,
+                            "role": role_as_str(node.role),
+                            "timestamp": node.timestamp.map(|t| t.to_rfc3339()),
+                            "field": "thinking",
+                            "occurrences": occ,
+                            "snippet": snippet,
+                        }));
+                    }
+                }
+            }
+
+            Ok(json!({
+                "chat_id": chat_id,
+                "title": doc.title,
+                "query": query,
+                "total_messages": total_messages,
+                "match_count": matches.len(),
+                "total_occurrences": total_occurrences,
+                "matches": matches,
+            }))
         }
         "list_tags" => {
             if let Some(allowed) = scoped_project_chat_ids(ctx)? {

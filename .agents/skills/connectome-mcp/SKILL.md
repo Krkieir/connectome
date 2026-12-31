@@ -15,8 +15,10 @@ Connectome archive via the `connectome` MCP server.
 ## Available MCP Tools
 
 ### Read-Only Tools
-- `search_chats(query, limit?)`: Full-text FTS5 search across chat titles, notes, and messages.
-- `read_chat(chat_id)`: Export a full chat dialogue to Markdown.
+- `search_chats(query, limit?, compact?)`: Full-text FTS5 search across chat titles, notes, and messages (`compact: true` returns one-line summaries).
+- `read_chat(chat_id, from?, to?, tail?, offset?, limit?, include_thinking?, max_chars?)`: Read a chat dialogue in Markdown with atomic message range selection (`from`/`to`/`tail`) so long chats never lose their latest messages to truncation.
+- `sketch_chat(chat_id, from?, limit?, preview_chars?)`: Return a lightweight structural outline (index, role, timestamp, size, flags, preview) of a chat without LLM calls.
+- `scan_chat(chat_id, query, case_sensitive?, include_thinking?, context_chars?, limit?)`: Exact literal substring search inside a single chat (`ё -> е` normalized by default).
 - `list_tags()`: List all user tags with usage counts.
 - `get_related_chats(chat_id)`: Get related chats from the knowledge graph.
 - `list_projects()`: List all projects (`id`, `name`, `summary`, `status`, `anchors`, `domains`, `chat_count`).
