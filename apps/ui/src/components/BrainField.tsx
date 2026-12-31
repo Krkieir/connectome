@@ -389,12 +389,18 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     bass: 0,
     mid: 0,
     high: 0,
+    prevHigh: 0,
     level: 0,
     beat: 0,
-    wavePos: 0,
-    waveAmp: 0,
+    midPhase: 0,
+    wave1Pos: 0,
+    wave1Amp: 0,
+    wave2Pos: 0,
+    wave2Amp: 0,
+    nextWaveSlot: 0,
     lastFrameAt: 0,
     lastBurstAt: 0,
+    lastSparkAt: 0,
     pendingBurst: 0,
   });
 
@@ -631,14 +637,23 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         z = from[base + 2] + (z - from[base + 2]) * k;
       }
       const audio = audioStateRef.current;
-      if (!reduced && audio.waveAmp > 0.001) {
+      if (!reduced && (audio.wave1Amp > 0.001 || audio.wave2Amp > 0.001 || audio.bass > 0.005 || audio.mid > 0.005)) {
         const dist = Math.hypot(x, y, z);
-        const diff = dist - audio.wavePos;
-        const hit = audio.waveAmp * Math.exp(-diff * diff * 26);
-        const push = 1 + hit * 0.14;
-        x *= push;
-        y *= push;
-        z *= push;
+        let waveHit = 0;
+        if (audio.wave1Amp > 0.001) {
+          const d1 = dist - audio.wave1Pos;
+          waveHit += audio.wave1Amp * Math.exp(-d1 * d1 * 28);
+        }
+        if (audio.wave2Amp > 0.001) {
+          const d2 = dist - audio.wave2Pos;
+          waveHit += audio.wave2Amp * Math.exp(-d2 * d2 * 28);
+        }
+        waveHit = Math.min(1.2, waveHit);
+        const zWave = Math.sin(z * 3.8 - audio.midPhase);
+        const push = 1 + waveHit * 0.16;
+        x = x * (1 + audio.bass * 0.065) * push;
+        y = y * (1 + audio.bass * 0.045) * push + zWave * audio.mid * 0.055;
+        z = z * (1 + audio.bass * 0.03) * push;
       }
       const rx = x * cosY + z * sinY;
       const rz = z * cosY - x * sinY;
@@ -750,12 +765,13 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     const drawWebGL = (now: number) => {
       if (!webgl || width <= 0 || height <= 0) return;
       const audio = audioStateRef.current;
+      // Gentle, weighty thump on beats; bass breathing and mid tide happen inside the 3D shader.
       const pulseScale = reduced
         ? 1
-        : Math.min(1.18, 1 + audio.bass * 0.09 + audio.beat * 0.06 + audio.level * 0.025);
+        : Math.min(1.12, 1 + audio.beat * 0.075 + audio.bass * 0.045);
       const pulseBoost = reduced
         ? 0
-        : Math.min(1, audio.beat * 0.72 + audio.bass * 0.45 + audio.level * 0.22);
+        : Math.min(1, audio.beat * 0.7 + audio.mid * 0.45 + audio.high * 0.25);
       const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
@@ -848,8 +864,14 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         isDark,
         showPulses: !reduced,
         pulseBoost,
-        wavePos: reduced ? 0 : audio.wavePos,
-        waveAmp: reduced ? 0 : audio.waveAmp,
+        bass: reduced ? 0 : audio.bass,
+        mid: reduced ? 0 : audio.mid,
+        high: reduced ? 0 : audio.high,
+        midPhase: reduced ? 0 : audio.midPhase,
+        wave1Pos: reduced ? 0 : audio.wave1Pos,
+        wave1Amp: reduced ? 0 : audio.wave1Amp,
+        wave2Pos: reduced ? 0 : audio.wave2Pos,
+        wave2Amp: reduced ? 0 : audio.wave2Amp,
         pulseLineVerts,
         pulseLineCount: lineVerts,
         pulseHeadVerts,
@@ -862,10 +884,10 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       const audio = audioStateRef.current;
       const pulseScale = reduced
         ? 1
-        : Math.min(1.18, 1 + audio.bass * 0.09 + audio.beat * 0.06 + audio.level * 0.025);
+        : Math.min(1.12, 1 + audio.beat * 0.075 + audio.bass * 0.045);
       const pulseBoost = reduced
         ? 0
-        : Math.min(1, audio.beat * 0.72 + audio.bass * 0.45 + audio.level * 0.22);
+        : Math.min(1, audio.beat * 0.7 + audio.mid * 0.45 + audio.high * 0.25);
       const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
@@ -1127,40 +1149,75 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         const next = cur + (dst - cur) * k;
         return next < 0.003 ? 0 : next;
       };
-      audio.bass = smoothEnv(audio.bass, tBass, 42, 9.5);
-      audio.mid = smoothEnv(audio.mid, tMid, 30, 9);
-      audio.high = smoothEnv(audio.high, tHigh, 34, 11);
-      audio.level = smoothEnv(audio.level, tLevel, 30, 8);
-      audio.beat = smoothEnv(audio.beat, tBeat, 55, 10.5);
+      audio.bass = smoothEnv(audio.bass, tBass, 24, 6.2);
+      audio.mid = smoothEnv(audio.mid, tMid, 20, 6.8);
+      audio.high = smoothEnv(audio.high, tHigh, 48, 14);
+      audio.level = smoothEnv(audio.level, tLevel, 24, 7);
+      audio.beat = smoothEnv(audio.beat, tBeat, 55, 10);
+
+      // Advance the front-to-back cortical tide faster when vocals/mids swell.
+      audio.midPhase += dt * (1.8 + audio.mid * 5.8 + audio.high * 2.4);
 
       if (audio.pendingBurst > 0 && live.current.musicPulse && chatCount > 0) {
         const strength = audio.pendingBurst;
         audio.pendingBurst = 0;
-        // Launch a crisp radial shockwave from the center to the cortex on each kick.
-        audio.wavePos = 0.0;
-        audio.waveAmp = Math.min(1, 0.55 + strength * 0.45);
-        const burstCount = Math.min(chatCount, Math.max(6, Math.round(6 + strength * 12)));
+        // Dual-ring radial shockwave: rapid kicks overlap smoothly instead of resetting mid-flight.
+        const amp = Math.min(1, 0.58 + strength * 0.42);
+        if (audio.nextWaveSlot === 0) {
+          audio.wave1Pos = 0.0;
+          audio.wave1Amp = amp;
+        } else {
+          audio.wave2Pos = 0.0;
+          audio.wave2Amp = amp;
+        }
+        audio.nextWaveSlot = 1 - audio.nextWaveSlot;
+        const burstCount = Math.min(chatCount, Math.max(5, Math.round(5 + strength * 10)));
         for (let k = 0; k < burstCount; k++) {
           const ni = chatNodeIdx[Math.floor(rng() * chatCount)];
-          const nextFlare = Math.min(0.95, 0.55 + strength * 0.4);
+          const nextFlare = Math.min(0.95, 0.5 + strength * 0.45);
           if (nextFlare > flare[ni]) flare[ni] = nextFlare;
         }
       }
-      if (audio.waveAmp > 0.001) {
-        audio.wavePos += dt * 3.4;
-        audio.waveAmp *= Math.exp(-dt * 4.2);
-        if (audio.wavePos > 1.75 || audio.waveAmp < 0.015) {
-          audio.waveAmp = 0;
-        }
+      if (audio.wave1Amp > 0.001) {
+        audio.wave1Pos += dt * 3.1;
+        audio.wave1Amp *= Math.exp(-dt * 3.5);
+        if (audio.wave1Pos > 1.8 || audio.wave1Amp < 0.015) audio.wave1Amp = 0;
+      }
+      if (audio.wave2Amp > 0.001) {
+        audio.wave2Pos += dt * 3.1;
+        audio.wave2Amp *= Math.exp(-dt * 3.5);
+        if (audio.wave2Pos > 1.8 || audio.wave2Amp < 0.015) audio.wave2Amp = 0;
       }
 
+      // Hi-hat / high-frequency spikes ignite quick crystalline sparkles across random nodes.
+      const highJump = audio.high - audio.prevHigh;
+      const nowMs = performance.now();
+      if (
+        live.current.musicPulse &&
+        chatCount > 0 &&
+        audio.high > 0.38 &&
+        highJump > 0.08 &&
+        nowMs - audio.lastSparkAt > 75
+      ) {
+        audio.lastSparkAt = nowMs;
+        const sparks = Math.min(chatCount, Math.max(3, Math.round(3 + audio.high * 7)));
+        for (let k = 0; k < sparks; k++) {
+          const ni = chatNodeIdx[Math.floor(rng() * chatCount)];
+          if (0.78 > flare[ni]) flare[ni] = 0.78;
+        }
+      }
+      audio.prevHigh = audio.high;
+
       if (!drag && !scrubbing) {
-        const cruise = pointer && hovered >= 0 ? 0 : 0.09 + audio.level * 0.1 + audio.beat * 0.24;
+        const cruise = pointer && hovered >= 0 ? 0 : 0.08 + audio.level * 0.11 + audio.beat * 0.16;
         yawRef.current += (cruise + spin) * dt;
         spin *= Math.exp(-dt * 2.4);
-        pitchRef.current += (0.16 - pitchRef.current) * Math.min(1, dt * 0.8);
+        // Subtle pitch nod driven by heavy bass vs. idle horizon.
+        const targetPitch = 0.16 + audio.bass * 0.065;
+        pitchRef.current += (targetPitch - pitchRef.current) * Math.min(1, dt * 1.8);
       }
-      const rate = (live.current.isSyncing ? 4 : 1) * (1 + audio.level * 2.2 + audio.beat * 3.0);
+      // Mids and highs drive neural signal traffic along edges so melodies feel alive.
+      const rate = (live.current.isSyncing ? 4 : 1) * (1 + audio.mid * 3.2 + audio.high * 1.6 + audio.beat * 1.8);
       for (let pi = 0; pi < pulses.length; pi++) {
         const p = pulses[pi];
         p.t += p.speed * rate * dt;

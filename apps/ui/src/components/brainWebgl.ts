@@ -25,8 +25,14 @@ export interface BrainRenderFrame {
   isDark: boolean;
   showPulses: boolean;
   pulseBoost: number;
-  wavePos: number;
-  waveAmp: number;
+  bass: number;
+  mid: number;
+  high: number;
+  midPhase: number;
+  wave1Pos: number;
+  wave1Amp: number;
+  wave2Pos: number;
+  wave2Amp: number;
   pulseLineVerts: Float32Array;
   pulseLineCount: number;
   pulseHeadVerts: Float32Array;
@@ -59,15 +65,65 @@ float introFactor(float delay, float introT, float introDone) {
   return 1.0 - inv2 * inv2;
 }
 
-vec3 applyPulseWave(vec3 p, float wavePos, float waveAmp, out float waveHit) {
-  if (waveAmp <= 0.001) {
-    waveHit = 0.0;
-    return p;
-  }
+struct AudioField {
+  vec3 pos;
+  float waveHit;
+  float midHit;
+  float sparkle;
+};
+
+// Maps each frequency band to a distinct 3D physical motion:
+// - Beats (wave1/wave2): dual expanding radial shockwaves from center to cortex.
+// - Bass: deep slow cortical breathing along lateral/vertical volume.
+// - Mids (vocals/synths): smooth travelling neural tide sweeping front-to-back & lifting gyri.
+// - Highs (hi-hats/cymbals): crisp outer-cortex surface shimmer without bloating nodes.
+AudioField applyAudioField(
+  vec3 p,
+  float delay,
+  float bass,
+  float mid,
+  float high,
+  float midPhase,
+  float wave1Pos,
+  float wave1Amp,
+  float wave2Pos,
+  float wave2Amp
+) {
+  AudioField res;
   float dist = length(p);
-  float diff = dist - wavePos;
-  waveHit = waveAmp * exp(-diff * diff * 26.0);
-  return p * (1.0 + waveHit * 0.14);
+
+  float hit1 = 0.0;
+  if (wave1Amp > 0.001) {
+    float d1 = dist - wave1Pos;
+    hit1 = wave1Amp * exp(-d1 * d1 * 28.0);
+  }
+  float hit2 = 0.0;
+  if (wave2Amp > 0.001) {
+    float d2 = dist - wave2Pos;
+    hit2 = wave2Amp * exp(-d2 * d2 * 28.0);
+  }
+  float waveHit = min(1.2, hit1 + hit2);
+
+  // Flowing front-to-back cortical wave driven by mids (vocals, guitars, synths).
+  float zWave = sin(p.z * 3.8 - midPhase);
+  float midHit = mid * (0.5 + 0.5 * zWave);
+  float tideLift = zWave * mid * 0.055;
+
+  // Deep bass breathing stretches the hemispheres subtly sideways and slightly taller.
+  vec3 breath = vec3(1.0 + bass * 0.065, 1.0 + bass * 0.045, 1.0 + bass * 0.03);
+  vec3 outPos = p * breath * (1.0 + waveHit * 0.16);
+  outPos.y += tideLift;
+
+  // Crisp outer-shell twinkle driven by high frequencies (hi-hats, cymbals).
+  float outerShell = smoothstep(0.55, 0.96, dist);
+  float twinkle = 0.5 + 0.5 * sin(delay * 61.3 + midPhase * 2.8);
+  float sparkle = high * outerShell * twinkle * twinkle;
+
+  res.pos = outPos;
+  res.waveHit = waveHit;
+  res.midHit = midHit;
+  res.sparkle = sparkle;
+  return res;
 }
 
 vec4 projectBrain(vec3 p, float k, vec2 res, vec2 center, float scale, float cosY, float sinY, float cosP, float sinP, out float depth) {
@@ -100,8 +156,14 @@ uniform float uIntroDone;
 uniform float uIsDark;
 uniform float uDim;
 uniform float uPulse;
-uniform float uWavePos;
-uniform float uWaveAmp;
+uniform float uBass;
+uniform float uMid;
+uniform float uHigh;
+uniform float uMidPhase;
+uniform float uWave1Pos;
+uniform float uWave1Amp;
+uniform float uWave2Pos;
+uniform float uWave2Amp;
 
 varying float vAlpha;
 
@@ -110,12 +172,12 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
-  float waveHit;
-  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
+  AudioField af = applyAudioField(p, aDelay, uBass, uMid, uHigh, uMidPhase, uWave1Pos, uWave1Amp, uWave2Pos, uWave2Amp);
   float d;
-  gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
+  gl_Position = projectBrain(af.pos, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
   float baseAlpha = 0.05 + d * mix(0.34, 0.27, uIsDark);
-  vAlpha = min(0.9, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 0.35 + waveHit * 0.85));
+  // Links carry the crisp 3D wave rings + sweeping mid tide without blowing out nodes.
+  vAlpha = min(0.92, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + af.waveHit * 1.15 + af.midHit * 0.62 + af.sparkle * 0.55));
 }
 `;
 
@@ -146,8 +208,14 @@ uniform float uIntroT;
 uniform float uIntroDone;
 uniform float uMaxPointSize;
 uniform float uPulse;
-uniform float uWavePos;
-uniform float uWaveAmp;
+uniform float uBass;
+uniform float uMid;
+uniform float uHigh;
+uniform float uMidPhase;
+uniform float uWave1Pos;
+uniform float uWave1Amp;
+uniform float uWave2Pos;
+uniform float uWave2Amp;
 
 varying float vAlpha;
 varying float vSize;
@@ -157,15 +225,14 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
-  float waveHit;
-  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
+  AudioField af = applyAudioField(p, aDelay, uBass, uMid, uHigh, uMidPhase, uWave1Pos, uWave1Amp, uWave2Pos, uWave2Amp);
   float d;
-  gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
-  float r = (0.6 + d * 0.9) * (1.0 + waveHit * 0.38);
+  gl_Position = projectBrain(af.pos, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
+  float r = (0.6 + d * 0.9) * (1.0 + af.waveHit * 0.32 + af.sparkle * 0.42);
   float sz = min(uMaxPointSize, (r * 2.0 + 1.5) * uDpr);
   gl_PointSize = sz;
   vSize = sz;
-  vAlpha = min(0.95, 0.12 + d * 0.60 + uPulse * 0.08 + waveHit * 0.28);
+  vAlpha = min(0.95, 0.12 + d * 0.58 + af.waveHit * 0.26 + af.midHit * 0.14 + af.sparkle * 0.45);
 }
 `;
 
@@ -208,8 +275,14 @@ uniform float uDim;
 uniform vec3 uActiveColor;
 uniform float uMaxPointSize;
 uniform float uPulse;
-uniform float uWavePos;
-uniform float uWaveAmp;
+uniform float uBass;
+uniform float uMid;
+uniform float uHigh;
+uniform float uMidPhase;
+uniform float uWave1Pos;
+uniform float uWave1Amp;
+uniform float uWave2Pos;
+uniform float uWave2Amp;
 
 varying vec3 vColor;
 varying float vGlowAlpha;
@@ -222,27 +295,28 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
-  float waveHit;
-  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
+  AudioField af = applyAudioField(p, aDelay, uBass, uMid, uHigh, uMidPhase, uWave1Pos, uWave1Amp, uWave2Pos, uWave2Amp);
   float d;
-  gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
+  gl_Position = projectBrain(af.pos, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
 
   float isAct = step(0.5, aActive);
-  // Keep chat nodes crisp and star-like: only the travelling wave and individual flares lift them.
-  float boost = mix(clamp(max(aFlare * 0.85, waveHit * 0.72), 0.0, 1.0), 1.0, isAct);
-  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.34);
-  float glowDiam = r * mix(4.5 + boost * 1.9, 8.2, isAct);
+  // Keep chat nodes crisp and star-like: waves lift brightness & gentle radius without whiteout.
+  float audioLift = max(af.waveHit * 0.65, max(af.midHit * 0.38, af.sparkle * 0.9));
+  float boost = mix(clamp(max(aFlare * 0.82, audioLift), 0.0, 1.0), 1.0, isAct);
+  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.30);
+  float glowDiam = r * mix(4.3 + boost * 1.7, 8.0, isAct);
   float sz = min(uMaxPointSize, max(1.0, glowDiam * uDpr));
   gl_PointSize = sz;
 
   vSize = sz;
   vCoreRatio = clamp((r * 2.0) / max(1.0, glowDiam), 0.02, 0.9);
-  vColor = mix(aColor, uActiveColor, isAct);
+  vec3 tint = mix(aColor, vec3(1.0), af.sparkle * 0.35 * uIsDark);
+  vColor = mix(tint, uActiveColor, isAct);
 
-  float glowScale = mix(0.68, 0.78, uIsDark);
-  float glowBase = mix((0.18 + d * 0.62) * mix(1.0, 0.3, uDim), 1.0, isAct);
-  vGlowAlpha = min(0.95, glowBase * glowScale * (1.0 + uPulse * 0.12 + waveHit * 0.42 + aFlare * 0.25));
-  vCoreAlpha = min(1.0, mix((0.35 + d * 0.65) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + waveHit * 0.18));
+  float glowScale = mix(0.68, 0.74, uIsDark);
+  float glowBase = mix((0.18 + d * 0.60) * mix(1.0, 0.3, uDim), 1.0, isAct);
+  vGlowAlpha = min(0.92, glowBase * glowScale * (1.0 + af.waveHit * 0.36 + af.midHit * 0.22 + af.sparkle * 0.42 + aFlare * 0.22));
+  vCoreAlpha = min(1.0, mix((0.35 + d * 0.65) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + af.waveHit * 0.16 + af.sparkle * 0.25));
 }
 `;
 
@@ -527,8 +601,14 @@ export function createBrainWebGLRenderer(
       uIsDark: gl.getUniformLocation(linkProg, "uIsDark"),
       uDim: gl.getUniformLocation(linkProg, "uDim"),
       uPulse: gl.getUniformLocation(linkProg, "uPulse"),
-      uWavePos: gl.getUniformLocation(linkProg, "uWavePos"),
-      uWaveAmp: gl.getUniformLocation(linkProg, "uWaveAmp"),
+      uBass: gl.getUniformLocation(linkProg, "uBass"),
+      uMid: gl.getUniformLocation(linkProg, "uMid"),
+      uHigh: gl.getUniformLocation(linkProg, "uHigh"),
+      uMidPhase: gl.getUniformLocation(linkProg, "uMidPhase"),
+      uWave1Pos: gl.getUniformLocation(linkProg, "uWave1Pos"),
+      uWave1Amp: gl.getUniformLocation(linkProg, "uWave1Amp"),
+      uWave2Pos: gl.getUniformLocation(linkProg, "uWave2Pos"),
+      uWave2Amp: gl.getUniformLocation(linkProg, "uWave2Amp"),
       uColor: gl.getUniformLocation(linkProg, "uColor"),
     },
     tissue: {
@@ -548,8 +628,14 @@ export function createBrainWebGLRenderer(
       uColor: gl.getUniformLocation(tissueProg, "uColor"),
       uMaxPointSize: gl.getUniformLocation(tissueProg, "uMaxPointSize"),
       uPulse: gl.getUniformLocation(tissueProg, "uPulse"),
-      uWavePos: gl.getUniformLocation(tissueProg, "uWavePos"),
-      uWaveAmp: gl.getUniformLocation(tissueProg, "uWaveAmp"),
+      uBass: gl.getUniformLocation(tissueProg, "uBass"),
+      uMid: gl.getUniformLocation(tissueProg, "uMid"),
+      uHigh: gl.getUniformLocation(tissueProg, "uHigh"),
+      uMidPhase: gl.getUniformLocation(tissueProg, "uMidPhase"),
+      uWave1Pos: gl.getUniformLocation(tissueProg, "uWave1Pos"),
+      uWave1Amp: gl.getUniformLocation(tissueProg, "uWave1Amp"),
+      uWave2Pos: gl.getUniformLocation(tissueProg, "uWave2Pos"),
+      uWave2Amp: gl.getUniformLocation(tissueProg, "uWave2Amp"),
     },
     chat: {
       aPos: gl.getAttribLocation(chatProg, "aPos"),
@@ -574,8 +660,14 @@ export function createBrainWebGLRenderer(
       uActiveColor: gl.getUniformLocation(chatProg, "uActiveColor"),
       uMaxPointSize: gl.getUniformLocation(chatProg, "uMaxPointSize"),
       uPulse: gl.getUniformLocation(chatProg, "uPulse"),
-      uWavePos: gl.getUniformLocation(chatProg, "uWavePos"),
-      uWaveAmp: gl.getUniformLocation(chatProg, "uWaveAmp"),
+      uBass: gl.getUniformLocation(chatProg, "uBass"),
+      uMid: gl.getUniformLocation(chatProg, "uMid"),
+      uHigh: gl.getUniformLocation(chatProg, "uHigh"),
+      uMidPhase: gl.getUniformLocation(chatProg, "uMidPhase"),
+      uWave1Pos: gl.getUniformLocation(chatProg, "uWave1Pos"),
+      uWave1Amp: gl.getUniformLocation(chatProg, "uWave1Amp"),
+      uWave2Pos: gl.getUniformLocation(chatProg, "uWave2Pos"),
+      uWave2Amp: gl.getUniformLocation(chatProg, "uWave2Amp"),
     },
     pulseLine: {
       aScreen: gl.getAttribLocation(pulseLineProg, "aScreen"),
@@ -665,8 +757,14 @@ export function createBrainWebGLRenderer(
         gl.uniform1f(loc.link.uIsDark, isDarkF);
         gl.uniform1f(loc.link.uDim, dimF);
         gl.uniform1f(loc.link.uPulse, f.pulseBoost);
-        gl.uniform1f(loc.link.uWavePos, f.wavePos);
-        gl.uniform1f(loc.link.uWaveAmp, f.waveAmp);
+        gl.uniform1f(loc.link.uBass, f.bass);
+        gl.uniform1f(loc.link.uMid, f.mid);
+        gl.uniform1f(loc.link.uHigh, f.high);
+        gl.uniform1f(loc.link.uMidPhase, f.midPhase);
+        gl.uniform1f(loc.link.uWave1Pos, f.wave1Pos);
+        gl.uniform1f(loc.link.uWave1Amp, f.wave1Amp);
+        gl.uniform1f(loc.link.uWave2Pos, f.wave2Pos);
+        gl.uniform1f(loc.link.uWave2Amp, f.wave2Amp);
         gl.uniform3f(loc.link.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.lineWidth(1.0);
         gl.drawArrays(gl.LINES, 0, linkVertCount);
@@ -694,8 +792,14 @@ export function createBrainWebGLRenderer(
         gl.uniform3f(loc.tissue.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.uniform1f(loc.tissue.uMaxPointSize, maxPointSize);
         gl.uniform1f(loc.tissue.uPulse, f.pulseBoost);
-        gl.uniform1f(loc.tissue.uWavePos, f.wavePos);
-        gl.uniform1f(loc.tissue.uWaveAmp, f.waveAmp);
+        gl.uniform1f(loc.tissue.uBass, f.bass);
+        gl.uniform1f(loc.tissue.uMid, f.mid);
+        gl.uniform1f(loc.tissue.uHigh, f.high);
+        gl.uniform1f(loc.tissue.uMidPhase, f.midPhase);
+        gl.uniform1f(loc.tissue.uWave1Pos, f.wave1Pos);
+        gl.uniform1f(loc.tissue.uWave1Amp, f.wave1Amp);
+        gl.uniform1f(loc.tissue.uWave2Pos, f.wave2Pos);
+        gl.uniform1f(loc.tissue.uWave2Amp, f.wave2Amp);
         gl.drawArrays(gl.POINTS, 0, tissueCount);
         disableAttr(loc.tissue.aPos);
         disableAttr(loc.tissue.aFrom);
@@ -776,8 +880,14 @@ export function createBrainWebGLRenderer(
         gl.uniform3f(loc.chat.uActiveColor, activeColorRgb[0], activeColorRgb[1], activeColorRgb[2]);
         gl.uniform1f(loc.chat.uMaxPointSize, maxPointSize);
         gl.uniform1f(loc.chat.uPulse, f.pulseBoost);
-        gl.uniform1f(loc.chat.uWavePos, f.wavePos);
-        gl.uniform1f(loc.chat.uWaveAmp, f.waveAmp);
+        gl.uniform1f(loc.chat.uBass, f.bass);
+        gl.uniform1f(loc.chat.uMid, f.mid);
+        gl.uniform1f(loc.chat.uHigh, f.high);
+        gl.uniform1f(loc.chat.uMidPhase, f.midPhase);
+        gl.uniform1f(loc.chat.uWave1Pos, f.wave1Pos);
+        gl.uniform1f(loc.chat.uWave1Amp, f.wave1Amp);
+        gl.uniform1f(loc.chat.uWave2Pos, f.wave2Pos);
+        gl.uniform1f(loc.chat.uWave2Amp, f.wave2Amp);
         gl.drawArrays(gl.POINTS, 0, chatCount);
         disableAttr(loc.chat.aPos);
         disableAttr(loc.chat.aFrom);
