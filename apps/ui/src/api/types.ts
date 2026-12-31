@@ -1,4 +1,4 @@
-export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "antigravity" | "connectome" | "other";
+export type Provider = "gemini" | "chatgpt" | "claude" | "deepseek" | "perplexity" | "grok" | "antigravity" | "connectome" | "other";
 export type Role = "user" | "assistant" | "system" | "tool";
 export type WidgetKind = "html" | "svg" | "canvas" | "other";
 
@@ -458,6 +458,7 @@ export interface AutoSyncConfig {
   sync_antigravity: boolean;
   sync_deepseek?: boolean;
   sync_perplexity?: boolean;
+  sync_grok?: boolean;
 }
 
 export interface AutoSyncStatus {
@@ -468,6 +469,7 @@ export interface AutoSyncStatus {
   sync_antigravity: boolean;
   sync_deepseek?: boolean;
   sync_perplexity?: boolean;
+  sync_grok?: boolean;
   running: boolean;
   paused_reason: string | null;
   last_run_at: string | null;
@@ -1290,6 +1292,7 @@ export interface ChatGptAuthStatus {
 export interface ImportChatGptJsonResult {
   imported: number;
   skipped: number;
+  media_imported?: number;
 }
 
 export interface DeepSeekAuthStatus {

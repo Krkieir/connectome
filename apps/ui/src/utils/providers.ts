@@ -84,6 +84,25 @@ export const DEFAULT_PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
     ],
   },
   {
+    id: "grok",
+    label: "Grok",
+    color: toneVar(2),
+    supports_sync: true,
+    supports_webview_login: true,
+    supports_manual_auth: true,
+    supports_json_import: true,
+    supports_multi_account: true,
+    coming_soon: false,
+    sync_sources: [
+      {
+        id: "grok",
+        get label() {
+          return tCore("sourceSessionSync");
+        },
+      },
+    ],
+  },
+  {
     id: "claude",
     label: "Claude",
     color: toneVar(2),
@@ -172,6 +191,7 @@ const PROVIDER_TONES: Record<string, number> = {
   perplexity: 3,
   chatgpt: 4,
   deepseek: 5,
+  grok: 2,
   antigravity: 6,
   other: 6,
 };

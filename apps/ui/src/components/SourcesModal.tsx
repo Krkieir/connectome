@@ -25,6 +25,7 @@ import { settingsDict } from "../i18n/locales/settings";
 import { ChatGptSyncWidget } from "./ChatGptSyncWidget";
 import { DeepSeekSyncWidget } from "./DeepSeekSyncWidget";
 import { GeminiSyncWidget } from "./GeminiSyncWidget";
+import { GrokImportWidget } from "./GrokImportWidget";
 import { PerplexitySyncWidget } from "./PerplexitySyncWidget";
 import { SyncProgressPanel } from "./SyncProgressPanel";
 import { Select } from "./Select";
@@ -131,6 +132,7 @@ export function SourcesModal({
           sync_antigravity: autoSync.sync_antigravity,
           sync_deepseek: autoSync.sync_deepseek ?? true,
           sync_perplexity: autoSync.sync_perplexity ?? true,
+          sync_grok: autoSync.sync_grok ?? true,
           ...patch,
         }),
       );
@@ -177,6 +179,9 @@ export function SourcesModal({
         archiveReady={archiveReady}
         onSyncFinished={onChanged}
       />
+    ),
+    grok: () => (
+      <GrokImportWidget client={client} archiveReady={archiveReady} onSyncFinished={onChanged} />
     ),
     antigravity: () => (
       <>

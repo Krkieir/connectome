@@ -225,6 +225,7 @@ function ProviderAvatar({ provider }: { provider: Provider }) {
   const map: Record<string, { label: string; title: string }> = {
     deepseek: { label: "DS", title: "DeepSeek" },
     perplexity: { label: "Px", title: "Perplexity" },
+    grok: { label: "Gk", title: "Grok" },
     chatgpt: { label: "G", title: "ChatGPT" },
     antigravity: { label: "Ag", title: "Antigravity" },
     claude: { label: "Cl", title: "Claude" },

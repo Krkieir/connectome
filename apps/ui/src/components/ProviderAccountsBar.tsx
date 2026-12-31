@@ -16,7 +16,7 @@ export function ProviderAccountsBar({
   onError,
 }: {
   client: ApiClient;
-  provider: "chatgpt" | "deepseek" | "perplexity";
+  provider: "chatgpt" | "deepseek" | "perplexity" | "grok";
   supportsToken?: boolean;
   cookiePlaceholder: string;
   tokenPlaceholder?: string;

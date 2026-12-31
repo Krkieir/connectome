@@ -30,6 +30,7 @@ const ru = {
   refresh: "Обновить",
   fullResync: "Полная перевыгрузка",
   importJson: "Импорт JSON",
+  importJsonOrZip: "Импорт JSON / ZIP",
   saveSession: "Сохранить сессию",
   checkSession: "Проверить сессию",
   sessionActive: "Сессия активна",
@@ -157,6 +158,11 @@ const ru = {
   cloudWebDavRootPath: "Корневой путь (необязательно)",
   cloudWebDavSignInBtn: "Подключить {name}",
   cloudWebDavSignedIn: "{name} подключён",
+  cloudSeafileSignInDesc:
+    "Укажите URL сервера Seafile, email/логин и пароль (поддерживается 2FA). Используется Seafile Web API v2.1; токен хранится только в локальном кэше. Для зашифрованных библиотек используйте локальную папку клиента Seafile.",
+  cloudSeafileUsername: "Email или логин",
+  cloudSeafileSignedIn: "Seafile подключён. Откройте библиотеку и выберите папку для архива.",
+  cloudSeafilePickLibraryHint: "Сначала откройте библиотеку Seafile",
   cloudAccountTitle: "Аккаунт {name}",
   cloudFolderTitle: "Папка в облаке",
   cloudFolderNotSelected: "Не выбрана",
@@ -443,6 +449,8 @@ const ru = {
 
   // Sync widgets (shared & per provider)
   widgetImportedChats: "Импортировано чатов: {imported}, пропущено без изменений: {skipped}",
+  widgetImportedChatsWithMedia:
+    "Импортировано чатов: {imported}, медиа: {media}, пропущено без изменений: {skipped}",
   widgetImportedThreads: "Импортировано тредов: {imported}, пропущено без изменений: {skipped}",
   widgetLoginUpdated: "Вход выполнен / сессия обновлена.",
   widgetGeminiSignedIn: "Вход выполнен ({source})",
@@ -466,7 +474,7 @@ const ru = {
   widgetChatGptTitle: "Синхронизация с ChatGPT",
   widgetChatGptLoadingList: "Загрузка списка чатов ChatGPT...",
   widgetChatGptSignIn: "Войти в ChatGPT",
-  widgetChatGptImportTitle: "Импорт conversations.json из официального экспорта ChatGPT",
+  widgetChatGptImportTitle: "Импорт ZIP-архива или conversations.json из официального экспорта ChatGPT",
   widgetChatGptCookiePlaceholder:
     "Строка Cookie из DevTools chatgpt.com (необязательно, если указан accessToken)",
   widgetChatGptTokenPlaceholder: "accessToken из https://chatgpt.com/api/auth/session (Bearer JWT)",
@@ -488,6 +496,13 @@ const ru = {
   widgetPerplexityCookiePlaceholder:
     "Строка Cookie из DevTools www.perplexity.ai (включая __Secure-next-auth.session-token)",
   widgetPerplexitySyncBtn: "Синхронизировать Perplexity",
+  widgetGrokTitle: "Синхронизация с Grok",
+  widgetGrokOpeningLogin: "Открываю окно входа Grok...",
+  widgetGrokLoadingList: "Загрузка списка чатов Grok...",
+  widgetGrokSignIn: "Войти в Grok",
+  widgetGrokCookiePlaceholder: "Строка Cookie из DevTools grok.com (включая sso и sso-rw)",
+  widgetGrokSyncBtn: "Синхронизировать Grok",
+  widgetGrokImportTitle: "Импорт ZIP-архива или prod-grok-backend.json из официального экспорта Grok",
 } as const;
 
 const en: Record<keyof typeof ru, string> = {
@@ -520,6 +535,7 @@ const en: Record<keyof typeof ru, string> = {
   refresh: "Refresh",
   fullResync: "Full resync",
   importJson: "Import JSON",
+  importJsonOrZip: "Import JSON / ZIP",
   saveSession: "Save session",
   checkSession: "Check session",
   sessionActive: "Session active",
@@ -647,6 +663,11 @@ const en: Record<keyof typeof ru, string> = {
   cloudWebDavRootPath: "Root path (optional)",
   cloudWebDavSignInBtn: "Connect {name}",
   cloudWebDavSignedIn: "{name} connected",
+  cloudSeafileSignInDesc:
+    "Enter your Seafile server URL, email/username, and password (2FA supported). Uses Seafile Web API v2.1; the token is stored only in this device's local cache. For encrypted libraries, sync via the local Seafile client folder.",
+  cloudSeafileUsername: "Email or username",
+  cloudSeafileSignedIn: "Seafile connected. Open a library and choose a folder for the archive.",
+  cloudSeafilePickLibraryHint: "Open a Seafile library first",
   cloudAccountTitle: "{name} account",
   cloudFolderTitle: "Cloud folder",
   cloudFolderNotSelected: "Not selected",
@@ -930,6 +951,8 @@ const en: Record<keyof typeof ru, string> = {
 
   // Sync widgets (shared & per provider)
   widgetImportedChats: "Imported chats: {imported}, unchanged skipped: {skipped}",
+  widgetImportedChatsWithMedia:
+    "Imported chats: {imported}, media: {media}, unchanged skipped: {skipped}",
   widgetImportedThreads: "Imported threads: {imported}, unchanged skipped: {skipped}",
   widgetLoginUpdated: "Signed in / session updated.",
   widgetGeminiSignedIn: "Signed in ({source})",
@@ -953,7 +976,7 @@ const en: Record<keyof typeof ru, string> = {
   widgetChatGptTitle: "ChatGPT sync",
   widgetChatGptLoadingList: "Loading ChatGPT chat list...",
   widgetChatGptSignIn: "Sign in to ChatGPT",
-  widgetChatGptImportTitle: "Import conversations.json from an official ChatGPT export",
+  widgetChatGptImportTitle: "Import ZIP archive or conversations.json from an official ChatGPT export",
   widgetChatGptCookiePlaceholder:
     "Cookie header from chatgpt.com DevTools (optional if accessToken is provided)",
   widgetChatGptTokenPlaceholder: "accessToken from https://chatgpt.com/api/auth/session (Bearer JWT)",
@@ -975,6 +998,13 @@ const en: Record<keyof typeof ru, string> = {
   widgetPerplexityCookiePlaceholder:
     "Cookie header from www.perplexity.ai DevTools (including __Secure-next-auth.session-token)",
   widgetPerplexitySyncBtn: "Sync Perplexity",
+  widgetGrokTitle: "Grok sync",
+  widgetGrokOpeningLogin: "Opening Grok sign-in window...",
+  widgetGrokLoadingList: "Loading Grok chat list...",
+  widgetGrokSignIn: "Sign in to Grok",
+  widgetGrokCookiePlaceholder: "Cookie header from grok.com DevTools (including sso and sso-rw)",
+  widgetGrokSyncBtn: "Sync Grok",
+  widgetGrokImportTitle: "Import ZIP archive or prod-grok-backend.json from an official Grok export",
 };
 
 export const settingsDict: LocaleDict<typeof ru> = { ru, en };

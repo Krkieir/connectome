@@ -196,6 +196,8 @@ export interface ApiClient {
   startChatGptSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
   cancelChatGptSync(): Promise<void>;
   importChatGptJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  importChatGptZip(file: File): Promise<ImportChatGptJsonResult>;
+  importChatGptFile?(filePath: string): Promise<ImportChatGptJsonResult>;
   getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus>;
   openDeepSeekLogin(): Promise<void>;
   setDeepSeekManualAuth(
@@ -217,6 +219,15 @@ export interface ApiClient {
   cancelPerplexitySync(): Promise<void>;
   importDeepSeekJson(jsonText: string): Promise<ImportChatGptJsonResult>;
   importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  getGrokAuthStatus(): Promise<PerplexityAuthStatus>;
+  openGrokLogin(): Promise<void>;
+  setGrokManualAuth(cookieHeader: string, userAgent?: string): Promise<PerplexityAuthStatus>;
+  logoutGrok(): Promise<void>;
+  startGrokSync(fullResync?: boolean): Promise<GeminiSyncProgress>;
+  cancelGrokSync(): Promise<void>;
+  importGrokJson(jsonText: string): Promise<ImportChatGptJsonResult>;
+  importGrokZip(file: File): Promise<ImportChatGptJsonResult>;
+  importGrokFile?(filePath: string): Promise<ImportChatGptJsonResult>;
   listProviders(): Promise<ProvidersSnapshot>;
   checkProvidersHealth(): Promise<AccountHealthStatus[]>;
   /** `accountId` refreshes that Gemini account; without it a new one is added. */
@@ -238,6 +249,12 @@ export interface ApiClient {
     username: string,
     password: string,
     rootPath: string,
+  ): Promise<CloudSyncSnapshot>;
+  seafileSignIn(
+    serverUrl: string,
+    username: string,
+    password: string,
+    twoFactorCode: string,
   ): Promise<CloudSyncSnapshot>;
   cloudSignOut(provider: string): Promise<CloudSyncSnapshot>;
   cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]>;
@@ -723,6 +740,14 @@ export class TauriApiClient implements ApiClient {
     return invoke<ImportChatGptJsonResult>("import_chatgpt_json", { jsonText });
   }
 
+  async importChatGptZip(file: File): Promise<ImportChatGptJsonResult> {
+    throw new Error(`ZIP import requires a native file path on desktop (${file.name})`);
+  }
+
+  importChatGptFile(filePath: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_chatgpt_file", { filePath });
+  }
+
   getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus> {
     return invoke<DeepSeekAuthStatus>("check_deepseek_auth");
   }
@@ -811,6 +836,55 @@ export class TauriApiClient implements ApiClient {
 
   importPerplexityJson(jsonText: string): Promise<ImportChatGptJsonResult> {
     return invoke<ImportChatGptJsonResult>("import_perplexity_json", { jsonText });
+  }
+
+  getGrokAuthStatus(): Promise<PerplexityAuthStatus> {
+    return invoke<PerplexityAuthStatus>("check_grok_auth");
+  }
+
+  openGrokLogin(): Promise<void> {
+    return invoke<void>("open_grok_login");
+  }
+
+  setGrokManualAuth(cookieHeader: string, userAgent?: string): Promise<PerplexityAuthStatus> {
+    return invoke<PerplexityAuthStatus>("set_grok_manual_auth", {
+      cookieHeader,
+      userAgent: userAgent ?? null,
+    });
+  }
+
+  logoutGrok(): Promise<void> {
+    return invoke<void>("logout_grok");
+  }
+
+  startGrokSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return invoke<void>("start_grok_sync", { fullResync }).then(() => ({
+      phase: "listing",
+      current: 0,
+      total: 0,
+      imported: 0,
+      skipped: 0,
+      errors: 0,
+      chat_title: null,
+      last_error: null,
+      provider: "grok",
+    }));
+  }
+
+  cancelGrokSync(): Promise<void> {
+    return invoke<void>("cancel_grok_sync");
+  }
+
+  importGrokJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_grok_json", { jsonText });
+  }
+
+  async importGrokZip(file: File): Promise<ImportChatGptJsonResult> {
+    throw new Error(`ZIP import requires a native file path on desktop (${file.name})`);
+  }
+
+  importGrokFile(filePath: string): Promise<ImportChatGptJsonResult> {
+    return invoke<ImportChatGptJsonResult>("import_grok_file", { filePath });
   }
 
   listProviders(): Promise<ProvidersSnapshot> {
@@ -930,6 +1004,20 @@ export class TauriApiClient implements ApiClient {
       username,
       password,
       rootPath,
+    });
+  }
+
+  seafileSignIn(
+    serverUrl: string,
+    username: string,
+    password: string,
+    twoFactorCode: string,
+  ): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("seafile_sign_in_cmd", {
+      serverUrl,
+      username,
+      password,
+      twoFactorCode,
     });
   }
 
@@ -1775,6 +1863,14 @@ export class HttpApiClient implements ApiClient {
     });
   }
 
+  importChatGptZip(file: File): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/chatgpt/zip", {
+      method: "POST",
+      headers: { "Content-Type": file.type || "application/zip" },
+      body: file,
+    });
+  }
+
   getDeepSeekAuthStatus(): Promise<DeepSeekAuthStatus> {
     return this.request<DeepSeekAuthStatus>("/api/v1/sync/deepseek/auth");
   }
@@ -1860,6 +1956,54 @@ export class HttpApiClient implements ApiClient {
     return this.request<ImportChatGptJsonResult>("/api/v1/import/perplexity", {
       method: "POST",
       body: JSON.stringify({ json_text: jsonText }),
+    });
+  }
+
+  getGrokAuthStatus(): Promise<PerplexityAuthStatus> {
+    return this.request<PerplexityAuthStatus>("/api/v1/sync/grok/auth");
+  }
+
+  openGrokLogin(): Promise<void> {
+    return this.runServerCdpLogin("grok");
+  }
+
+  setGrokManualAuth(cookieHeader: string, userAgent?: string): Promise<PerplexityAuthStatus> {
+    return this.request<PerplexityAuthStatus>("/api/v1/sync/grok/auth", {
+      method: "POST",
+      body: JSON.stringify({
+        cookie_header: cookieHeader,
+        user_agent: userAgent ?? null,
+      }),
+    });
+  }
+
+  logoutGrok(): Promise<void> {
+    return this.request<void>("/api/v1/sync/grok/logout", { method: "POST" });
+  }
+
+  startGrokSync(fullResync = false): Promise<GeminiSyncProgress> {
+    return this.request<GeminiSyncProgress>("/api/v1/sync/grok", {
+      method: "POST",
+      body: JSON.stringify({ full_resync: fullResync }),
+    });
+  }
+
+  cancelGrokSync(): Promise<void> {
+    return this.request<void>("/api/v1/sync/grok/cancel", { method: "POST" });
+  }
+
+  importGrokJson(jsonText: string): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/grok", {
+      method: "POST",
+      body: JSON.stringify({ json_text: jsonText }),
+    });
+  }
+
+  importGrokZip(file: File): Promise<ImportChatGptJsonResult> {
+    return this.request<ImportChatGptJsonResult>("/api/v1/import/grok/zip", {
+      method: "POST",
+      headers: { "Content-Type": file.type || "application/zip" },
+      body: file,
     });
   }
 
@@ -1984,6 +2128,23 @@ export class HttpApiClient implements ApiClient {
         username,
         password,
         root_path: rootPath,
+      }),
+    });
+  }
+
+  seafileSignIn(
+    serverUrl: string,
+    username: string,
+    password: string,
+    twoFactorCode: string,
+  ): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/seafile/login", {
+      method: "POST",
+      body: JSON.stringify({
+        server_url: serverUrl,
+        username,
+        password,
+        two_factor_code: twoFactorCode,
       }),
     });
   }

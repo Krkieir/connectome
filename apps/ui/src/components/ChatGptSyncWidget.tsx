@@ -34,6 +34,7 @@ export function ChatGptSyncWidget({
   const [manualToken, setManualToken] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [importMsg, setImportMsg] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshAuth = async () => {
@@ -144,18 +145,55 @@ export function ChatGptSyncWidget({
     }
   };
 
-  const handleImportJsonFile = async (file: File) => {
+  const formatImportResult = (res: { imported: number; skipped: number; media_imported?: number }) =>
+    res.media_imported && res.media_imported > 0
+      ? t("widgetImportedChatsWithMedia", {
+          imported: res.imported,
+          media: res.media_imported,
+          skipped: res.skipped,
+        })
+      : t("widgetImportedChats", { imported: res.imported, skipped: res.skipped });
+
+  const handleImportClick = async () => {
+    if (
+      client.importChatGptFile &&
+      typeof window !== "undefined" &&
+      ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)
+    ) {
+      setError(null);
+      setImportMsg(null);
+      try {
+        const path = await client.pickFile(t("widgetChatGptImportTitle"), ["zip", "json"]);
+        if (!path) return;
+        setImporting(true);
+        const res = await client.importChatGptFile(path);
+        setImportMsg(formatImportResult(res));
+        onSyncFinished?.();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setImporting(false);
+      }
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const handleImportExportFile = async (file: File) => {
     setError(null);
     setImportMsg(null);
+    setImporting(true);
     try {
-      const text = await file.text();
-      const res = await client.importChatGptJson(text);
-      setImportMsg(
-        t("widgetImportedChats", { imported: res.imported, skipped: res.skipped }),
-      );
+      const isZip = file.name.toLowerCase().endsWith(".zip");
+      const res = isZip
+        ? await client.importChatGptZip(file)
+        : await client.importChatGptJson(await file.text());
+      setImportMsg(formatImportResult(res));
       onSyncFinished?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -228,21 +266,21 @@ export function ChatGptSyncWidget({
         <button
           type="button"
           className="btn-secondary"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={syncing || !archiveReady}
+          onClick={() => void handleImportClick()}
+          disabled={syncing || importing || !archiveReady}
           title={t("widgetChatGptImportTitle")}
         >
           <Upload size={14} />
-          <span>{t("importJson")}</span>
+          <span>{t("importJsonOrZip")}</span>
         </button>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json,application/json"
+          accept=".json,.zip,application/json,application/zip,application/x-zip-compressed"
           style={{ display: "none" }}
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) void handleImportJsonFile(f);
+            if (f) void handleImportExportFile(f);
             e.target.value = "";
           }}
         />
