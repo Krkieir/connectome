@@ -282,6 +282,7 @@ export function SettingsModal({
                       <label className="ct-switch">
                         <input
                           type="checkbox"
+                          role="switch"
                           checked={brainMusicPulse}
                           aria-label={t("brainMusicPulse")}
                           onChange={(e) => onBrainMusicPulseChange(e.target.checked)}
