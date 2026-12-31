@@ -68,8 +68,10 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
   private var smoothHigh = 0f
   private var smoothLevel = 0f
   private var bassAvg = 0.08f
+  private var bassFloor = 0f
+  private var bassCeil = 0.25f
   private var prevBass = 0f
-  private var peakEnv = 0.35f
+  private var peakEnv = 0.30f
   private var beatHold = 0f
   private var lastBeatMs = 0L
   private var lastFrameMs = 0L
@@ -124,10 +126,11 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
     try {
       val vis = Visualizer(0)
       val range = Visualizer.getCaptureSizeRange()
-      val size = 256.coerceIn(range[0], range[1])
+      // Use 512/1024 samples so low-frequency bins actually fall below 200 Hz at 44.1/48 kHz.
+      val size = 512.coerceIn(range[0], range[1])
       vis.captureSize = size
       val maxRate = Visualizer.getMaxCaptureRate()
-      val rate = maxRate.coerceAtMost(28_000).coerceAtLeast(1_000)
+      val rate = maxRate.coerceAtMost(32_000).coerceAtLeast(1_000)
 
       lastFrameMs = SystemClock.elapsedRealtime()
       vis.setDataCaptureListener(
@@ -207,7 +210,7 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
       val freq = k * sampleRateHz / captureSize.toFloat()
       totalSum += mag
       when {
-        freq < 180f -> {
+        k <= 2 || freq < 210f -> {
           bassSum += mag
           bassCount++
         }
@@ -239,13 +242,32 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     val silent = rawAll < 0.008f && rawBass < 0.01f
-    val targetBass = if (silent) 0f else norm(rawBass, 1.15f)
+    if (!silent) {
+      if (rawBass < bassFloor || bassFloor == 0f) {
+        bassFloor += (rawBass - bassFloor) * 0.25f
+      } else {
+        bassFloor += (rawBass - bassFloor) * 0.015f
+      }
+      if (rawBass > bassCeil) {
+        bassCeil += (rawBass - bassCeil) * 0.45f
+      } else {
+        bassCeil = (bassCeil * exp(-dt * 0.55f)).coerceAtLeast(bassFloor + 0.04f)
+      }
+    } else {
+      bassFloor *= exp(-dt * 2f)
+      bassCeil = (bassCeil * exp(-dt * 0.8f)).coerceAtLeast(0.18f)
+    }
+    val bassSpan = (bassCeil - bassFloor).coerceAtLeast(0.04f)
+    val bassDyn = ((rawBass - bassFloor * 0.82f) / bassSpan).coerceIn(0f, 1f).pow(1.25f)
+
+    val absBass = if (silent) 0f else norm(rawBass, 1.35f)
+    val targetBass = if (silent) 0f else maxOf(bassDyn, absBass * 0.72f)
     val targetMid = if (silent) 0f else norm(rawMid, 1.6f)
     val targetHigh = if (silent) 0f else norm(rawHigh, 2.5f)
     val targetLevel = if (silent) 0f else norm(rawAll, 1.45f)
 
     fun follow(cur: Float, target: Float): Float {
-      val k = if (target > cur) 0.6f else 0.24f
+      val k = if (target > cur) 0.82f else 0.34f
       return cur + (target - cur) * k
     }
     smoothBass = follow(smoothBass, targetBass)
@@ -253,22 +275,23 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
     smoothHigh = follow(smoothHigh, targetHigh)
     smoothLevel = follow(smoothLevel, targetLevel)
 
-    val avgK = if (rawBass > bassAvg) 0.06f else 0.1f
+    val avgK = if (rawBass > bassAvg) 0.05f else 0.12f
     bassAvg = (bassAvg + (rawBass - bassAvg) * avgK).coerceAtLeast(0.025f)
 
     val rise = rawBass - prevBass
+    val isTransient = rawBass > bassAvg * 1.14f && rise > bassAvg * 0.06f
+    val isPunch = bassDyn > 0.78f && rise > bassAvg * 0.04f
     val isBeat = !silent &&
-      (now - lastBeatMs) >= 150L &&
-      rawBass > 0.04f &&
-      rawBass > bassAvg * 1.28f &&
-      rise > bassAvg * 0.12f
+      (now - lastBeatMs) >= 135L &&
+      rawBass > 0.03f &&
+      (isTransient || isPunch)
 
     if (isBeat) {
       val ratio = rawBass / bassAvg
-      beatHold = ((ratio - 0.95f) * 1.15f).coerceIn(0.45f, 1f)
+      beatHold = maxOf((ratio - 0.85f) * 1.45f, bassDyn).coerceIn(0.65f, 1f)
       lastBeatMs = now
     } else {
-      beatHold *= exp(-dt * 8.5f)
+      beatHold *= exp(-dt * 7.2f)
       if (beatHold < 0.01f) beatHold = 0f
     }
     prevBass = rawBass
@@ -282,7 +305,7 @@ class AudioPulsePlugin(private val activity: Activity) : Plugin(activity) {
       beatHold = 0f
     }
 
-    if ((active || wasActive) && (beatHold > 0.45f || !active || now - lastEmitMs >= 30L)) {
+    if ((active || wasActive) && (beatHold > 0.35f || !active || now - lastEmitMs >= 22L)) {
       wasActive = active
       lastEmitMs = now
       dispatchFrame(smoothBass, smoothMid, smoothHigh, smoothLevel, beatHold, active)

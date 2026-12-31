@@ -98,7 +98,7 @@ void main() {
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
   float baseAlpha = 0.05 + d * mix(0.34, 0.27, uIsDark);
-  vAlpha = min(1.0, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 0.65));
+  vAlpha = min(1.0, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 1.45));
 }
 `;
 
@@ -140,11 +140,11 @@ void main() {
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
-  float r = (0.6 + d * 0.9) * (1.0 + uPulse * 0.42);
+  float r = (0.6 + d * 0.9) * (1.0 + uPulse * 0.85);
   float sz = min(uMaxPointSize, (r * 2.0 + 1.5) * uDpr);
   gl_PointSize = sz;
   vSize = sz;
-  vAlpha = min(1.0, 0.12 + d * 0.60 + uPulse * 0.22);
+  vAlpha = min(1.0, 0.12 + d * 0.60 + uPulse * 0.42);
 }
 `;
 
@@ -203,9 +203,9 @@ void main() {
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
 
   float isAct = step(0.5, aActive);
-  float boost = mix(max(aFlare, uPulse * 0.72), 1.0, isAct);
-  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.55);
-  float glowDiam = r * mix(5.0 + boost * 3.4, 9.0, isAct);
+  float boost = mix(max(aFlare, uPulse * 0.95), 1.0, isAct);
+  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.82);
+  float glowDiam = r * mix(5.0 + boost * 5.2, 9.5, isAct);
   float sz = min(uMaxPointSize, max(1.0, glowDiam * uDpr));
   gl_PointSize = sz;
 
@@ -215,8 +215,8 @@ void main() {
 
   float glowScale = mix(0.7, 1.0, uIsDark);
   float glowBase = mix((0.2 + d * 0.8) * mix(1.0, 0.3, uDim), 1.0, isAct);
-  vGlowAlpha = min(1.0, glowBase * glowScale * (1.0 + uPulse * 0.35));
-  vCoreAlpha = min(1.0, mix((0.3 + d * 0.7) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + uPulse * 0.2));
+  vGlowAlpha = min(1.0, glowBase * glowScale * (1.0 + uPulse * 0.65));
+  vCoreAlpha = min(1.0, mix((0.3 + d * 0.7) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + uPulse * 0.35));
 }
 `;
 
@@ -288,9 +288,9 @@ varying float vAlpha;
 void main() {
   vec2 ndc = (aScreen / uRes) * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-  gl_PointSize = min(uMaxPointSize, (12.0 + uPulse * 9.0) * uDpr);
+  gl_PointSize = min(uMaxPointSize, (12.0 + uPulse * 16.0) * uDpr);
   vColor = aColor;
-  vAlpha = min(1.0, aAlpha * (1.0 + uPulse * 0.35));
+  vAlpha = min(1.0, aAlpha * (1.0 + uPulse * 0.55));
 }
 `;
 

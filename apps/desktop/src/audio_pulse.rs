@@ -13,6 +13,7 @@ use tauri::{AppHandle, Runtime};
 pub const AUDIO_PULSE_EVENT: &str = "audio-pulse";
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub struct AudioPulseFrame {
     pub bass: f32,
     pub mid: f32,
@@ -38,6 +39,8 @@ struct AudioAnalyzer {
     samples_in_window: usize,
     window_samples: usize,
     bass_avg: f32,
+    bass_floor: f32,
+    bass_ceil: f32,
     prev_bass: f32,
     peak_env: f32,
     beat_hold: f32,
@@ -52,9 +55,9 @@ struct AudioAnalyzer {
 impl AudioAnalyzer {
     fn new(sample_rate: u32) -> Self {
         let sr = (sample_rate as f32).clamp(8_000.0, 384_000.0);
-        let a_bass = 1.0 - (-2.0 * std::f32::consts::PI * 140.0 / sr).exp();
+        let a_bass = 1.0 - (-2.0 * std::f32::consts::PI * 165.0 / sr).exp();
         let a_mid = 1.0 - (-2.0 * std::f32::consts::PI * 2400.0 / sr).exp();
-        let window_samples = ((sr * 0.028) as usize).max(128);
+        let window_samples = ((sr * 0.022) as usize).max(128);
         Self {
             lp_bass_1: 0.0,
             lp_bass_2: 0.0,
@@ -69,8 +72,10 @@ impl AudioAnalyzer {
             samples_in_window: 0,
             window_samples,
             bass_avg: 0.008,
+            bass_floor: 0.0,
+            bass_ceil: 0.035,
             prev_bass: 0.0,
-            peak_env: 0.04,
+            peak_env: 0.035,
             beat_hold: 0.0,
             cooldown_secs: 0.0,
             smooth_bass: 0.0,
@@ -127,25 +132,49 @@ impl AudioAnalyzer {
             self.peak_env = (self.peak_env * (-dt * 0.45).exp()).max(0.032);
         }
 
+        // Track local dynamic range of bass so loudness-compressed tracks (Spotify, pop, EDM)
+        // still drop cleanly between kicks and punch up to 1.0 on every beat.
+        let silent = raw_all < 0.0005 && raw_bass < 0.0004;
+        if !silent {
+            if raw_bass < self.bass_floor || self.bass_floor == 0.0 {
+                self.bass_floor += (raw_bass - self.bass_floor) * 0.25;
+            } else {
+                self.bass_floor += (raw_bass - self.bass_floor) * 0.015;
+            }
+            if raw_bass > self.bass_ceil {
+                self.bass_ceil += (raw_bass - self.bass_ceil) * 0.45;
+            } else {
+                self.bass_ceil = (self.bass_ceil * (-dt * 0.55).exp()).max(self.bass_floor + 0.012);
+            }
+        } else {
+            self.bass_floor *= (-dt * 2.0).exp();
+            self.bass_ceil = (self.bass_ceil * (-dt * 0.8).exp()).max(0.025);
+        }
+
         let norm = |v: f32, boost: f32| -> f32 {
-            let scaled = (v * boost) / self.peak_env.max(0.032);
-            scaled.clamp(0.0, 1.0).powf(0.78)
+            let scaled = (v * boost) / self.peak_env.max(0.028);
+            scaled.clamp(0.0, 1.0).powf(0.75)
         };
 
-        let silent = raw_all < 0.0005 && raw_bass < 0.0004;
+        let bass_span = (self.bass_ceil - self.bass_floor).max(0.012);
+        let bass_dyn = ((raw_bass - self.bass_floor * 0.82) / bass_span)
+            .clamp(0.0, 1.0)
+            .powf(1.25);
+
         let (target_bass, target_mid, target_high, target_level) = if silent {
             (0.0, 0.0, 0.0, 0.0)
         } else {
+            let abs_bass = norm(raw_bass, 1.35);
             (
-                norm(raw_bass, 1.25),
-                norm(raw_mid, 1.55),
+                bass_dyn.max(abs_bass * 0.72),
+                norm(raw_mid, 1.6),
                 norm(raw_high, 2.2),
-                norm(raw_all, 1.15),
+                norm(raw_all, 1.25),
             )
         };
 
         let follow = |cur: f32, target: f32| -> f32 {
-            let k = if target > cur { 0.62 } else { 0.24 };
+            let k = if target > cur { 0.82 } else { 0.34 };
             cur + (target - cur) * k
         };
         self.smooth_bass = follow(self.smooth_bass, target_bass);
@@ -153,22 +182,20 @@ impl AudioAnalyzer {
         self.smooth_high = follow(self.smooth_high, target_high);
         self.smooth_level = follow(self.smooth_level, target_level);
 
-        // Adaptive onset / kick detector.
-        let avg_k = if raw_bass > self.bass_avg { 0.06 } else { 0.10 };
+        // Adaptive onset / kick detector tuned for both dynamic and compressed streaming music.
+        let avg_k = if raw_bass > self.bass_avg { 0.05 } else { 0.12 };
         self.bass_avg = (self.bass_avg + (raw_bass - self.bass_avg) * avg_k).max(0.0012);
 
         let rise = raw_bass - self.prev_bass;
-        let is_beat = !silent
-            && self.cooldown_secs <= 0.0
-            && raw_bass > 0.0025
-            && raw_bass > self.bass_avg * 1.28
-            && rise > self.bass_avg * 0.12;
+        let is_transient = raw_bass > self.bass_avg * 1.14 && rise > self.bass_avg * 0.06;
+        let is_punch = bass_dyn > 0.78 && rise > self.bass_avg * 0.04;
+        let is_beat = !silent && self.cooldown_secs <= 0.0 && raw_bass > 0.002 && (is_transient || is_punch);
         if is_beat {
             let ratio = raw_bass / self.bass_avg;
-            self.beat_hold = ((ratio - 0.95) * 1.15).clamp(0.45, 1.0);
-            self.cooldown_secs = 0.145;
+            self.beat_hold = ((ratio - 0.85) * 1.45).max(bass_dyn).clamp(0.65, 1.0);
+            self.cooldown_secs = 0.135;
         } else {
-            self.beat_hold *= (-dt * 8.5).exp();
+            self.beat_hold *= (-dt * 7.2).exp();
             if self.beat_hold < 0.01 {
                 self.beat_hold = 0.0;
             }
@@ -757,14 +784,14 @@ mod platform {
 
                 if let Some(frame) = latest_frame
                     && (frame.active || was_active)
-                    && (frame.beat > 0.45 || !frame.active || last_emit.elapsed() >= Duration::from_millis(24))
+                    && (frame.beat > 0.35 || !frame.active || last_emit.elapsed() >= Duration::from_millis(20))
                 {
                     let _ = app.emit(AUDIO_PULSE_EVENT, frame);
                     was_active = frame.active;
                     last_emit = Instant::now();
                 }
 
-                thread::sleep(Duration::from_millis(12));
+                thread::sleep(Duration::from_millis(10));
             }
         }
 
@@ -808,6 +835,7 @@ mod platform {
             .is_ok()
     }
 
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn shutdown() {}
 }
 
@@ -827,6 +855,7 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     platform::plugin()
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn shutdown() {
     platform::shutdown();
 }
