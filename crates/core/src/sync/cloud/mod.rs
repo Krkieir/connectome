@@ -1,6 +1,7 @@
 pub mod engine;
 pub mod filen;
 pub mod merge;
+pub mod seafile;
 pub mod state;
 pub mod webdav;
 
@@ -19,6 +20,7 @@ pub use engine::{
     collect_local_archive_files, should_sync_relative_path,
 };
 pub use filen::{FilenApi, FilenClient, FilenService, FilenSession};
+pub use seafile::{SEAFILE_ROOT_ID, SeafileService, SeafileSession, SeafileStorage};
 pub use state::{CloudSyncBaseline, CloudSyncBaselineEntry, CloudSyncScope};
 pub use webdav::{WebDavService, WebDavSession, WebDavStorage};
 
@@ -226,6 +228,7 @@ pub fn implemented_cloud_services() -> Vec<Arc<dyn CloudService>> {
     vec![
         Arc::new(FilenService),
         Arc::new(WebDavService::nextcloud()),
+        Arc::new(SeafileService),
         Arc::new(WebDavService::webdav()),
     ]
 }

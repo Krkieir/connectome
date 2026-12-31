@@ -8,8 +8,9 @@ use chrono::Utc;
 use connectome_core::cloud::{
     CLOUD_PROVIDER_NONE, CloudPersistedStatus, CloudSyncConfig, CloudSyncDirection,
     CloudSyncEngine, CloudSyncProgress, CloudSyncSnapshot, FilenService, RemoteFolder,
-    WebDavService, build_cloud_sync_snapshot, find_cloud_service, load_cloud_persisted_status,
-    load_cloud_sync_config, save_cloud_persisted_status, save_cloud_sync_config,
+    SeafileService, WebDavService, build_cloud_sync_snapshot, find_cloud_service,
+    load_cloud_persisted_status, load_cloud_sync_config, save_cloud_persisted_status,
+    save_cloud_sync_config,
 };
 use connectome_index::{GraphConfig, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::{Deserialize, Serialize};
@@ -193,6 +194,46 @@ pub async fn webdav_login(
     let mut cfg = load_cloud_sync_config(&cache_dir);
     if cfg.provider == CLOUD_PROVIDER_NONE {
         cfg.provider = req.provider;
+        let _ = save_cloud_sync_config(&cache_dir, &cfg);
+    }
+    state.cloud_sync_notify.notify_one();
+    Ok(Json(current_snapshot(&state).await))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SeafileLoginRequest {
+    pub server_url: String,
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub two_factor_code: String,
+}
+
+pub async fn seafile_login(
+    State(state): State<AppState>,
+    Json(req): Json<SeafileLoginRequest>,
+) -> ApiResult<CloudSyncSnapshot> {
+    if req.server_url.trim().is_empty() || req.username.trim().is_empty() || req.password.is_empty()
+    {
+        return Err(api_err(
+            StatusCode::BAD_REQUEST,
+            "Provide Seafile server URL, username/email, and password",
+        ));
+    }
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    SeafileService::sign_in(
+        &cache_dir,
+        &req.server_url,
+        &req.username,
+        &req.password,
+        &req.two_factor_code,
+    )
+    .await
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let mut cfg = load_cloud_sync_config(&cache_dir);
+    if cfg.provider == CLOUD_PROVIDER_NONE {
+        cfg.provider = "seafile".to_string();
         let _ = save_cloud_sync_config(&cache_dir, &cfg);
     }
     state.cloud_sync_notify.notify_one();

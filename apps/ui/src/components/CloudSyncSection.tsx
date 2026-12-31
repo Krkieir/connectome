@@ -83,6 +83,12 @@ export function CloudSyncSection({
   const [davPass, setDavPass] = useState("");
   const [davRoot, setDavRoot] = useState("/");
 
+  // Seafile login form
+  const [seafileUrl, setSeafileUrl] = useState("");
+  const [seafileUser, setSeafileUser] = useState("");
+  const [seafilePass, setSeafilePass] = useState("");
+  const [seafileOtp, setSeafileOtp] = useState("");
+
   // Folder browser
   const [browsing, setBrowsing] = useState(false);
   const [stack, setStack] = useState<{ id: string; name: string }[]>([]);
@@ -166,6 +172,24 @@ export function CloudSyncSection({
       setSnapshot(snap);
       setDavPass("");
       setStatus(t("cloudWebDavSignedIn", { name: label }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSeafileLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setStatus(null);
+    setBusy(true);
+    try {
+      const snap = await client.seafileSignIn(seafileUrl, seafileUser, seafilePass, seafileOtp);
+      setSnapshot(snap);
+      setSeafilePass("");
+      setSeafileOtp("");
+      setStatus(t("cloudSeafileSignedIn"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -440,6 +464,61 @@ export function CloudSyncSection({
           </section>
         )}
 
+      {activeProvider?.id === "seafile" && !activeProvider.account && (
+        <section className="ct-setting">
+          <h3>{t("cloudWebDavSignInTitle", { name: activeProvider.display_name })}</h3>
+          <p>{t("cloudSeafileSignInDesc")}</p>
+          <form className="ct-cloud-form" onSubmit={(e) => void handleSeafileLogin(e)}>
+            <label className="ct-cloud-field">
+              <span>{t("cloudWebDavUrl")}</span>
+              <input
+                type="url"
+                placeholder="https://seafile.example.com"
+                value={seafileUrl}
+                onChange={(e) => setSeafileUrl(e.target.value)}
+                required
+              />
+            </label>
+            <label className="ct-cloud-field">
+              <span>{t("cloudSeafileUsername")}</span>
+              <input
+                type="text"
+                value={seafileUser}
+                onChange={(e) => setSeafileUser(e.target.value)}
+                required
+                autoComplete="username"
+              />
+            </label>
+            <label className="ct-cloud-field">
+              <span>{t("cloudFilenPassword")}</span>
+              <input
+                type="password"
+                value={seafilePass}
+                onChange={(e) => setSeafilePass(e.target.value)}
+                required
+                autoComplete="current-password"
+              />
+            </label>
+            <label className="ct-cloud-field">
+              <span>{t("cloudFilen2fa")}</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder={t("cloudOptional")}
+                value={seafileOtp}
+                onChange={(e) => setSeafileOtp(e.target.value)}
+              />
+            </label>
+            <div className="ct-cloud-actions">
+              <button type="submit" className="btn-primary" disabled={busy}>
+                {busy ? <Loader2 size={15} className="spin" /> : <Cloud size={15} />}
+                <span>{t("cloudWebDavSignInBtn", { name: activeProvider.display_name })}</span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {activeProvider?.implemented && activeProvider.account && (
         <>
           <section className="ct-setting">
@@ -492,7 +571,16 @@ export function CloudSyncSection({
                     <button
                       type="button"
                       className="btn-primary"
-                      disabled={loadingFolders || busy}
+                      disabled={
+                        loadingFolders ||
+                        busy ||
+                        (activeProvider.id === "seafile" && stack.length <= 1)
+                      }
+                      title={
+                        activeProvider.id === "seafile" && stack.length <= 1
+                          ? t("cloudSeafilePickLibraryHint")
+                          : undefined
+                      }
                       onClick={() => void pickCurrentFolder()}
                     >
                       <Check size={14} />
