@@ -900,6 +900,44 @@ pub async fn reharvest_chat_widgets(
     Ok(Json(ReharvestWidgetsResponse { harvested }))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RefetchChatVideoRequest {
+    pub node_id: String,
+    #[serde(default)]
+    pub attachment_id: Option<String>,
+}
+
+pub async fn refetch_chat_video(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<RefetchChatVideoRequest>,
+) -> ApiResult<ChatDocument> {
+    let (store, db, local_cache_dir) = {
+        let rt = state.runtime.read().await;
+        match rt.store.clone() {
+            Some(s) => (s, rt.db.clone(), rt.local_cache_dir.clone()),
+            None => {
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "Archive directory not configured",
+                ));
+            }
+        }
+    };
+    let updated = connectome_core::refetch_gemini_video_for_chat(
+        &store,
+        &local_cache_dir,
+        &id,
+        &req.node_id,
+        req.attachment_id.as_deref(),
+    )
+    .await
+    .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let store_c = store.clone();
+    let _ = tokio::task::spawn_blocking(move || sync_from_archive(&db, &store_c)).await;
+    Ok(Json(updated))
+}
+
 pub async fn serve_map_tile(
     State(state): State<AppState>,
     Path((z, x, y)): Path<(u32, u32, String)>,

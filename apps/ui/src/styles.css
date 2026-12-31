@@ -6586,6 +6586,11 @@ html, body, #root {
   opacity: 0.72;
 }
 
+.gem-video-center-play.is-loading {
+  padding-left: 0;
+  cursor: wait;
+}
+
 .gem-video-top-actions {
   position: absolute;
   top: 12px;

@@ -115,6 +115,11 @@ export interface ApiClient {
   ): Promise<void>;
   getWidgetSource(sha256: string): Promise<string>;
   reharvestChatWidgets(chatId: string): Promise<{ harvested: number }>;
+  refetchChatVideo(
+    chatId: string,
+    nodeId: string,
+    attachmentId?: string | null,
+  ): Promise<ChatDocument>;
   getMapRoute(from: string, to: string): Promise<MapRouteGeometry | null>;
   mapTileUrl(z: number, x: number, y: number): string;
   getMapTileDataUrl?(z: number, x: number, y: number): Promise<string>;
@@ -408,6 +413,18 @@ export class TauriApiClient implements ApiClient {
 
   reharvestChatWidgets(chatId: string): Promise<{ harvested: number }> {
     return invoke<{ harvested: number }>("reharvest_chat_widgets", { chatId });
+  }
+
+  refetchChatVideo(
+    chatId: string,
+    nodeId: string,
+    attachmentId?: string | null,
+  ): Promise<ChatDocument> {
+    return invoke<ChatDocument>("refetch_chat_video", {
+      chatId,
+      nodeId,
+      attachmentId: attachmentId ?? null,
+    });
   }
 
   getMapRoute(from: string, to: string): Promise<MapRouteGeometry | null> {
@@ -1460,6 +1477,23 @@ export class HttpApiClient implements ApiClient {
     return this.request<{ harvested: number }>(
       `/api/v1/chats/${encodeURIComponent(chatId)}/reharvest-widgets`,
       { method: "POST" },
+    );
+  }
+
+  refetchChatVideo(
+    chatId: string,
+    nodeId: string,
+    attachmentId?: string | null,
+  ): Promise<ChatDocument> {
+    return this.request<ChatDocument>(
+      `/api/v1/chats/${encodeURIComponent(chatId)}/refetch-video`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          node_id: nodeId,
+          attachment_id: attachmentId ?? null,
+        }),
+      },
     );
   }
 

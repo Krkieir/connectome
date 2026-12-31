@@ -1606,6 +1606,8 @@ export function ChatView({
                           attachment={matchedAtt}
                           client={client}
                           sourceUrl={chat.source_url}
+                          chatId={chat.id}
+                          nodeId={node.id}
                         />
                       );
                     })}

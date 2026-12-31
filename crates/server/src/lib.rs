@@ -163,6 +163,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/chats/{id}/annotation", post(api::save_annotation))
         .route("/chats/{id}/pin", post(api::toggle_pin_chat))
         .route("/chats/{id}/reharvest-widgets", post(api::reharvest_chat_widgets))
+        .route("/chats/{id}/refetch-video", post(api::refetch_chat_video))
         .route("/maps/tile/{z}/{x}/{y}", get(api::serve_map_tile))
         .route("/maps/route", get(api::get_map_route_route))
         .route("/annotations/{id}", put(api::save_annotation))

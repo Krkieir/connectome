@@ -4273,6 +4273,46 @@ pub async fn reharvest_chat_widgets(
 }
 
 #[tauri::command]
+pub async fn refetch_chat_video(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    chat_id: String,
+    node_id: String,
+    attachment_id: Option<String>,
+) -> Result<ChatDocument, String> {
+    let (store, db, local_cache_dir) = {
+        let rt = state.runtime.read().await;
+        (
+            rt.store
+                .clone()
+                .ok_or_else(|| "Archive directory is not configured".to_string())?,
+            rt.db.clone(),
+            rt.local_cache_dir.clone(),
+        )
+    };
+    let updated = connectome_core::refetch_gemini_video_for_chat(
+        &store,
+        &local_cache_dir,
+        &chat_id,
+        &node_id,
+        attachment_id.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let store_c = store.clone();
+    let _ = tokio::task::spawn_blocking(move || sync_from_archive(&db, &store_c)).await;
+    let _ = app.emit(
+        "archive-updated",
+        IndexUpdateEvent {
+            updated_chat_ids: vec![chat_id],
+            removed_chat_ids: Vec::new(),
+            updated_annotation_chat_ids: Vec::new(),
+        },
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
 pub async fn get_map_route(
     from: String,
     to: String,

@@ -255,6 +255,7 @@ pub fn run() {
             commands::ai_embedding_status,
             commands::ai_rebuild_embeddings,
             commands::reharvest_chat_widgets,
+            commands::refetch_chat_video,
             commands::get_map_route,
             commands::get_map_tile_data_url,
             projects_commands::list_projects_cmd,

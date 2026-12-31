@@ -17,6 +17,7 @@ import {
   Headphones,
   HelpCircle,
   Layers,
+  Loader2,
   LocateFixed,
   MapPin,
   Maximize2,
@@ -2984,15 +2985,23 @@ export function GeminiVideoPlayerCard({
   attachment,
   client,
   sourceUrl,
+  chatId,
+  nodeId,
 }: {
   item: GeneratedVideoMeta;
   attachment?: AttachmentRef;
   client: ApiClient;
   sourceUrl?: string | null;
+  chatId?: string;
+  nodeId?: string;
 }) {
   const t = useTranslator(geminiCardsDict);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [resolvedAtt, setResolvedAtt] = useState<AttachmentRef | undefined>(attachment);
+  const [fetching, setFetching] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [autoPlayAfterFetch, setAutoPlayAfterFetch] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -3003,15 +3012,20 @@ export function GeminiVideoPlayerCard({
   const [mediaError, setMediaError] = useState(false);
   const hideTimerRef = useRef<number | null>(null);
 
-  const hasLocalBytes =
-    !!attachment &&
-    !!attachment.relative_path &&
-    !/^https?:\/\//i.test(attachment.relative_path) &&
-    (attachment.size_bytes > 0 || !!attachment.sha256);
+  useEffect(() => {
+    setResolvedAtt(attachment);
+  }, [attachment]);
 
-  const localUrl = hasLocalBytes && attachment ? client.mediaUrl(attachment.relative_path) : "";
-  const attMime = (attachment?.mime_type ?? "").toLowerCase();
-  const relLower = (attachment?.relative_path ?? "").toLowerCase();
+  const activeAtt = resolvedAtt;
+  const hasLocalBytes =
+    !!activeAtt &&
+    !!activeAtt.relative_path &&
+    !/^https?:\/\//i.test(activeAtt.relative_path) &&
+    (activeAtt.size_bytes > 0 || !!activeAtt.sha256);
+
+  const localUrl = hasLocalBytes && activeAtt ? client.mediaUrl(activeAtt.relative_path) : "";
+  const attMime = (activeAtt?.mime_type ?? "").toLowerCase();
+  const relLower = (activeAtt?.relative_path ?? "").toLowerCase();
   const isPosterImage =
     hasLocalBytes &&
     (attMime.startsWith("image/") ||
@@ -3024,6 +3038,7 @@ export function GeminiVideoPlayerCard({
     !isPosterImage &&
     (attMime.startsWith("video/") || relLower.endsWith(".mp4") || relLower.endsWith(".webm"));
 
+  const canRefetch = Boolean(chatId && nodeId);
   const openHref = sourceUrl || item.download_url || "";
   const downloadHref = isLocalVideo ? localUrl : item.download_url || sourceUrl || "";
   const filename = item.filename ?? `${item.title || "video"}.mp4`;
@@ -3037,6 +3052,42 @@ export function GeminiVideoPlayerCard({
     setMediaError(false);
     setControlsVisible(true);
   }, [localUrl]);
+
+  useEffect(() => {
+    if (isLocalVideo && autoPlayAfterFetch && videoRef.current) {
+      setAutoPlayAfterFetch(false);
+      void videoRef.current.play().catch(() => {});
+    }
+  }, [isLocalVideo, autoPlayAfterFetch, localUrl]);
+
+  const handleRefetch = async () => {
+    if (!chatId || !nodeId || fetching) return;
+    setFetching(true);
+    setFetchError(null);
+    try {
+      const updated = await client.refetchChatVideo(
+        chatId,
+        nodeId,
+        item.attachment_id ?? activeAtt?.id ?? null,
+      );
+      const node = updated.nodes[nodeId];
+      const nextAtt = node?.attachments.find(
+        (a) =>
+          (item.attachment_id && a.id === item.attachment_id) ||
+          a.mime_type.toLowerCase().startsWith("video/"),
+      );
+      if (nextAtt && nextAtt.mime_type.toLowerCase().startsWith("video/")) {
+        setResolvedAtt(nextAtt);
+        setAutoPlayAfterFetch(true);
+      } else {
+        setFetchError(t("videoLoadError"));
+      }
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setFetching(false);
+    }
+  };
 
   useEffect(() => {
     if (videoRef.current) {
@@ -3274,7 +3325,22 @@ export function GeminiVideoPlayerCard({
           <div className="gem-video-poster-wrap">
             <img src={localUrl} alt={item.title} className="gem-video-poster-img" />
             <div className="gem-video-poster-scrim" />
-            {openHref ? (
+            {canRefetch ? (
+              <button
+                type="button"
+                className={`gem-video-center-play ${fetching ? "is-loading" : ""}`}
+                aria-label={fetching ? t("videoLoading") : t("videoPlay")}
+                title={fetching ? t("videoLoading") : t("videoPlay")}
+                disabled={fetching}
+                onClick={() => void handleRefetch()}
+              >
+                {fetching ? (
+                  <Loader2 size={26} className="spin" />
+                ) : (
+                  <Play size={26} fill="currentColor" strokeWidth={1.6} />
+                )}
+              </button>
+            ) : openHref ? (
               <a
                 href={openHref}
                 target="_blank"
@@ -3317,13 +3383,36 @@ export function GeminiVideoPlayerCard({
               )}
             </div>
             <div className="gem-video-poster-caption">
-              <span className="gem-video-poster-hint">{t("videoPosterOnlyHint")}</span>
+              <span className="gem-video-poster-hint">
+                {fetching
+                  ? t("videoLoading")
+                  : fetchError
+                    ? t("videoFetchFailed", { error: fetchError })
+                    : t("videoPosterOnlyHint")}
+              </span>
             </div>
           </div>
         ) : (
           <div className="gem-video-offline">
-            <p>{mediaError ? t("videoLoadError") : t("videoNotDownloaded")}</p>
+            <p>
+              {fetchError
+                ? t("videoFetchFailed", { error: fetchError })
+                : mediaError
+                  ? t("videoLoadError")
+                  : t("videoNotDownloaded")}
+            </p>
             <div className="gem-video-offline-actions">
+              {canRefetch && (
+                <button
+                  type="button"
+                  className="gem-maps-btn"
+                  disabled={fetching}
+                  onClick={() => void handleRefetch()}
+                >
+                  {fetching ? <Loader2 size={13} className="spin" /> : <RotateCw size={13} />}
+                  <span>{fetching ? t("videoLoading") : t("videoRetry")}</span>
+                </button>
+              )}
               {openHref && (
                 <a
                   href={openHref}
