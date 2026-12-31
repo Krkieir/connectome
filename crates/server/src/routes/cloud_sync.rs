@@ -7,10 +7,10 @@ use axum::http::StatusCode;
 use chrono::Utc;
 use connectome_core::cloud::{
     CLOUD_PROVIDER_NONE, CloudPersistedStatus, CloudSyncConfig, CloudSyncDirection,
-    CloudSyncEngine, CloudSyncProgress, CloudSyncSnapshot, FilenService, RemoteFolder,
-    SeafileService, WebDavService, build_cloud_sync_snapshot, find_cloud_service,
-    load_cloud_persisted_status, load_cloud_sync_config, save_cloud_persisted_status,
-    save_cloud_sync_config,
+    CloudSyncEngine, CloudSyncProgress, CloudSyncSnapshot, DropboxService, FilenService,
+    GoogleDriveService, OAuthStartResult, RemoteFolder, SeafileService, WebDavService,
+    build_cloud_sync_snapshot, find_cloud_service, load_cloud_persisted_status,
+    load_cloud_sync_config, save_cloud_persisted_status, save_cloud_sync_config,
 };
 use connectome_index::{GraphConfig, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::{Deserialize, Serialize};
@@ -234,6 +234,84 @@ pub async fn seafile_login(
     let mut cfg = load_cloud_sync_config(&cache_dir);
     if cfg.provider == CLOUD_PROVIDER_NONE {
         cfg.provider = "seafile".to_string();
+        let _ = save_cloud_sync_config(&cache_dir, &cfg);
+    }
+    state.cloud_sync_notify.notify_one();
+    Ok(Json(current_snapshot(&state).await))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CloudOAuthStartRequest {
+    pub provider: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CloudOAuthCompleteRequest {
+    pub provider: String,
+    pub code_or_url: String,
+}
+
+pub async fn cloud_oauth_start(
+    State(state): State<AppState>,
+    Json(req): Json<CloudOAuthStartRequest>,
+) -> ApiResult<OAuthStartResult> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    let res = match req.provider.as_str() {
+        "dropbox" => DropboxService::start_oauth(
+            &cache_dir,
+            &req.client_id,
+            req.client_secret.as_deref(),
+            req.redirect_uri.as_deref(),
+        ),
+        "gdrive" => GoogleDriveService::start_oauth(
+            &cache_dir,
+            &req.client_id,
+            req.client_secret.as_deref(),
+            req.redirect_uri.as_deref(),
+        ),
+        other => {
+            return Err(api_err(
+                StatusCode::BAD_REQUEST,
+                format!("Unsupported OAuth cloud provider: {other}"),
+            ));
+        }
+    }
+    .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+    Ok(Json(res))
+}
+
+pub async fn cloud_oauth_complete(
+    State(state): State<AppState>,
+    Json(req): Json<CloudOAuthCompleteRequest>,
+) -> ApiResult<CloudSyncSnapshot> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    match req.provider.as_str() {
+        "dropbox" => {
+            DropboxService::complete_oauth(&cache_dir, &req.code_or_url)
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+        }
+        "gdrive" => {
+            GoogleDriveService::complete_oauth(&cache_dir, &req.code_or_url)
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
+        }
+        other => {
+            return Err(api_err(
+                StatusCode::BAD_REQUEST,
+                format!("Unsupported OAuth cloud provider: {other}"),
+            ));
+        }
+    }
+    let mut cfg = load_cloud_sync_config(&cache_dir);
+    if cfg.provider == CLOUD_PROVIDER_NONE {
+        cfg.provider = req.provider;
         let _ = save_cloud_sync_config(&cache_dir, &cfg);
     }
     state.cloud_sync_notify.notify_one();

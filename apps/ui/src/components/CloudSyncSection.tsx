@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   Cloud,
+  ExternalLink,
   Folder,
   FolderPlus,
   Loader2,
@@ -88,6 +89,13 @@ export function CloudSyncSection({
   const [seafileUser, setSeafileUser] = useState("");
   const [seafilePass, setSeafilePass] = useState("");
   const [seafileOtp, setSeafileOtp] = useState("");
+
+  // OAuth PKCE form (Dropbox / Google Drive)
+  const [oauthClientId, setOauthClientId] = useState("");
+  const [oauthClientSecret, setOauthClientSecret] = useState("");
+  const [oauthRedirectUri, setOauthRedirectUri] = useState("");
+  const [oauthAuthUrl, setOauthAuthUrl] = useState<string | null>(null);
+  const [oauthCode, setOauthCode] = useState("");
 
   // Folder browser
   const [browsing, setBrowsing] = useState(false);
@@ -190,6 +198,54 @@ export function CloudSyncSection({
       setSeafilePass("");
       setSeafileOtp("");
       setStatus(t("cloudSeafileSignedIn"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOAuthStart = async (
+    e: React.FormEvent,
+    providerId: "dropbox" | "gdrive",
+  ) => {
+    e.preventDefault();
+    setError(null);
+    setStatus(null);
+    setBusy(true);
+    try {
+      const res = await client.cloudOAuthStart(
+        providerId,
+        oauthClientId,
+        oauthClientSecret || undefined,
+        oauthRedirectUri || undefined,
+      );
+      setOauthAuthUrl(res.auth_url);
+      setOauthCode("");
+      window.open(res.auth_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOAuthComplete = async (
+    e: React.FormEvent,
+    providerId: "dropbox" | "gdrive",
+    label: string,
+  ) => {
+    e.preventDefault();
+    setError(null);
+    setStatus(null);
+    setBusy(true);
+    try {
+      const snap = await client.cloudOAuthComplete(providerId, oauthCode);
+      setSnapshot(snap);
+      setOauthAuthUrl(null);
+      setOauthCode("");
+      setOauthClientSecret("");
+      setStatus(t("cloudOAuthSignedIn", { name: label }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -336,6 +392,8 @@ export function CloudSyncSection({
                 setSelectedProvider(p.id);
                 setBrowsing(false);
                 setError(null);
+                setOauthAuthUrl(null);
+                setOauthCode("");
               }}
             >
               <span>{p.display_name}</span>
@@ -518,6 +576,115 @@ export function CloudSyncSection({
           </form>
         </section>
       )}
+
+      {(activeProvider?.id === "dropbox" || activeProvider?.id === "gdrive") &&
+        !activeProvider.account && (
+          <section className="ct-setting">
+            <h3>{t("cloudWebDavSignInTitle", { name: activeProvider.display_name })}</h3>
+            <p>
+              {activeProvider.id === "dropbox"
+                ? t("cloudDropboxOAuthDesc")
+                : t("cloudGDriveOAuthDesc")}
+            </p>
+            <form
+              className="ct-cloud-form"
+              onSubmit={(e) =>
+                void handleOAuthStart(
+                  e,
+                  activeProvider.id === "gdrive" ? "gdrive" : "dropbox",
+                )
+              }
+            >
+              <label className="ct-cloud-field">
+                <span>{t("cloudOAuthClientId")}</span>
+                <input
+                  type="text"
+                  placeholder={t("cloudOAuthClientIdPlaceholder")}
+                  value={oauthClientId}
+                  onChange={(e) => setOauthClientId(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="ct-cloud-field">
+                <span>{t("cloudOAuthClientSecret")}</span>
+                <input
+                  type="password"
+                  placeholder={t("cloudOptional")}
+                  value={oauthClientSecret}
+                  onChange={(e) => setOauthClientSecret(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="ct-cloud-field">
+                <span>{t("cloudOAuthRedirectUri")}</span>
+                <input
+                  type="text"
+                  placeholder={
+                    activeProvider.id === "gdrive"
+                      ? "http://127.0.0.1:53682/callback"
+                      : t("cloudOptional")
+                  }
+                  value={oauthRedirectUri}
+                  onChange={(e) => setOauthRedirectUri(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+              <div className="ct-cloud-actions">
+                <button type="submit" className="btn-primary" disabled={busy}>
+                  {busy ? <Loader2 size={15} className="spin" /> : <ExternalLink size={15} />}
+                  <span>{t("cloudOAuthStartBtn", { name: activeProvider.display_name })}</span>
+                </button>
+                {oauthAuthUrl && (
+                  <a
+                    href={oauthAuthUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary"
+                  >
+                    <ExternalLink size={14} />
+                    <span>{t("cloudOAuthOpenLink")}</span>
+                  </a>
+                )}
+              </div>
+            </form>
+
+            {oauthAuthUrl && (
+              <form
+                className="ct-cloud-form"
+                style={{ marginTop: 12 }}
+                onSubmit={(e) =>
+                  void handleOAuthComplete(
+                    e,
+                    activeProvider.id === "gdrive" ? "gdrive" : "dropbox",
+                    activeProvider.display_name,
+                  )
+                }
+              >
+                <label className="ct-cloud-field">
+                  <span>{t("cloudOAuthCodeLabel")}</span>
+                  <input
+                    type="text"
+                    placeholder={t("cloudOAuthCodePlaceholder")}
+                    value={oauthCode}
+                    onChange={(e) => setOauthCode(e.target.value)}
+                    required
+                    autoComplete="off"
+                  />
+                </label>
+                <div className="ct-cloud-actions">
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={busy || !oauthCode.trim()}
+                  >
+                    {busy ? <Loader2 size={15} className="spin" /> : <Cloud size={15} />}
+                    <span>{t("cloudOAuthCompleteBtn")}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
 
       {activeProvider?.implemented && activeProvider.account && (
         <>

@@ -273,6 +273,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/cloud/filen/login", post(cloud_sync::filen_login))
         .route("/cloud/webdav/login", post(cloud_sync::webdav_login))
         .route("/cloud/seafile/login", post(cloud_sync::seafile_login))
+        .route("/cloud/oauth/start", post(cloud_sync::cloud_oauth_start))
+        .route("/cloud/oauth/complete", post(cloud_sync::cloud_oauth_complete))
         .route("/cloud/{provider}/logout", post(cloud_sync::cloud_logout))
         .route(
             "/cloud/{provider}/folders/list",

@@ -4,9 +4,10 @@ use std::time::Duration;
 use chrono::Utc;
 use connectome_core::cloud::{
     CLOUD_PROVIDER_NONE, CloudSyncConfig, CloudSyncDirection, CloudSyncEngine, CloudSyncProgress,
-    CloudSyncSnapshot, FilenService, RemoteFolder, SeafileService, WebDavService,
-    build_cloud_sync_snapshot, find_cloud_service, load_cloud_persisted_status,
-    load_cloud_sync_config, save_cloud_persisted_status, save_cloud_sync_config,
+    CloudSyncSnapshot, DropboxService, FilenService, GoogleDriveService, OAuthStartResult,
+    RemoteFolder, SeafileService, WebDavService, build_cloud_sync_snapshot, find_cloud_service,
+    load_cloud_persisted_status, load_cloud_sync_config, save_cloud_persisted_status,
+    save_cloud_sync_config,
 };
 use connectome_index::{GraphConfig, IndexUpdateEvent, rebuild_graph_edges, sync_from_archive};
 use serde::Serialize;
@@ -185,6 +186,62 @@ pub async fn seafile_sign_in_cmd(
     let mut cfg = load_cloud_sync_config(&cache_dir);
     if cfg.provider == CLOUD_PROVIDER_NONE {
         cfg.provider = "seafile".to_string();
+        let _ = save_cloud_sync_config(&cache_dir, &cfg);
+    }
+    state.cloud_sync_notify.notify_one();
+    Ok(current_snapshot(&state).await)
+}
+
+#[tauri::command]
+pub async fn cloud_oauth_start_cmd(
+    provider: String,
+    client_id: String,
+    client_secret: Option<String>,
+    redirect_uri: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<OAuthStartResult, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    match provider.as_str() {
+        "dropbox" => DropboxService::start_oauth(
+            &cache_dir,
+            &client_id,
+            client_secret.as_deref(),
+            redirect_uri.as_deref(),
+        ),
+        "gdrive" => GoogleDriveService::start_oauth(
+            &cache_dir,
+            &client_id,
+            client_secret.as_deref(),
+            redirect_uri.as_deref(),
+        ),
+        other => return Err(format!("Unsupported OAuth cloud provider: {other}")),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cloud_oauth_complete_cmd(
+    provider: String,
+    code_or_url: String,
+    state: State<'_, AppState>,
+) -> Result<CloudSyncSnapshot, String> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    match provider.as_str() {
+        "dropbox" => {
+            DropboxService::complete_oauth(&cache_dir, &code_or_url)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "gdrive" => {
+            GoogleDriveService::complete_oauth(&cache_dir, &code_or_url)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        other => return Err(format!("Unsupported OAuth cloud provider: {other}")),
+    }
+    let mut cfg = load_cloud_sync_config(&cache_dir);
+    if cfg.provider == CLOUD_PROVIDER_NONE {
+        cfg.provider = provider;
         let _ = save_cloud_sync_config(&cache_dir, &cfg);
     }
     state.cloud_sync_notify.notify_one();

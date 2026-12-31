@@ -19,6 +19,7 @@ import type {
   CloudSyncConfig,
   CloudSyncProgress,
   CloudSyncSnapshot,
+  CloudOAuthStartResult,
   McpGatewayConfig,
   McpGatewayView,
   McpToolInfo,
@@ -255,6 +256,16 @@ export interface ApiClient {
     username: string,
     password: string,
     twoFactorCode: string,
+  ): Promise<CloudSyncSnapshot>;
+  cloudOAuthStart(
+    provider: "dropbox" | "gdrive",
+    clientId: string,
+    clientSecret?: string,
+    redirectUri?: string,
+  ): Promise<CloudOAuthStartResult>;
+  cloudOAuthComplete(
+    provider: "dropbox" | "gdrive",
+    codeOrUrl: string,
   ): Promise<CloudSyncSnapshot>;
   cloudSignOut(provider: string): Promise<CloudSyncSnapshot>;
   cloudListFolders(provider: string, parentId: string): Promise<RemoteCloudFolder[]>;
@@ -1018,6 +1029,30 @@ export class TauriApiClient implements ApiClient {
       username,
       password,
       twoFactorCode,
+    });
+  }
+
+  cloudOAuthStart(
+    provider: "dropbox" | "gdrive",
+    clientId: string,
+    clientSecret?: string,
+    redirectUri?: string,
+  ): Promise<CloudOAuthStartResult> {
+    return invoke<CloudOAuthStartResult>("cloud_oauth_start_cmd", {
+      provider,
+      clientId,
+      clientSecret: clientSecret || null,
+      redirectUri: redirectUri || null,
+    });
+  }
+
+  cloudOAuthComplete(
+    provider: "dropbox" | "gdrive",
+    codeOrUrl: string,
+  ): Promise<CloudSyncSnapshot> {
+    return invoke<CloudSyncSnapshot>("cloud_oauth_complete_cmd", {
+      provider,
+      codeOrUrl,
     });
   }
 
@@ -2145,6 +2180,36 @@ export class HttpApiClient implements ApiClient {
         username,
         password,
         two_factor_code: twoFactorCode,
+      }),
+    });
+  }
+
+  cloudOAuthStart(
+    provider: "dropbox" | "gdrive",
+    clientId: string,
+    clientSecret?: string,
+    redirectUri?: string,
+  ): Promise<CloudOAuthStartResult> {
+    return this.request<CloudOAuthStartResult>("/api/v1/cloud/oauth/start", {
+      method: "POST",
+      body: JSON.stringify({
+        provider,
+        client_id: clientId,
+        client_secret: clientSecret || null,
+        redirect_uri: redirectUri || null,
+      }),
+    });
+  }
+
+  cloudOAuthComplete(
+    provider: "dropbox" | "gdrive",
+    codeOrUrl: string,
+  ): Promise<CloudSyncSnapshot> {
+    return this.request<CloudSyncSnapshot>("/api/v1/cloud/oauth/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        provider,
+        code_or_url: codeOrUrl,
       }),
     });
   }

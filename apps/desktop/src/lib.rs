@@ -238,6 +238,8 @@ pub fn run() {
             cloud_sync_commands::filen_sign_in_cmd,
             cloud_sync_commands::webdav_sign_in_cmd,
             cloud_sync_commands::seafile_sign_in_cmd,
+            cloud_sync_commands::cloud_oauth_start_cmd,
+            cloud_sync_commands::cloud_oauth_complete_cmd,
             cloud_sync_commands::cloud_sign_out_cmd,
             cloud_sync_commands::cloud_list_folders_cmd,
             cloud_sync_commands::cloud_create_folder_cmd,

@@ -1671,6 +1671,13 @@ export interface StartCloudSyncResponse {
   snapshot: CloudSyncSnapshot;
 }
 
+export interface CloudOAuthStartResult {
+  provider: string;
+  auth_url: string;
+  redirect_uri: string | null;
+  state: string;
+}
+
 export interface AppUpdateInfo {
   current_version: string;
   latest_version: string | null;
