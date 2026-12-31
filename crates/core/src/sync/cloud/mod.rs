@@ -1,6 +1,9 @@
+pub mod dropbox;
 pub mod engine;
 pub mod filen;
+pub mod gdrive;
 pub mod merge;
+pub mod oauth;
 pub mod seafile;
 pub mod state;
 pub mod webdav;
@@ -15,11 +18,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, write_atomic};
 
+pub use dropbox::{DROPBOX_ROOT_ID, DropboxService, DropboxSession, DropboxStorage};
 pub use engine::{
     CloudConflictNote, CloudSyncEngine, CloudSyncProgress, CloudSyncRunResult, CloudSyncSummary,
     collect_local_archive_files, should_sync_relative_path,
 };
 pub use filen::{FilenApi, FilenClient, FilenService, FilenSession};
+pub use gdrive::{
+    GDRIVE_DEFAULT_REDIRECT_URI, GDRIVE_ROOT_ID, GoogleDriveService, GoogleDriveSession,
+    GoogleDriveStorage,
+};
+pub use oauth::OAuthStartResult;
 pub use seafile::{SEAFILE_ROOT_ID, SeafileService, SeafileSession, SeafileStorage};
 pub use state::{CloudSyncBaseline, CloudSyncBaselineEntry, CloudSyncScope};
 pub use webdav::{WebDavService, WebDavSession, WebDavStorage};
@@ -223,13 +232,15 @@ pub struct CloudSyncSnapshot {
     pub status: CloudPersistedStatus,
 }
 
-/// Returns all implemented cloud services. Add Dropbox and Google Drive once OAuth client IDs are configured.
+/// Returns all implemented cloud services.
 pub fn implemented_cloud_services() -> Vec<Arc<dyn CloudService>> {
     vec![
         Arc::new(FilenService),
         Arc::new(WebDavService::nextcloud()),
         Arc::new(SeafileService),
         Arc::new(WebDavService::webdav()),
+        Arc::new(DropboxService),
+        Arc::new(GoogleDriveService),
     ]
 }
 
@@ -240,7 +251,7 @@ pub fn find_cloud_service(id: &str) -> Option<Arc<dyn CloudService>> {
 }
 
 pub fn list_cloud_providers(cache_dir: &Path, config: &CloudSyncConfig) -> Vec<CloudProviderInfo> {
-    let mut out: Vec<CloudProviderInfo> = implemented_cloud_services()
+    implemented_cloud_services()
         .into_iter()
         .map(|s| {
             let id = s.id().to_string();
@@ -254,25 +265,7 @@ pub fn list_cloud_providers(cache_dir: &Path, config: &CloudSyncConfig) -> Vec<C
                 coming_soon: false,
             }
         })
-        .collect();
-
-    // Planned providers requiring OAuth client IDs to plug into the same CloudService trait.
-    for (id, display_name) in [
-        ("dropbox", "Dropbox"),
-        ("gdrive", "Google Drive"),
-    ] {
-        out.push(CloudProviderInfo {
-            id: id.to_string(),
-            display_name: display_name.to_string(),
-            implemented: false,
-            coming_soon: true,
-            account: None,
-            root_folder_id: None,
-            folder: config.folders.get(id).cloned(),
-        });
-    }
-
-    out
+        .collect()
 }
 
 pub fn load_cloud_sync_config(cache_dir: &Path) -> CloudSyncConfig {
