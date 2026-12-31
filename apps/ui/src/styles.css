@@ -1102,6 +1102,12 @@ html, body, #root {
   padding: 14px;
 }
 
+.gemini-sync-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .gemini-sync-header, .gemini-sync-buttons {
   display: flex;
   align-items: center;
@@ -1428,13 +1434,16 @@ html, body, #root {
   margin-top: 8px;
 }
 
-.manual-cookie-body input {
+.manual-cookie-body input,
+.manual-cookie-body textarea {
   background: var(--gem-sys-color--surface-container);
   color: var(--gem-sys-color--on-surface);
   border: 1px solid var(--gem-sys-color--outline-variant);
   border-radius: 10px;
   padding: 8px 10px;
   font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
 }
 
 .gem-empty-hint {
@@ -1949,6 +1958,17 @@ html, body, #root {
   margin-left: auto;
   font-size: 11px;
   color: var(--gem-sys-color--on-surface-low);
+}
+
+.gem-account-edit {
+  flex: 1;
+  min-width: 0;
+  background: var(--gem-sys-color--surface);
+  color: var(--gem-sys-color--on-surface);
+  border: 1px solid var(--gem-sys-color--outline-variant);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12.5px;
 }
 
 /* Ambient Glow on Welcome Stage (from Gemini.exe sign_in.html) */

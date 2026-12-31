@@ -1604,6 +1604,14 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 12.5px;
 }
 
+.auth-badge.ok {
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
+.ct-source-body .gemini-sync-run .gemini-sync-buttons {
+  flex-wrap: nowrap;
+}
+
 .proj-drawer .gem-input {
   width: 100%;
   min-width: 0;

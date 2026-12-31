@@ -4,6 +4,7 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Plus,
   RefreshCw,
   Square,
   Upload,
@@ -29,6 +30,7 @@ export function DeepSeekSyncWidget({
   const [syncing, setSyncing] = useState(false);
   const [fullResync, setFullResync] = useState(false);
   const [progress, setProgress] = useState<GeminiSyncProgress | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualCookie, setManualCookie] = useState("");
   const [manualToken, setManualToken] = useState("");
@@ -159,50 +161,36 @@ export function DeepSeekSyncWidget({
   return (
     <div className="gemini-sync-card">
       <div className="gemini-sync-header">
-        <div className="gemini-sync-title">
-          <strong>{t("widgetDeepSeekTitle")}</strong>
-        </div>
+        <span className="gemini-sync-title">{t("widgetDeepSeekTitle")}</span>
         {auth?.authenticated ? (
-          <span className="status-pill ok">
-            <CheckCircle2 size={13} />
-            <span>
-              {auth.label && auth.label !== "DeepSeek" ? auth.label : t("sessionActive")}
-              {auth.source ? ` (${auth.source})` : ""}
-            </span>
+          <span className="auth-badge ok">
+            <CheckCircle2 size={12} />
+            <span>{t("widgetGeminiSignedIn", { source: auth.source ?? "" })}</span>
           </span>
         ) : (
-          <span className="status-pill">{t("notConnectedNeutral")}</span>
+          <span className="auth-badge">{t("widgetGeminiNotAuth")}</span>
         )}
       </div>
 
-      <ProviderAccountsBar
-        client={client}
-        provider="deepseek"
-        supportsToken
-        cookiePlaceholder={t("widgetDeepSeekCookiePlaceholder")}
-        tokenPlaceholder={t("widgetDeepSeekTokenPlaceholder")}
-        refreshKey={auth?.updated_at ?? String(auth?.authenticated ?? false)}
-        onChanged={() => {
-          void refreshAuth();
-          onSyncFinished?.();
-        }}
-        onError={(msg) => setError(msg)}
-      />
-
-      <div className="gemini-sync-actions">
-        <button type="button" className="btn-secondary" onClick={handleOpenLogin} disabled={syncing}>
+      <div className="gemini-sync-buttons">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => void handleOpenLogin()}
+          disabled={syncing}
+        >
           <LogIn size={14} />
           <span>{t("widgetDeepSeekSignIn")}</span>
         </button>
 
-        <button type="button" className="btn-secondary" onClick={() => void refreshAuth()} disabled={syncing}>
-          <RefreshCw size={14} />
-          <span>{t("checkSession")}</span>
-        </button>
-
-        <button type="button" className="btn-secondary" onClick={() => setShowManual((v) => !v)} disabled={syncing}>
-          <KeyRound size={14} />
-          <span>Cookie / Token</span>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => setShowAdd((v) => !v)}
+          disabled={syncing}
+        >
+          <Plus size={14} />
+          <span>{t("addAccount")}</span>
         </button>
 
         <button
@@ -227,16 +215,100 @@ export function DeepSeekSyncWidget({
           }}
         />
 
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => void refreshAuth()}
+          disabled={syncing}
+          title={t("checkSession")}
+        >
+          <RefreshCw size={14} />
+        </button>
+
         {auth?.authenticated && (
-          <button type="button" className="btn-secondary" onClick={handleLogout} disabled={syncing}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void handleLogout()}
+            disabled={syncing}
+            title={t("signOut")}
+          >
             <LogOut size={14} />
-            <span>{t("signOut")}</span>
           </button>
         )}
       </div>
 
-      {showManual && (
-        <div className="manual-cookies-box">
+      <ProviderAccountsBar
+        client={client}
+        provider="deepseek"
+        supportsToken
+        cookiePlaceholder={t("widgetDeepSeekCookiePlaceholder")}
+        tokenPlaceholder={t("widgetDeepSeekTokenPlaceholder")}
+        refreshKey={auth?.updated_at ?? String(auth?.authenticated ?? false)}
+        showAdd={showAdd}
+        onShowAddChange={setShowAdd}
+        onChanged={() => {
+          void refreshAuth();
+          onSyncFinished?.();
+        }}
+        onError={(msg) => setError(msg)}
+      />
+
+      {auth?.authenticated && (
+        <div className="gemini-sync-run">
+          <label className="checkbox-inline">
+            <input
+              type="checkbox"
+              checked={fullResync}
+              onChange={(e) => setFullResync(e.target.checked)}
+              disabled={syncing}
+            />
+            <span>{t("fullResync")}</span>
+          </label>
+          <div className="gemini-sync-buttons">
+            <button
+              type="button"
+              className="btn-primary w-full"
+              onClick={() => void handleSync()}
+              disabled={syncing || !archiveReady}
+            >
+              <RefreshCw size={14} className={syncing ? "spin" : ""} />
+              <span>{t("widgetDeepSeekSyncBtn")}</span>
+            </button>
+            {syncing && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => void client.cancelDeepSeekSync()}
+                title={t("stop")}
+              >
+                <Square size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {progress && (
+        <SyncProgressPanel
+          scope="deepseek"
+          progress={progress}
+          syncing={syncing}
+          onCancel={() => void client.cancelDeepSeekSync()}
+          onDismiss={() => setProgress(null)}
+        />
+      )}
+
+      <details
+        className="manual-cookie-spoiler"
+        open={showManual}
+        onToggle={(e) => setShowManual((e.target as HTMLDetailsElement).open)}
+      >
+        <summary>
+          <KeyRound size={12} />
+          <span>{t("widgetGeminiManualSpoiler")}</span>
+        </summary>
+        <div className="manual-cookie-body">
           <textarea
             rows={2}
             value={manualCookie}
@@ -249,44 +321,19 @@ export function DeepSeekSyncWidget({
             onChange={(e) => setManualToken(e.target.value)}
             placeholder={t("widgetDeepSeekTokenPlaceholder")}
           />
-          <div className="manual-cookies-actions">
-            <button type="button" className="btn-primary" onClick={handleSaveManual}>
-              {t("saveSession")}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => void handleSaveManual()}
+            disabled={!manualCookie.trim() && !manualToken.trim()}
+          >
+            {t("saveSession")}
+          </button>
         </div>
-      )}
+      </details>
 
-      <div className="gemini-sync-run-row">
-        {!syncing ? (
-          <button type="button" className="btn-primary" onClick={handleSync} disabled={!archiveReady || !auth?.authenticated}>
-            <RefreshCw size={14} />
-            <span>{t("widgetDeepSeekSyncBtn")}</span>
-          </button>
-        ) : (
-          <button type="button" className="btn-secondary" onClick={() => void client.cancelDeepSeekSync()}>
-            <Square size={14} />
-            <span>{t("stop")}</span>
-          </button>
-        )}
-
-        <label className="checkbox-inline">
-          <input type="checkbox" checked={fullResync} onChange={(e) => setFullResync(e.target.checked)} disabled={syncing} />
-          <span>{t("fullResync")}</span>
-        </label>
-      </div>
-
-      {progress && (
-        <SyncProgressPanel
-          scope="deepseek"
-          progress={progress}
-          syncing={syncing}
-          onCancel={() => void client.cancelDeepSeekSync()}
-          onDismiss={() => setProgress(null)}
-        />
-      )}
-      {loginMsg && <div className="status-pill ok">{loginMsg}</div>}
-      {importMsg && <div className="status-pill ok">{importMsg}</div>}
+      {loginMsg && <div className="auth-badge ok">{loginMsg}</div>}
+      {importMsg && <div className="auth-badge ok">{importMsg}</div>}
       {error && <div className="error-banner">{error}</div>}
     </div>
   );
