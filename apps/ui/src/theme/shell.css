@@ -519,6 +519,207 @@ textarea:focus-visible {
   display: none;
 }
 
+/* Unified floating pill bubbles above the Connectome composer (desktop + mobile).
+   The desktop Gemini tab keeps .ct-tray so the embedded webview stays aligned with gemini_pane.css. */
+.ct-composer.ct-pills-mode {
+  max-width: 740px;
+}
+
+.ct-composer.ct-pills-mode .ct-home-top-row,
+.ct-composer.ct-pills-mode .ct-home-modes,
+.ct-composer.ct-pills-mode .ct-tray {
+  display: none;
+}
+
+.ct-composer.ct-pills-mode .ct-composer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-inline: 2px;
+}
+
+.ct-composer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 10%, transparent);
+  border-radius: 9999px;
+  background: var(--gem-sys-color--surface-container-high);
+  color: var(--gem-sys-color--on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
+}
+
+.ct-composer-pill.is-scoped {
+  border-color: color-mix(in srgb, var(--gem-sys-color--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--gem-sys-color--primary) 16%, var(--gem-sys-color--surface-container-high));
+}
+
+.ct-composer-pill:hover,
+.ct-composer-pill.active {
+  background: var(--gem-sys-color--surface-container-highest);
+  border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 20%, transparent);
+}
+
+.ct-composer-pill.is-static {
+  color: var(--gem-sys-color--on-surface-low);
+  cursor: default;
+}
+
+.ct-composer-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-composer-pill > svg {
+  flex-shrink: 0;
+}
+
+.ct-composer-pill .ct-pill-chev {
+  opacity: 0.65;
+}
+
+.ct-composer-pills .ct-menu {
+  min-width: 0;
+}
+
+.ct-composer-pills .ct-menu-popover {
+  bottom: calc(100% + 8px);
+  max-width: min(320px, calc(100vw - 24px));
+  border-radius: 20px;
+}
+
+.ct-composer.ct-pills-mode .gem-composer-capsule {
+  min-height: 52px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 24px;
+  background: var(--gem-sys-color--surface-container);
+  border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 10%, transparent);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.34);
+}
+
+:root[data-theme="light"] .ct-composer.ct-pills-mode .gem-composer-capsule {
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.08);
+}
+
+.ct-composer.ct-pills-mode .gem-composer-capsule.is-ask {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 13px 10px 8px 16px;
+}
+
+.ct-composer.ct-pills-mode .gem-composer-capsule.is-ask .gem-composer-textarea {
+  width: 100%;
+  min-height: 28px;
+  max-height: 160px;
+  padding: 0;
+}
+
+.ct-composer.ct-pills-mode .gem-composer-capsule.is-ask .gem-composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+  margin-left: -6px;
+}
+
+.ct-composer.ct-pills-mode .ct-composer-mode-btn,
+.ct-composer.ct-pills-mode .ct-composer-model-wrap,
+.ct-composer.ct-pills-mode .ct-composer-spacer {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.ct-composer.ct-pills-mode .gem-composer-actions-left {
+  flex: 1;
+  gap: 2px;
+}
+
+.ct-composer-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--gem-sys-color--on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
+}
+
+.ct-composer-model-pill:hover,
+.ct-composer-model-pill.active {
+  background: var(--hover-bg);
+  color: var(--gem-sys-color--on-surface-strong);
+}
+
+.ct-composer-model-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-composer-model-pill > svg {
+  flex-shrink: 0;
+}
+
+.ct-composer-model-pill .ct-pill-chev {
+  opacity: 0.65;
+}
+
+.ct-composer-model-wrap .ct-menu {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ct-composer-model-wrap .ct-menu-popover {
+  bottom: calc(100% + 12px);
+  max-width: min(320px, calc(100vw - 24px));
+  border-radius: 20px;
+}
+
+.ct-model-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.ct-composer.ct-pills-mode:has(textarea:focus) .gem-composer-capsule {
+  border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 24%, transparent);
+}
+
+.ct-composer.ct-pills-mode .gem-composer-circle-btn,
+.ct-composer.ct-pills-mode .gem-composer-send-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+}
+
+.ct-composer.ct-pills-mode .gem-composer-send-btn:disabled {
+  opacity: 0.32;
+  background: var(--gem-sys-color--surface-container-highest);
+  color: var(--gem-sys-color--on-surface-variant);
+}
+
 .gem-composer-circle-btn,
 .gem-composer-send-btn {
   display: inline-flex;
@@ -1163,9 +1364,25 @@ button.gem-hm-cell:hover {
     font-size: 13px;
   }
 
-  /* Exact Antigravity Mobile layout: floating pill bubbles above a compact unified OLED card */
+  /* Keep mobile Gemini tab in the compact floating pill layout too. */
   .ct-composer {
     max-width: 696px;
+  }
+
+  .ct-composer-pill {
+    height: 34px;
+  }
+
+  .ct-composer-pills .ct-menu {
+    max-width: 56%;
+  }
+
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule {
+    border-radius: 26px;
+  }
+
+  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-textarea {
+    max-height: 128px;
   }
 
   .ct-composer:not(.ct-row-only) .ct-home-top-row,
@@ -1183,168 +1400,11 @@ button.gem-hm-cell:hover {
     padding-inline: 2px;
   }
 
-  .ct-composer-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 100%;
-    height: 34px;
-    padding: 0 12px;
-    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
-    border-radius: 9999px;
-    background: var(--gem-sys-color--surface-container-high);
-    color: var(--gem-sys-color--on-surface);
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background var(--gem-transition-pill), border-color var(--gem-transition-pill);
-  }
-
-  .ct-composer-pill.is-scoped {
-    border-color: color-mix(in srgb, var(--gem-sys-color--primary) 55%, transparent);
-    background: color-mix(in srgb, var(--gem-sys-color--primary) 16%, var(--gem-sys-color--surface-container-high));
-  }
-
-  .ct-composer-pill:hover,
-  .ct-composer-pill.active {
-    background: var(--gem-sys-color--surface-container-highest);
-    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 18%, transparent);
-  }
-
-  .ct-composer-pill.is-static {
-    color: var(--gem-sys-color--on-surface-low);
-    cursor: default;
-  }
-
-  .ct-composer-pill > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .ct-composer-pill > svg {
-    flex-shrink: 0;
-  }
-
-  .ct-composer-pill .ct-pill-chev {
-    opacity: 0.65;
-  }
-
-  .ct-composer-pills .ct-menu {
-    min-width: 0;
-    max-width: 56%;
-  }
-
-  .ct-composer-pills .ct-menu-popover {
-    bottom: calc(100% + 8px);
-    max-width: min(320px, calc(100vw - 24px));
-    border-radius: 20px;
-  }
-
-  .ct-composer:not(.ct-row-only) .gem-composer-capsule {
-    min-height: 52px;
-    padding: 8px 8px 8px 16px;
-    border-radius: 26px;
-    background: var(--gem-sys-color--surface-container);
-    border: 1px solid color-mix(in srgb, var(--gem-sys-color--on-surface) 9%, transparent);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
-  }
-
-  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-    padding: 12px 10px 8px 16px;
-  }
-
-  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-textarea {
-    width: 100%;
-    min-height: 28px;
-    max-height: 128px;
-    padding: 0;
-  }
-
-  .ct-composer:not(.ct-row-only) .gem-composer-capsule.is-ask .gem-composer-actions {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    gap: 4px;
-    margin-left: -6px;
-  }
-
   .ct-composer-mode-btn,
   .ct-composer-model-wrap,
   .ct-composer-spacer {
     display: inline-flex;
     min-width: 0;
-  }
-
-  .gem-composer-actions-left {
-    flex: 1;
-    gap: 2px;
-  }
-
-  .ct-composer-model-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    max-width: 100%;
-    height: 32px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 9999px;
-    background: transparent;
-    color: var(--gem-sys-color--on-surface-variant);
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 1;
-    white-space: nowrap;
-    cursor: pointer;
-    transition: background var(--gem-transition-pill), color var(--gem-transition-pill);
-  }
-
-  .ct-composer-model-pill:hover,
-  .ct-composer-model-pill.active {
-    background: var(--hover-bg);
-    color: var(--gem-sys-color--on-surface-strong);
-  }
-
-  .ct-composer-model-pill > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .ct-composer-model-pill > svg {
-    flex-shrink: 0;
-  }
-
-  .ct-composer-model-pill .ct-pill-chev {
-    opacity: 0.65;
-  }
-
-  .ct-composer-model-wrap .ct-menu {
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .ct-composer-model-wrap .ct-menu-popover {
-    bottom: calc(100% + 12px);
-    max-width: min(320px, calc(100vw - 24px));
-    border-radius: 20px;
-  }
-
-  .ct-model-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 220px;
-    overflow-y: auto;
-    gap: 2px;
-  }
-
-  .ct-composer:not(.ct-row-only):has(textarea:focus) .gem-composer-capsule {
-    border-color: color-mix(in srgb, var(--gem-sys-color--on-surface) 22%, transparent);
   }
 
   .ct-composer.ct-row-only .ct-tray {

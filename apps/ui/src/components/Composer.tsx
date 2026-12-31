@@ -1139,7 +1139,7 @@ export function HomeBar({
 
   return (
     <Dock {...dockForMenu}>
-      <div className={`ct-composer ${rowOnly ? "ct-row-only" : ""}`}>
+      <div className={`ct-composer ${rowOnly ? "ct-row-only" : isConnectome ? "ct-pills-mode" : ""}`}>
         {!rowOnly && <ComposerPills {...dockForMenu} inChat={false} />}
         {!rowOnly && isConnectome && (
           <div className="ct-home-top-row">
@@ -1401,7 +1401,7 @@ export function Composer({
   const dictation = useDictation({ onText: onValueChange, onError: dock.onNotice });
   return (
     <Dock {...dock} isComposer>
-      <div className="ct-composer">
+      <div className="ct-composer ct-pills-mode">
         <ComposerPills {...dock} inChat={inChat} />
         <div className="gem-composer-capsule is-ask">
           <textarea
