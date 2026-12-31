@@ -1,6 +1,6 @@
 {
   "name": "connectome-ui",
-  "version": "0.3.1-rc.6",
+  "version": "0.3.1-rc.7",
   "private": true,
   "type": "module",
   "scripts": {
