@@ -2884,6 +2884,8 @@ pub struct ChatGptAuthStatus {
 pub struct ImportChatGptJsonResult {
     pub imported: usize,
     pub skipped: usize,
+    #[serde(default)]
+    pub media_imported: usize,
 }
 
 #[cfg(not(mobile))]
@@ -3588,7 +3590,97 @@ pub async fn import_chatgpt_json(
         return Err(e);
     }
 
-    Ok(ImportChatGptJsonResult { imported, skipped })
+    Ok(ImportChatGptJsonResult {
+        imported,
+        skipped,
+        media_imported: 0,
+    })
+}
+
+#[tauri::command]
+pub async fn import_chatgpt_zip(
+    file_path: String,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let path = std::path::PathBuf::from(file_path.trim());
+    if !path.is_file() {
+        return Err("Выбранный файл не найден".to_string());
+    }
+
+    let (local_cache_dir, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err("Папка архива не настроена".to_string());
+            }
+        };
+        (rt.local_cache_dir.clone(), store)
+    };
+
+    let store_for_import = store.clone();
+    let report_res = tokio::task::spawn_blocking(move || {
+        connectome_core::import_chatgpt_zip_file(&path, &store_for_import)
+    })
+    .await;
+
+    let report = match report_res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(e.to_string());
+        }
+        Err(e) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(format!("Ошибка потока импорта ZIP: {e}"));
+        }
+    };
+
+    if report.imported > 0 {
+        let store_clone = store.clone();
+        let db_path = local_cache_dir.join("cache.sqlite");
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = IndexDb::open(db_path) {
+                let _ = sync_from_archive(&db, &store_clone);
+            }
+        })
+        .await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(ImportChatGptJsonResult {
+        imported: report.imported,
+        skipped: report.skipped,
+        media_imported: report.media_imported,
+    })
+}
+
+#[tauri::command]
+pub async fn import_chatgpt_file(
+    file_path: String,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let trimmed = file_path.trim();
+    if trimmed.to_ascii_lowercase().ends_with(".zip") {
+        return import_chatgpt_zip(trimmed.to_string(), state).await;
+    }
+    let json_text = tokio::fs::read_to_string(trimmed)
+        .await
+        .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    import_chatgpt_json(json_text, state).await
 }
 
 #[tauri::command]
@@ -3613,6 +3705,109 @@ pub async fn import_perplexity_json(
         serde_json::from_str(&json_text).map_err(|e| format!("Некорректный JSON: {e}"))?;
     let docs = connectome_core::parse_perplexity_export(&raw).map_err(|e| e.to_string())?;
     import_desktop_generic_docs(docs, app, state).await
+}
+
+#[tauri::command]
+pub async fn import_grok_json(
+    json_text: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let raw: serde_json::Value =
+        serde_json::from_str(&json_text).map_err(|e| format!("Некорректный JSON: {e}"))?;
+    let docs = connectome_core::parse_grok_export(&raw)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|p| p.document)
+        .collect();
+    import_desktop_generic_docs(docs, app, state).await
+}
+
+#[tauri::command]
+pub async fn import_grok_zip(
+    file_path: String,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let path = std::path::PathBuf::from(file_path.trim());
+    if !path.is_file() {
+        return Err("Выбранный файл не найден".to_string());
+    }
+
+    let (local_cache_dir, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err("Папка архива не настроена".to_string());
+            }
+        };
+        (rt.local_cache_dir.clone(), store)
+    };
+
+    let store_for_import = store.clone();
+    let report_res = tokio::task::spawn_blocking(move || {
+        connectome_core::import_grok_zip_file(&path, &store_for_import)
+    })
+    .await;
+
+    let report = match report_res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(e.to_string());
+        }
+        Err(e) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(format!("Ошибка потока импорта ZIP: {e}"));
+        }
+    };
+
+    if report.imported > 0 {
+        let store_clone = store.clone();
+        let db_path = local_cache_dir.join("cache.sqlite");
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = IndexDb::open(db_path) {
+                let _ = sync_from_archive(&db, &store_clone);
+            }
+        })
+        .await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(ImportChatGptJsonResult {
+        imported: report.imported,
+        skipped: report.skipped,
+        media_imported: report.media_imported,
+    })
+}
+
+#[tauri::command]
+pub async fn import_grok_file(
+    file_path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ImportChatGptJsonResult, String> {
+    let trimmed = file_path.trim();
+    if trimmed.to_ascii_lowercase().ends_with(".zip") {
+        return import_grok_zip(trimmed.to_string(), state).await;
+    }
+    let json_text = tokio::fs::read_to_string(trimmed)
+        .await
+        .map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    import_grok_json(json_text, app, state).await
 }
 
 async fn import_desktop_generic_docs(
@@ -3678,7 +3873,11 @@ async fn import_desktop_generic_docs(
         return Err(e);
     }
 
-    Ok(ImportChatGptJsonResult { imported, skipped })
+    Ok(ImportChatGptJsonResult {
+        imported,
+        skipped,
+        media_imported: 0,
+    })
 }
 
 #[tauri::command]
@@ -3707,6 +3906,7 @@ pub async fn open_provider_login(
         "chatgpt" => open_chatgpt_login(app, state).await,
         "deepseek" => crate::commands_ext::open_deepseek_login(app, state).await,
         "perplexity" => crate::commands_ext::open_perplexity_login(app, state).await,
+        "grok" => crate::commands_ext::open_grok_login(app, state).await,
         other => Err(format!(
             "Вход для провайдера '{other}' пока не поддерживается"
         )),
@@ -3732,6 +3932,7 @@ pub async fn start_provider_sync(
         "antigravity" => start_antigravity_sync(full_resync, app, state).await.map(|_| ()),
         "deepseek" => crate::commands_ext::start_deepseek_sync(full_resync, app, state).await,
         "perplexity" => crate::commands_ext::start_perplexity_sync(full_resync, app, state).await,
+        "grok" => crate::commands_ext::start_grok_sync(full_resync, app, state).await,
         other => Err(format!(
             "Провайдер '{other}' пока не поддерживается онлайн-синхронизацией"
         )),
@@ -3889,6 +4090,7 @@ pub async fn save_auto_sync_config_cmd(
     status.sync_antigravity = saved.sync_antigravity;
     status.sync_deepseek = saved.sync_deepseek;
     status.sync_perplexity = saved.sync_perplexity;
+    status.sync_grok = saved.sync_grok;
     if saved.enabled {
         status.paused_reason = None;
         status.consecutive_errors = 0;
@@ -4195,6 +4397,40 @@ async fn run_desktop_auto_sync_cycle(app: &AppHandle, manual: bool) -> Result<()
                 Ok(last_error) => {
                     pause_err = last_error.filter(|e| is_auto_pause_error(e));
                     summary_parts.push(format!("Perplexity ({}): ok", px.label));
+                }
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
+            }
+        }
+    }
+
+    if cfg.sync_grok
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+    {
+        for gk in connectome_core::collect_provider_sync_accounts(&cache_dir, "grok") {
+            if pause_err.is_some() || state.sync_cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            match crate::commands_ext::run_desktop_grok_sync(
+                app,
+                &state,
+                &cache_dir,
+                &db,
+                &store,
+                &gk.cookie_header,
+                gk.user_agent.as_deref(),
+                false,
+            )
+            .await
+            {
+                Ok(last_error) => {
+                    pause_err = last_error.filter(|e| is_auto_pause_error(e));
+                    summary_parts.push(format!("Grok ({}): ok", gk.label));
                 }
                 Err(e) => {
                     if is_auto_pause_error(&e) {

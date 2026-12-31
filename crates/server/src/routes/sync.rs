@@ -1362,6 +1362,8 @@ pub struct ImportChatGptJsonRequest {
 pub struct ImportChatGptJsonResponse {
     pub imported: usize,
     pub skipped: usize,
+    #[serde(default)]
+    pub media_imported: usize,
 }
 
 pub async fn get_chatgpt_auth(
@@ -1939,7 +1941,132 @@ pub async fn import_chatgpt_json(
         return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e));
     }
 
-    Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
+    Ok(Json(ImportChatGptJsonResponse {
+        imported,
+        skipped,
+        media_imported: 0,
+    }))
+}
+
+pub async fn import_chatgpt_zip(
+    State(state): State<AppState>,
+    body: axum::body::Body,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    const MAX_ZIP_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+
+    let (db, store, local_cache_dir) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "Archive directory not configured",
+                ));
+            }
+        };
+        (rt.db.clone(), store, rt.local_cache_dir.clone())
+    };
+
+    let tmp_path = local_cache_dir.join(format!(
+        "chatgpt-import-{}-{}.zip",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    let _ = tokio::fs::create_dir_all(&local_cache_dir).await;
+
+    let write_res: Result<(), (StatusCode, String)> = async {
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let mut stream = body.into_data_stream();
+        let mut total_bytes = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+            if total_bytes > MAX_ZIP_UPLOAD_BYTES {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "ZIP-файл превышает лимит 2 ГБ".to_string(),
+                ));
+            }
+            file.write_all(&bytes)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if total_bytes == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Получен пустой ZIP-файл".to_string(),
+            ));
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err((status, msg)) = write_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        if let Some(w) = &state.runtime.read().await.watcher {
+            w.set_paused(false);
+        }
+        return Err(api_err(status, msg));
+    }
+
+    let tmp_for_import = tmp_path.clone();
+    let store_for_import = store.clone();
+    let report_res = tokio::task::spawn_blocking(move || {
+        connectome_core::import_chatgpt_zip_file(&tmp_for_import, &store_for_import)
+    })
+    .await;
+    let _ = tokio::fs::remove_file(&tmp_path).await;
+
+    let report = match report_res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(api_err(StatusCode::BAD_REQUEST, e.to_string()));
+        }
+        Err(e) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(api_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ошибка потока импорта ZIP: {e}"),
+            ));
+        }
+    };
+
+    if report.imported > 0 {
+        let store_clone = store.clone();
+        let db_clone = db.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || sync_from_archive(&db_clone, &store_clone)).await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(Json(ImportChatGptJsonResponse {
+        imported: report.imported,
+        skipped: report.skipped,
+        media_imported: report.media_imported,
+    }))
 }
 
 async fn import_generic_docs(
@@ -1998,7 +2125,11 @@ async fn import_generic_docs(
         return Err(api_err(StatusCode::INTERNAL_SERVER_ERROR, e));
     }
 
-    Ok(Json(ImportChatGptJsonResponse { imported, skipped }))
+    Ok(Json(ImportChatGptJsonResponse {
+        imported,
+        skipped,
+        media_imported: 0,
+    }))
 }
 
 pub async fn import_deepseek_json(
@@ -2021,6 +2152,141 @@ pub async fn import_perplexity_json(
     let docs = connectome_core::parse_perplexity_export(&raw)
         .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?;
     import_generic_docs(state, docs).await
+}
+
+pub async fn import_grok_json(
+    State(state): State<AppState>,
+    Json(req): Json<ImportChatGptJsonRequest>,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    let raw: serde_json::Value = serde_json::from_str(&req.json_text)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("Некорректный JSON: {e}")))?;
+    let docs = connectome_core::parse_grok_export(&raw)
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, e.to_string()))?
+        .into_iter()
+        .map(|p| p.document)
+        .collect();
+    import_generic_docs(state, docs).await
+}
+
+pub async fn import_grok_zip(
+    State(state): State<AppState>,
+    body: axum::body::Body,
+) -> ApiResult<ImportChatGptJsonResponse> {
+    use futures_util::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    const MAX_ZIP_UPLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+
+    let (db, store, local_cache_dir) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let store = match rt.store.clone() {
+            Some(s) => s,
+            None => {
+                if let Some(w) = &rt.watcher {
+                    w.set_paused(false);
+                }
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "Archive directory not configured",
+                ));
+            }
+        };
+        (rt.db.clone(), store, rt.local_cache_dir.clone())
+    };
+
+    let tmp_path = local_cache_dir.join(format!(
+        "grok-import-{}-{}.zip",
+        std::process::id(),
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    let _ = tokio::fs::create_dir_all(&local_cache_dir).await;
+
+    let write_res: Result<(), (StatusCode, String)> = async {
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let mut stream = body.into_data_stream();
+        let mut total_bytes = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk.map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+            total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+            if total_bytes > MAX_ZIP_UPLOAD_BYTES {
+                return Err((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "ZIP-файл превышает лимит 2 ГБ".to_string(),
+                ));
+            }
+            file.write_all(&bytes)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if total_bytes == 0 {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Получен пустой ZIP-файл".to_string(),
+            ));
+        }
+        Ok(())
+    }
+    .await;
+
+    if let Err((status, msg)) = write_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        if let Some(w) = &state.runtime.read().await.watcher {
+            w.set_paused(false);
+        }
+        return Err(api_err(status, msg));
+    }
+
+    let tmp_for_import = tmp_path.clone();
+    let store_for_import = store.clone();
+    let report_res = tokio::task::spawn_blocking(move || {
+        connectome_core::import_grok_zip_file(&tmp_for_import, &store_for_import)
+    })
+    .await;
+    let _ = tokio::fs::remove_file(&tmp_path).await;
+
+    let report = match report_res {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(api_err(StatusCode::BAD_REQUEST, e.to_string()));
+        }
+        Err(e) => {
+            if let Some(w) = &state.runtime.read().await.watcher {
+                w.set_paused(false);
+            }
+            return Err(api_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ошибка потока импорта ZIP: {e}"),
+            ));
+        }
+    };
+
+    if report.imported > 0 {
+        let store_clone = store.clone();
+        let db_clone = db.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || sync_from_archive(&db_clone, &store_clone)).await;
+    }
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+
+    Ok(Json(ImportChatGptJsonResponse {
+        imported: report.imported,
+        skipped: report.skipped,
+        media_imported: report.media_imported,
+    }))
 }
 
 pub async fn get_providers(State(state): State<AppState>) -> ApiResult<ProvidersSnapshot> {
@@ -2065,6 +2331,14 @@ pub async fn start_provider_sync(
         "perplexity" => {
             let full = payload.map(|p| p.0.full_resync).unwrap_or(false);
             crate::routes::sync_ext::start_perplexity_sync(
+                State(state),
+                Some(Json(crate::routes::sync_ext::StartProviderExtSyncRequest { full_resync: full })),
+            )
+            .await
+        }
+        "grok" => {
+            let full = payload.map(|p| p.0.full_resync).unwrap_or(false);
+            crate::routes::sync_ext::start_grok_sync(
                 State(state),
                 Some(Json(crate::routes::sync_ext::StartProviderExtSyncRequest { full_resync: full })),
             )
@@ -2242,6 +2516,7 @@ pub async fn save_auto_sync_config_route(
     status.sync_antigravity = saved.sync_antigravity;
     status.sync_deepseek = saved.sync_deepseek;
     status.sync_perplexity = saved.sync_perplexity;
+    status.sync_grok = saved.sync_grok;
     // Re-enabling or updating config clears any previous auto-pause so the user can resume cleanly.
     if saved.enabled {
         status.paused_reason = None;
@@ -2510,6 +2785,48 @@ async fn run_auto_sync_cycle(state: &AppState, manual: bool) -> Result<(), Strin
                         summary_parts.push(format!(
                             "Perplexity ({}): +{} / ↻{}",
                             px.label, prog.imported, prog.updated
+                        ));
+                    }
+                }
+                Err(e) => {
+                    if is_auto_pause_error(&e) {
+                        pause_err = Some(e.clone());
+                    }
+                    any_err = Some(e);
+                }
+            }
+        }
+    }
+
+    if cfg.sync_grok
+        && pause_err.is_none()
+        && !state.sync_cancel.load(Ordering::Relaxed)
+    {
+        for gk in connectome_core::collect_provider_sync_accounts(&cache_dir, "grok") {
+            if pause_err.is_some() || state.sync_cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            match crate::routes::sync_ext::run_grok_sync_task(
+                &state,
+                &cache_dir,
+                db.clone(),
+                store.clone(),
+                gk.cookie_header,
+                gk.user_agent,
+                false,
+            )
+            .await
+            {
+                Ok(()) => {
+                    if let Some(prog) = state.last_sync_progress.read().await.clone() {
+                        if let Some(err) = prog.last_error
+                            && is_auto_pause_error(&err)
+                        {
+                            pause_err = Some(err);
+                        }
+                        summary_parts.push(format!(
+                            "Grok ({}): +{} / ↻{}",
+                            gk.label, prog.imported, prog.updated
                         ));
                     }
                 }

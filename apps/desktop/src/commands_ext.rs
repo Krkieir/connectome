@@ -11,12 +11,14 @@ use std::time::Duration;
 
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
-    PerplexitySyncClient, download_deepseek_doc_attachments, download_perplexity_doc_attachments,
-    is_sync_history_complete, load_deepseek_session_file,
+    GrokSyncClient, PerplexitySyncClient, download_deepseek_doc_attachments,
+    download_perplexity_doc_attachments,
+    is_sync_history_complete, load_deepseek_session_file, load_grok_session_file,
     load_perplexity_session_file,
-    remove_deepseek_session_file, remove_perplexity_session_file, save_deepseek_session_file,
+    remove_deepseek_session_file, remove_grok_session_file, remove_perplexity_session_file,
+    save_deepseek_session_file, save_grok_session_file,
     save_perplexity_session_file, set_sync_history_complete, update_deepseek_session_identity,
-    update_perplexity_session_identity, ProviderAccountSummary,
+    update_grok_session_identity, update_perplexity_session_identity, ProviderAccountSummary,
     list_provider_accounts as core_list_provider_accounts,
     remove_provider_account as core_remove_provider_account,
     rename_provider_account as core_rename_provider_account,
@@ -995,6 +997,342 @@ pub async fn run_desktop_perplexity_sync(
     }
 
     finish_desktop_sync(app, state, db, store, "perplexity", total, imported, updated, skipped, errors, media_downloaded, last_error, changed_ids).await
+}
+
+// ---------- Grok ----------
+
+#[tauri::command]
+pub async fn open_grok_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+        let res = crate::android_login::open_login(
+            &app,
+            crate::android_login::LoginRequest {
+                profile_name: "grok".to_string(),
+                title: "Вход в Grok".to_string(),
+                start_url: "https://grok.com/".to_string(),
+                cookie_urls: vec!["https://grok.com/".to_string()],
+                js_eval_host: None,
+                js_eval_script: None,
+                auto_finish_url: None,
+                auto_finish_cookie: None,
+            },
+        )
+        .await?;
+        let jar = crate::android_login::merge_cookie_jar(&res.cookies, &["https://grok.com/"]);
+        if let Some(header) = crate::android_login::format_cookie_header(&jar) {
+            let _ = save_grok_session_file(&local_cache_dir, &header, None, "webview");
+            let _ = app.emit("grok-auth-updated", ());
+        }
+        return Ok(());
+    }
+    #[cfg(all(mobile, not(target_os = "android")))]
+    {
+        let _ = (app, state);
+        return Err("Вход через всплывающее окно недоступен на этой платформе — используйте ручной ввод cookie или импорт ZIP/JSON".to_string());
+    }
+    #[cfg(not(mobile))]
+    {
+        let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+        if let Some(existing) = app.get_webview_window("grok-login") {
+            let _ = existing.set_focus();
+            return Ok(());
+        }
+        let profile_dir = local_cache_dir.join("profiles/grok");
+        fs::create_dir_all(&profile_dir).map_err(|e| e.to_string())?;
+        let url = "https://grok.com/"
+            .parse::<tauri::Url>()
+            .map_err(|e| e.to_string())?;
+
+        let app_for_close = app.clone();
+        let cache_for_close = local_cache_dir.clone();
+        let win = WebviewWindowBuilder::new(&app, "grok-login", WebviewUrl::External(url))
+            .title("Вход в Grok")
+            .data_directory(profile_dir)
+            .inner_size(1024.0, 760.0)
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let win_clone = win.clone();
+        win.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event
+                && let Some(header) = collect_cookies_for(&win_clone, "https://grok.com/")
+            {
+                let _ = save_grok_session_file(&cache_for_close, &header, None, "webview");
+                let _ = app_for_close.emit("grok-auth-updated", ());
+            }
+        });
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub async fn check_grok_auth(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PerplexityAuthStatus, String> {
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    #[cfg(not(mobile))]
+    if let Some(win) = app.get_webview_window("grok-login")
+        && let Some(header) = collect_cookies_for(&win, "https://grok.com/")
+    {
+        let _ = save_grok_session_file(&local_cache_dir, &header, None, "webview");
+    }
+    #[cfg(mobile)]
+    let _ = &app;
+
+    if let Some(s) = load_grok_session_file(&local_cache_dir)
+        && s.email.is_none()
+        && let Ok(client) = GrokSyncClient::new(&s.cookie_header, s.user_agent.as_deref())
+        && let Ok(info) = client.fetch_session_info().await
+    {
+        let _ = update_grok_session_identity(
+            &local_cache_dir,
+            info.email.as_deref(),
+            info.email.as_deref().or(info.username.as_deref()),
+        );
+    }
+
+    Ok(match load_grok_session_file(&local_cache_dir) {
+        Some(s) => PerplexityAuthStatus {
+            authenticated: !s.cookie_header.is_empty(),
+            email: s.email.clone(),
+            label: Some(s.effective_label()),
+            source: Some(s.source),
+            updated_at: Some(s.updated_at),
+        },
+        None => PerplexityAuthStatus {
+            authenticated: false,
+            email: None,
+            label: None,
+            source: None,
+            updated_at: None,
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn set_grok_manual_auth(
+    cookie_header: String,
+    user_agent: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PerplexityAuthStatus, String> {
+    let cookie = cookie_header.trim();
+    if cookie.is_empty() {
+        return Err("Укажите Cookie от Grok".to_string());
+    }
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    save_grok_session_file(&local_cache_dir, cookie, user_agent.as_deref(), "manual")?;
+    check_grok_auth(app, state).await
+}
+
+#[tauri::command]
+pub async fn logout_grok(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    #[cfg(not(mobile))]
+    if let Some(win) = app.get_webview_window("grok-login") {
+        let _ = win.close();
+    }
+    #[cfg(target_os = "android")]
+    crate::android_login::clear_profile(&app, "grok").await;
+    #[cfg(all(mobile, not(target_os = "android")))]
+    let _ = &app;
+    let local_cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    remove_grok_session_file(&local_cache_dir)
+}
+
+#[tauri::command]
+pub async fn cancel_grok_sync(state: State<'_, AppState>) -> Result<(), String> {
+    state.sync_cancel.store(true, Ordering::Release);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_grok_sync(
+    full_resync: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let full = full_resync.unwrap_or(false);
+    if state.sync_in_progress.swap(true, Ordering::AcqRel) {
+        return Err("Синхронизация уже выполняется".to_string());
+    }
+    let _reset_guard = SyncFlagReset(state.sync_in_progress.clone());
+    state.sync_cancel.store(false, Ordering::Release);
+
+    let (cache_dir, db, store) = {
+        let rt = state.runtime.read().await;
+        if let Some(w) = &rt.watcher {
+            w.set_paused(true);
+        }
+        let Some(store) = rt.store.clone() else {
+            if let Some(w) = &rt.watcher {
+                w.set_paused(false);
+            }
+            return Err("Папка архива не настроена".to_string());
+        };
+        (rt.local_cache_dir.clone(), rt.db.clone(), store)
+    };
+
+    let Some(session) = load_grok_session_file(&cache_dir) else {
+        if let Some(w) = &state.runtime.read().await.watcher {
+            w.set_paused(false);
+        }
+        return Err("Сессия Grok не настроена. Войдите или вставьте Cookie.".to_string());
+    };
+
+    let res = run_desktop_grok_sync(
+        &app,
+        &state,
+        &cache_dir,
+        &db,
+        &store,
+        &session.cookie_header,
+        session.user_agent.as_deref(),
+        full,
+    )
+    .await;
+
+    if let Some(w) = &state.runtime.read().await.watcher {
+        w.set_paused(false);
+    }
+    res.map(|_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_desktop_grok_sync(
+    app: &AppHandle,
+    state: &AppState,
+    cache_dir: &Path,
+    db: &IndexDb,
+    store: &ArchiveStore,
+    cookie_header: &str,
+    user_agent: Option<&str>,
+    full_resync: bool,
+) -> Result<Option<String>, String> {
+    let client = GrokSyncClient::new(cookie_header, user_agent).map_err(|e| e.to_string())?;
+    let mut account_label = load_grok_session_file(cache_dir)
+        .map(|s| s.effective_label())
+        .unwrap_or_else(|| "Grok".to_string());
+    if let Ok(info) = client.fetch_session_info().await
+        && let Some(lbl) = info.email.as_deref().or(info.username.as_deref())
+    {
+        let _ = update_grok_session_identity(cache_dir, info.email.as_deref(), Some(lbl));
+        account_label = lbl.to_string();
+    }
+
+    let existing_markers = if full_resync {
+        std::collections::HashMap::new()
+    } else {
+        db.get_chat_sync_markers().unwrap_or_default()
+    };
+    let history_source = format!("grok:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
+    let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
+    let summaries = client
+        .list_conversations_with_early_stop(|page| {
+            if !early_stop_allowed {
+                return false;
+            }
+            let mut stop = false;
+            for item in page {
+                let chat_id = format!("grok_{}", item.external_id);
+                let marker = existing_markers.get(&chat_id);
+                let is_known = marker.is_some();
+                let is_changed = marker.is_some_and(|m| {
+                    item.updated_at.is_some_and(|u| {
+                        chrono::DateTime::parse_from_rfc3339(&m.updated_at)
+                            .map(|ex| u > ex.with_timezone(&chrono::Utc))
+                            .unwrap_or(true)
+                    })
+                });
+                if early.observe(is_known, is_changed) {
+                    stop = true;
+                    break;
+                }
+            }
+            stop
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
+    let total = summaries.len();
+    let mut imported = 0usize;
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = 0usize;
+    let mut last_error: Option<String> = None;
+    let mut changed_ids = Vec::new();
+
+    for (idx, item) in summaries.into_iter().enumerate() {
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let chat_id = format!("grok_{}", item.external_id);
+        let existing = store.read_chat(&chat_id).ok().flatten();
+        if !full_resync
+            && let Some(ref ex) = existing
+            && item.updated_at.is_some_and(|u| ex.updated_at >= u)
+        {
+            skipped += 1;
+            continue;
+        }
+        match client.fetch_conversation(&item).await {
+            Ok(doc) => {
+                if let Some(ref ex) = existing
+                    && ex.content_hash == doc.content_hash
+                {
+                    skipped += 1;
+                } else {
+                    match store.write_chat(&doc) {
+                        Ok(()) => {
+                            if existing.is_some() {
+                                updated += 1;
+                            } else {
+                                imported += 1;
+                            }
+                            changed_ids.push(doc.id);
+                        }
+                        Err(e) => {
+                            errors += 1;
+                            last_error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                errors += 1;
+                last_error = Some(e.to_string());
+            }
+        }
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: (idx + 1).min(total),
+            total,
+            imported,
+            updated,
+            skipped,
+            errors,
+            chat_title: Some(item.title),
+            last_error: last_error.clone(),
+            provider: Some("grok".to_string()),
+            ..Default::default()
+        };
+        crate::sync_notify::report_chat_progress(app, &prog);
+        let _ = app.emit("gemini-sync-progress", prog);
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
+    }
+
+    finish_desktop_sync(app, state, db, store, "grok", total, imported, updated, skipped, errors, 0, last_error, changed_ids).await
 }
 
 /// Returns `last_error`, so that auto-sync can pause on auth/CAPTCHA failures.

@@ -9,13 +9,17 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use connectome_core::{
     ArchiveStore, DEFAULT_EARLY_STOP_THRESHOLD, DeepSeekSyncClient, DeltaEarlyStop,
-    GoogleAccountRecord, GoogleAccountsStore,
+    GoogleAccountRecord, GoogleAccountsStore, GrokSyncClient,
     PerplexitySyncClient, download_deepseek_doc_attachments, download_perplexity_doc_attachments,
-    is_sync_history_complete, load_deepseek_session_file, load_perplexity_session_file,
-    next_new_account_id_and_label, remove_deepseek_session_file, remove_perplexity_session_file,
-    save_chatgpt_session_file, save_deepseek_session_file, save_perplexity_session_file,
+    is_sync_history_complete, load_deepseek_session_file, load_grok_session_file,
+    load_perplexity_session_file,
+    next_new_account_id_and_label, remove_deepseek_session_file, remove_grok_session_file,
+    remove_perplexity_session_file,
+    save_chatgpt_session_file, save_deepseek_session_file, save_grok_session_file,
+    save_perplexity_session_file,
     set_sync_history_complete, update_account_label_if_default, update_chatgpt_session_identity,
-    update_deepseek_session_identity, update_perplexity_session_identity, upsert_google_account_cookies,
+    update_deepseek_session_identity, update_grok_session_identity,
+    update_perplexity_session_identity, upsert_google_account_cookies,
     load_google_accounts, ProviderAccountSummary, list_provider_accounts as core_list_provider_accounts,
     remove_provider_account as core_remove_provider_account,
     rename_provider_account as core_rename_provider_account,
@@ -749,6 +753,238 @@ pub async fn run_perplexity_sync_task(
     finish_provider_sync(state, db, store, "perplexity", total, imported, updated, skipped, errors, media_downloaded, last_error, changed_ids).await
 }
 
+// ---------- Grok ----------
+
+pub async fn get_grok_auth(State(state): State<AppState>) -> ApiResult<PerplexityAuthStatusResponse> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    Ok(Json(match load_grok_session_file(&cache_dir) {
+        Some(s) => PerplexityAuthStatusResponse {
+            authenticated: !s.cookie_header.is_empty(),
+            email: s.email.clone(),
+            label: Some(s.effective_label()),
+            source: Some(s.source),
+            updated_at: Some(s.updated_at),
+        },
+        None => PerplexityAuthStatusResponse {
+            authenticated: false,
+            email: None,
+            label: None,
+            source: None,
+            updated_at: None,
+        },
+    }))
+}
+
+pub async fn set_grok_auth(
+    State(state): State<AppState>,
+    Json(req): Json<SetPerplexityAuthRequest>,
+) -> ApiResult<PerplexityAuthStatusResponse> {
+    let cookie = req.cookie_header.trim();
+    if cookie.is_empty() {
+        return Err(api_err(StatusCode::BAD_REQUEST, "Укажите Cookie от Grok"));
+    }
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    save_grok_session_file(&cache_dir, cookie, req.user_agent.as_deref(), "manual")
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    if let Ok(client) = GrokSyncClient::new(cookie, req.user_agent.as_deref())
+        && let Ok(info) = client.fetch_session_info().await
+    {
+        let _ = update_grok_session_identity(
+            &cache_dir,
+            info.email.as_deref(),
+            info.email.as_deref().or(info.username.as_deref()),
+        );
+    }
+    get_grok_auth(State(state)).await
+}
+
+pub async fn logout_grok(State(state): State<AppState>) -> ApiResult<serde_json::Value> {
+    let cache_dir = state.runtime.read().await.local_cache_dir.clone();
+    remove_grok_session_file(&cache_dir)
+        .map_err(|e| api_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn cancel_grok_sync(State(state): State<AppState>) -> ApiResult<serde_json::Value> {
+    state.sync_cancel.store(true, Ordering::Release);
+    Ok(Json(serde_json::json!({ "cancelled": true })))
+}
+
+pub async fn start_grok_sync(
+    State(state): State<AppState>,
+    payload: Option<Json<StartProviderExtSyncRequest>>,
+) -> ApiResult<GeminiSyncProgress> {
+    let full_resync = payload.map(|p| p.0.full_resync).unwrap_or(false);
+    let (cache_dir, db, store) = begin_sync_with_store(&state).await?;
+    let Some(session) = load_grok_session_file(&cache_dir) else {
+        release_sync(&state).await;
+        return Err(api_err(
+            StatusCode::UNAUTHORIZED,
+            "Сессия Grok не настроена. Войдите через браузер/CDP, вставьте Cookie или импортируйте ZIP/JSON.",
+        ));
+    };
+
+    let initial = GeminiSyncProgress {
+        phase: "listing".to_string(),
+        chat_title: Some("Загрузка списка чатов Grok...".to_string()),
+        provider: Some("grok".to_string()),
+        ..Default::default()
+    };
+    *state.last_sync_progress.write().await = Some(initial.clone());
+    let _ = state.events_tx.send(ServerEvent::SyncProgress(initial.clone()));
+
+    let state_bg = state.clone();
+    tokio::spawn(async move {
+        let _guard = ExtSyncGuard { state: state_bg.clone() };
+        let res = run_grok_sync_task(&state_bg, &cache_dir, db, store, session.cookie_header, session.user_agent, full_resync).await;
+        if let Err(e) = res {
+            let prog = GeminiSyncProgress {
+                phase: "error".to_string(),
+                errors: 1,
+                provider: Some("grok".to_string()),
+                last_error: Some(e),
+                ..Default::default()
+            };
+            *state_bg.last_sync_progress.write().await = Some(prog.clone());
+            let _ = state_bg.events_tx.send(ServerEvent::SyncProgress(prog));
+        }
+    });
+
+    Ok(Json(initial))
+}
+
+pub async fn run_grok_sync_task(
+    state: &AppState,
+    cache_dir: &std::path::Path,
+    db: Arc<IndexDb>,
+    store: ArchiveStore,
+    cookie_header: String,
+    user_agent: Option<String>,
+    full_resync: bool,
+) -> Result<(), String> {
+    let client = GrokSyncClient::new(&cookie_header, user_agent.as_deref())
+        .map_err(|e| e.to_string())?;
+    let mut account_label = load_grok_session_file(cache_dir)
+        .map(|s| s.effective_label())
+        .unwrap_or_else(|| "Grok".to_string());
+    if let Ok(info) = client.fetch_session_info().await
+        && let Some(lbl) = info.email.as_deref().or(info.username.as_deref())
+    {
+        let _ = update_grok_session_identity(cache_dir, info.email.as_deref(), Some(lbl));
+        account_label = lbl.to_string();
+    }
+
+    let existing_markers = if full_resync {
+        std::collections::HashMap::new()
+    } else {
+        db.get_chat_sync_markers().unwrap_or_default()
+    };
+    let history_source = format!("grok:{account_label}");
+    let early_stop_allowed =
+        !full_resync && is_sync_history_complete(cache_dir, store.root(), &history_source);
+    let mut early = DeltaEarlyStop::new(DEFAULT_EARLY_STOP_THRESHOLD);
+    let summaries = client
+        .list_conversations_with_early_stop(|page| {
+            if !early_stop_allowed {
+                return false;
+            }
+            let mut stop = false;
+            for item in page {
+                let chat_id = format!("grok_{}", item.external_id);
+                let marker = existing_markers.get(&chat_id);
+                let is_known = marker.is_some();
+                let is_changed = marker.is_some_and(|m| {
+                    item.updated_at.is_some_and(|u| {
+                        chrono::DateTime::parse_from_rfc3339(&m.updated_at)
+                            .map(|ex| u > ex.with_timezone(&chrono::Utc))
+                            .unwrap_or(true)
+                    })
+                });
+                if early.observe(is_known, is_changed) {
+                    stop = true;
+                    break;
+                }
+            }
+            stop
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+    set_sync_history_complete(cache_dir, store.root(), &history_source, false);
+    let total = summaries.len();
+    let mut imported = 0usize;
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    let mut errors = 0usize;
+    let mut last_error: Option<String> = None;
+    let mut changed_ids = Vec::new();
+
+    for (idx, item) in summaries.into_iter().enumerate() {
+        if state.sync_cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let chat_id = format!("grok_{}", item.external_id);
+        let existing = store.read_chat(&chat_id).ok().flatten();
+        if !full_resync
+            && let Some(ref ex) = existing
+            && item.updated_at.is_some_and(|u| ex.updated_at >= u)
+        {
+            skipped += 1;
+            continue;
+        }
+        match client.fetch_conversation(&item).await {
+            Ok(doc) => {
+                if let Some(ref ex) = existing
+                    && ex.content_hash == doc.content_hash
+                {
+                    skipped += 1;
+                } else {
+                    match store.write_chat(&doc) {
+                        Ok(()) => {
+                            if existing.is_some() {
+                                updated += 1;
+                            } else {
+                                imported += 1;
+                            }
+                            changed_ids.push(doc.id);
+                        }
+                        Err(e) => {
+                            errors += 1;
+                            last_error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                errors += 1;
+                last_error = Some(e.to_string());
+            }
+        }
+        let prog = GeminiSyncProgress {
+            phase: "syncing".to_string(),
+            current: (idx + 1).min(total),
+            total,
+            imported,
+            updated,
+            skipped,
+            errors,
+            chat_title: Some(item.title),
+            last_error: last_error.clone(),
+            provider: Some("grok".to_string()),
+            ..Default::default()
+        };
+        *state.last_sync_progress.write().await = Some(prog.clone());
+        let _ = state.events_tx.send(ServerEvent::SyncProgress(prog));
+    }
+
+    if errors == 0 && !state.sync_cancel.load(Ordering::Relaxed) {
+        set_sync_history_complete(cache_dir, store.root(), &history_source, true);
+    }
+
+    finish_provider_sync(state, db, store, "grok", total, imported, updated, skipped, errors, 0, last_error, changed_ids).await
+}
+
 // ---------- Server-side CDP browser login helper ----------
 
 fn resolve_cdp_helper_script() -> Option<PathBuf> {
@@ -798,7 +1034,7 @@ pub async fn start_provider_cdp_login(
     payload: Option<Json<StartCdpLoginRequest>>,
 ) -> ApiResult<CdpLoginStatus> {
     let prov = provider.to_ascii_lowercase();
-    if !matches!(prov.as_str(), "gemini" | "chatgpt" | "deepseek" | "perplexity") {
+    if !matches!(prov.as_str(), "gemini" | "chatgpt" | "deepseek" | "perplexity" | "grok") {
         return Err(api_err(
             StatusCode::BAD_REQUEST,
             format!("Браузерный вход (CDP) не поддерживается для '{prov}'"),
@@ -950,6 +1186,12 @@ pub async fn start_perplexity_cdp_login(
 ) -> ApiResult<CdpLoginStatus> {
     start_provider_cdp_login(Path("perplexity".to_string()), state, payload).await
 }
+pub async fn start_grok_cdp_login(
+    state: State<AppState>,
+    payload: Option<Json<StartCdpLoginRequest>>,
+) -> ApiResult<CdpLoginStatus> {
+    start_provider_cdp_login(Path("grok".to_string()), state, payload).await
+}
 
 /// Picks the account a browser login is saved to. The requested account is reused unless the
 /// browser turned out to be signed in as someone else; without a request the account is matched
@@ -1047,6 +1289,20 @@ fn persist_cdp_login_result(
                 "cdp",
             )?;
             let _ = update_perplexity_session_identity(
+                cache_dir,
+                res.email.as_deref(),
+                res.label.as_deref(),
+            );
+            Ok(lbl.to_string())
+        }
+        "grok" => {
+            save_grok_session_file(
+                cache_dir,
+                &res.cookie_header,
+                res.user_agent.as_deref(),
+                "cdp",
+            )?;
+            let _ = update_grok_session_identity(
                 cache_dir,
                 res.email.as_deref(),
                 res.label.as_deref(),

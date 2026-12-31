@@ -209,6 +209,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/sync/perplexity/logout", post(sync_ext::logout_perplexity))
         .route("/sync/perplexity/login", post(sync_ext::start_perplexity_cdp_login))
+        .route("/sync/grok", post(sync_ext::start_grok_sync))
+        .route("/sync/grok/cancel", post(sync_ext::cancel_grok_sync))
+        .route(
+            "/sync/grok/auth",
+            get(sync_ext::get_grok_auth).post(sync_ext::set_grok_auth),
+        )
+        .route("/sync/grok/logout", post(sync_ext::logout_grok))
+        .route("/sync/grok/login", post(sync_ext::start_grok_cdp_login))
         .route("/sync/gemini/login", post(sync_ext::start_gemini_cdp_login))
         .route("/sync/chatgpt/login", post(sync_ext::start_chatgpt_cdp_login))
         .route("/sync/antigravity", post(sync::start_antigravity_sync))
@@ -242,8 +250,17 @@ pub fn build_router(state: AppState) -> Router {
             get(sync_ext::get_provider_cdp_login_status),
         )
         .route("/import/chatgpt", post(sync::import_chatgpt_json))
+        .route(
+            "/import/chatgpt/zip",
+            post(sync::import_chatgpt_zip).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
         .route("/import/deepseek", post(sync::import_deepseek_json))
         .route("/import/perplexity", post(sync::import_perplexity_json))
+        .route("/import/grok", post(sync::import_grok_json))
+        .route(
+            "/import/grok/zip",
+            post(sync::import_grok_zip).layer(axum::extract::DefaultBodyLimit::disable()),
+        )
         .route("/sync/myactivity", post(sync::start_myactivity_sync))
         .route("/sync/status", get(sync::get_sync_status))
         .route(
@@ -255,6 +272,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/cloud/config", put(cloud_sync::save_cloud_config))
         .route("/cloud/filen/login", post(cloud_sync::filen_login))
         .route("/cloud/webdav/login", post(cloud_sync::webdav_login))
+        .route("/cloud/seafile/login", post(cloud_sync::seafile_login))
         .route("/cloud/{provider}/logout", post(cloud_sync::cloud_logout))
         .route(
             "/cloud/{provider}/folders/list",
