@@ -25,6 +25,8 @@ export interface BrainRenderFrame {
   isDark: boolean;
   showPulses: boolean;
   pulseBoost: number;
+  wavePos: number;
+  waveAmp: number;
   pulseLineVerts: Float32Array;
   pulseLineCount: number;
   pulseHeadVerts: Float32Array;
@@ -57,6 +59,17 @@ float introFactor(float delay, float introT, float introDone) {
   return 1.0 - inv2 * inv2;
 }
 
+vec3 applyPulseWave(vec3 p, float wavePos, float waveAmp, out float waveHit) {
+  if (waveAmp <= 0.001) {
+    waveHit = 0.0;
+    return p;
+  }
+  float dist = length(p);
+  float diff = dist - wavePos;
+  waveHit = waveAmp * exp(-diff * diff * 26.0);
+  return p * (1.0 + waveHit * 0.14);
+}
+
 vec4 projectBrain(vec3 p, float k, vec2 res, vec2 center, float scale, float cosY, float sinY, float cosP, float sinP, out float depth) {
   float rx = p.x * cosY + p.z * sinY;
   float rz = p.z * cosY - p.x * sinY;
@@ -87,6 +100,8 @@ uniform float uIntroDone;
 uniform float uIsDark;
 uniform float uDim;
 uniform float uPulse;
+uniform float uWavePos;
+uniform float uWaveAmp;
 
 varying float vAlpha;
 
@@ -95,10 +110,12 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
+  float waveHit;
+  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
   float baseAlpha = 0.05 + d * mix(0.34, 0.27, uIsDark);
-  vAlpha = min(1.0, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 1.45));
+  vAlpha = min(0.9, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 0.35 + waveHit * 0.85));
 }
 `;
 
@@ -129,6 +146,8 @@ uniform float uIntroT;
 uniform float uIntroDone;
 uniform float uMaxPointSize;
 uniform float uPulse;
+uniform float uWavePos;
+uniform float uWaveAmp;
 
 varying float vAlpha;
 varying float vSize;
@@ -138,13 +157,15 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
+  float waveHit;
+  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
-  float r = (0.6 + d * 0.9) * (1.0 + uPulse * 0.85);
+  float r = (0.6 + d * 0.9) * (1.0 + waveHit * 0.38);
   float sz = min(uMaxPointSize, (r * 2.0 + 1.5) * uDpr);
   gl_PointSize = sz;
   vSize = sz;
-  vAlpha = min(1.0, 0.12 + d * 0.60 + uPulse * 0.42);
+  vAlpha = min(0.95, 0.12 + d * 0.60 + uPulse * 0.08 + waveHit * 0.28);
 }
 `;
 
@@ -187,6 +208,8 @@ uniform float uDim;
 uniform vec3 uActiveColor;
 uniform float uMaxPointSize;
 uniform float uPulse;
+uniform float uWavePos;
+uniform float uWaveAmp;
 
 varying vec3 vColor;
 varying float vGlowAlpha;
@@ -199,13 +222,16 @@ ${NODE_PROJ_GLSL}
 void main() {
   float k = introFactor(aDelay, uIntroT, uIntroDone);
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
+  float waveHit;
+  p = applyPulseWave(p, uWavePos, uWaveAmp, waveHit);
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
 
   float isAct = step(0.5, aActive);
-  float boost = mix(max(aFlare, uPulse * 0.95), 1.0, isAct);
-  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.82);
-  float glowDiam = r * mix(5.0 + boost * 5.2, 9.5, isAct);
+  // Keep chat nodes crisp and star-like: only the travelling wave and individual flares lift them.
+  float boost = mix(clamp(max(aFlare * 0.85, waveHit * 0.72), 0.0, 1.0), 1.0, isAct);
+  float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.34);
+  float glowDiam = r * mix(4.5 + boost * 1.9, 8.2, isAct);
   float sz = min(uMaxPointSize, max(1.0, glowDiam * uDpr));
   gl_PointSize = sz;
 
@@ -213,10 +239,10 @@ void main() {
   vCoreRatio = clamp((r * 2.0) / max(1.0, glowDiam), 0.02, 0.9);
   vColor = mix(aColor, uActiveColor, isAct);
 
-  float glowScale = mix(0.7, 1.0, uIsDark);
-  float glowBase = mix((0.2 + d * 0.8) * mix(1.0, 0.3, uDim), 1.0, isAct);
-  vGlowAlpha = min(1.0, glowBase * glowScale * (1.0 + uPulse * 0.65));
-  vCoreAlpha = min(1.0, mix((0.3 + d * 0.7) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + uPulse * 0.35));
+  float glowScale = mix(0.68, 0.78, uIsDark);
+  float glowBase = mix((0.18 + d * 0.62) * mix(1.0, 0.3, uDim), 1.0, isAct);
+  vGlowAlpha = min(0.95, glowBase * glowScale * (1.0 + uPulse * 0.12 + waveHit * 0.42 + aFlare * 0.25));
+  vCoreAlpha = min(1.0, mix((0.35 + d * 0.65) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + waveHit * 0.18));
 }
 `;
 
@@ -288,9 +314,9 @@ varying float vAlpha;
 void main() {
   vec2 ndc = (aScreen / uRes) * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-  gl_PointSize = min(uMaxPointSize, (12.0 + uPulse * 16.0) * uDpr);
+  gl_PointSize = min(uMaxPointSize, (12.0 + uPulse * 5.0) * uDpr);
   vColor = aColor;
-  vAlpha = min(1.0, aAlpha * (1.0 + uPulse * 0.55));
+  vAlpha = min(1.0, aAlpha * (1.0 + uPulse * 0.25));
 }
 `;
 
@@ -501,6 +527,8 @@ export function createBrainWebGLRenderer(
       uIsDark: gl.getUniformLocation(linkProg, "uIsDark"),
       uDim: gl.getUniformLocation(linkProg, "uDim"),
       uPulse: gl.getUniformLocation(linkProg, "uPulse"),
+      uWavePos: gl.getUniformLocation(linkProg, "uWavePos"),
+      uWaveAmp: gl.getUniformLocation(linkProg, "uWaveAmp"),
       uColor: gl.getUniformLocation(linkProg, "uColor"),
     },
     tissue: {
@@ -520,6 +548,8 @@ export function createBrainWebGLRenderer(
       uColor: gl.getUniformLocation(tissueProg, "uColor"),
       uMaxPointSize: gl.getUniformLocation(tissueProg, "uMaxPointSize"),
       uPulse: gl.getUniformLocation(tissueProg, "uPulse"),
+      uWavePos: gl.getUniformLocation(tissueProg, "uWavePos"),
+      uWaveAmp: gl.getUniformLocation(tissueProg, "uWaveAmp"),
     },
     chat: {
       aPos: gl.getAttribLocation(chatProg, "aPos"),
@@ -544,6 +574,8 @@ export function createBrainWebGLRenderer(
       uActiveColor: gl.getUniformLocation(chatProg, "uActiveColor"),
       uMaxPointSize: gl.getUniformLocation(chatProg, "uMaxPointSize"),
       uPulse: gl.getUniformLocation(chatProg, "uPulse"),
+      uWavePos: gl.getUniformLocation(chatProg, "uWavePos"),
+      uWaveAmp: gl.getUniformLocation(chatProg, "uWaveAmp"),
     },
     pulseLine: {
       aScreen: gl.getAttribLocation(pulseLineProg, "aScreen"),
@@ -633,6 +665,8 @@ export function createBrainWebGLRenderer(
         gl.uniform1f(loc.link.uIsDark, isDarkF);
         gl.uniform1f(loc.link.uDim, dimF);
         gl.uniform1f(loc.link.uPulse, f.pulseBoost);
+        gl.uniform1f(loc.link.uWavePos, f.wavePos);
+        gl.uniform1f(loc.link.uWaveAmp, f.waveAmp);
         gl.uniform3f(loc.link.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.lineWidth(1.0);
         gl.drawArrays(gl.LINES, 0, linkVertCount);
@@ -660,6 +694,8 @@ export function createBrainWebGLRenderer(
         gl.uniform3f(loc.tissue.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.uniform1f(loc.tissue.uMaxPointSize, maxPointSize);
         gl.uniform1f(loc.tissue.uPulse, f.pulseBoost);
+        gl.uniform1f(loc.tissue.uWavePos, f.wavePos);
+        gl.uniform1f(loc.tissue.uWaveAmp, f.waveAmp);
         gl.drawArrays(gl.POINTS, 0, tissueCount);
         disableAttr(loc.tissue.aPos);
         disableAttr(loc.tissue.aFrom);
@@ -740,6 +776,8 @@ export function createBrainWebGLRenderer(
         gl.uniform3f(loc.chat.uActiveColor, activeColorRgb[0], activeColorRgb[1], activeColorRgb[2]);
         gl.uniform1f(loc.chat.uMaxPointSize, maxPointSize);
         gl.uniform1f(loc.chat.uPulse, f.pulseBoost);
+        gl.uniform1f(loc.chat.uWavePos, f.wavePos);
+        gl.uniform1f(loc.chat.uWaveAmp, f.waveAmp);
         gl.drawArrays(gl.POINTS, 0, chatCount);
         disableAttr(loc.chat.aPos);
         disableAttr(loc.chat.aFrom);

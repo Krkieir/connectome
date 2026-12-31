@@ -391,6 +391,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     high: 0,
     level: 0,
     beat: 0,
+    wavePos: 0,
+    waveAmp: 0,
     lastFrameAt: 0,
     lastBurstAt: 0,
     pendingBurst: 0,
@@ -628,6 +630,16 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         y = from[base + 1] + (y - from[base + 1]) * k;
         z = from[base + 2] + (z - from[base + 2]) * k;
       }
+      const audio = audioStateRef.current;
+      if (!reduced && audio.waveAmp > 0.001) {
+        const dist = Math.hypot(x, y, z);
+        const diff = dist - audio.wavePos;
+        const hit = audio.waveAmp * Math.exp(-diff * diff * 26);
+        const push = 1 + hit * 0.14;
+        x *= push;
+        y *= push;
+        z *= push;
+      }
       const rx = x * cosY + z * sinY;
       const rz = z * cosY - x * sinY;
       const ry = y * cosP - rz * sinP;
@@ -740,10 +752,10 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       const audio = audioStateRef.current;
       const pulseScale = reduced
         ? 1
-        : Math.min(1.42, 1 + audio.bass * 0.22 + audio.beat * 0.19 + audio.level * 0.06);
+        : Math.min(1.18, 1 + audio.bass * 0.09 + audio.beat * 0.06 + audio.level * 0.025);
       const pulseBoost = reduced
         ? 0
-        : Math.min(1, audio.beat * 0.95 + audio.bass * 0.72 + audio.level * 0.32);
+        : Math.min(1, audio.beat * 0.72 + audio.bass * 0.45 + audio.level * 0.22);
       const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
@@ -836,6 +848,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         isDark,
         showPulses: !reduced,
         pulseBoost,
+        wavePos: reduced ? 0 : audio.wavePos,
+        waveAmp: reduced ? 0 : audio.waveAmp,
         pulseLineVerts,
         pulseLineCount: lineVerts,
         pulseHeadVerts,
@@ -848,10 +862,10 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       const audio = audioStateRef.current;
       const pulseScale = reduced
         ? 1
-        : Math.min(1.42, 1 + audio.bass * 0.22 + audio.beat * 0.19 + audio.level * 0.06);
+        : Math.min(1.18, 1 + audio.bass * 0.09 + audio.beat * 0.06 + audio.level * 0.025);
       const pulseBoost = reduced
         ? 0
-        : Math.min(1, audio.beat * 0.95 + audio.bass * 0.72 + audio.level * 0.32);
+        : Math.min(1, audio.beat * 0.72 + audio.bass * 0.45 + audio.level * 0.22);
       const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
@@ -983,9 +997,9 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         const i = chatNodeIdx[ci];
         const near = depth[i];
         const active = i === hovered || (hasHighlight && litMask[ci] === 1);
-        const boost = active ? 1 : Math.max(flare[i], pulseBoost * 0.95);
-        const r = chatBaseRadius[ci] * (0.55 + near * 0.75) * (1 + boost * 0.82);
-        const glow = r * (active ? 9.5 : 5 + boost * 5.2);
+        const boost = active ? 1 : Math.min(1, Math.max(flare[i] * 0.85, pulseBoost * 0.32));
+        const r = chatBaseRadius[ci] * (0.55 + near * 0.75) * (1 + boost * 0.34);
+        const glow = r * (active ? 8.2 : 4.5 + boost * 1.9);
         chatRadius[ci] = r;
         chatGlow[ci] = glow;
         if (active) {
@@ -1122,21 +1136,31 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
       if (audio.pendingBurst > 0 && live.current.musicPulse && chatCount > 0) {
         const strength = audio.pendingBurst;
         audio.pendingBurst = 0;
-        const burstCount = Math.min(chatCount, Math.max(12, Math.round(14 + strength * 30)));
+        // Launch a crisp radial shockwave from the center to the cortex on each kick.
+        audio.wavePos = 0.0;
+        audio.waveAmp = Math.min(1, 0.55 + strength * 0.45);
+        const burstCount = Math.min(chatCount, Math.max(6, Math.round(6 + strength * 12)));
         for (let k = 0; k < burstCount; k++) {
           const ni = chatNodeIdx[Math.floor(rng() * chatCount)];
-          const nextFlare = Math.min(1, 0.7 + strength * 0.3);
+          const nextFlare = Math.min(0.95, 0.55 + strength * 0.4);
           if (nextFlare > flare[ni]) flare[ni] = nextFlare;
+        }
+      }
+      if (audio.waveAmp > 0.001) {
+        audio.wavePos += dt * 3.4;
+        audio.waveAmp *= Math.exp(-dt * 4.2);
+        if (audio.wavePos > 1.75 || audio.waveAmp < 0.015) {
+          audio.waveAmp = 0;
         }
       }
 
       if (!drag && !scrubbing) {
-        const cruise = pointer && hovered >= 0 ? 0 : 0.09 + audio.level * 0.14 + audio.beat * 0.38;
+        const cruise = pointer && hovered >= 0 ? 0 : 0.09 + audio.level * 0.1 + audio.beat * 0.24;
         yawRef.current += (cruise + spin) * dt;
         spin *= Math.exp(-dt * 2.4);
         pitchRef.current += (0.16 - pitchRef.current) * Math.min(1, dt * 0.8);
       }
-      const rate = (live.current.isSyncing ? 4 : 1) * (1 + audio.level * 2.8 + audio.beat * 4.0);
+      const rate = (live.current.isSyncing ? 4 : 1) * (1 + audio.level * 2.2 + audio.beat * 3.0);
       for (let pi = 0; pi < pulses.length; pi++) {
         const p = pulses[pi];
         p.t += p.speed * rate * dt;
