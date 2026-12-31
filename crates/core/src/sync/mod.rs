@@ -375,7 +375,7 @@ where
     Fut: Future<Output = Result<(Vec<u8>, String), CoreError>> + Send + 'static,
 {
     persist_pending_widgets(store, doc);
-    let mut unique_urls: Vec<String> = Vec::new();
+    let mut unique_urls: Vec<(String, String)> = Vec::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
     for node in doc.nodes.values() {
         for att in &node.attachments {
@@ -383,7 +383,20 @@ where
                 || att.relative_path.starts_with("https://"))
                 && seen_urls.insert(att.relative_path.clone())
             {
-                unique_urls.push(att.relative_path.clone());
+                let lower_mime = att.mime_type.to_ascii_lowercase();
+                let lower_name = att.filename.to_ascii_lowercase();
+                let looks_video = lower_mime.starts_with("video/")
+                    || lower_name.ends_with(".mp4")
+                    || lower_name.ends_with(".webm");
+                // Request a video stream param for Google FIFE URLs instead of letting
+                // `normalize_full_size_media_url` rewrite them to `=s0` (which returns a JPEG poster).
+                let fetch_url = if looks_video {
+                    fife_video_url_with_param(&att.relative_path, "dv")
+                        .unwrap_or_else(|| att.relative_path.clone())
+                } else {
+                    att.relative_path.clone()
+                };
+                unique_urls.push((att.relative_path.clone(), fetch_url));
             }
         }
     }
@@ -395,13 +408,13 @@ where
         let mut join_set = tokio::task::JoinSet::new();
 
         for _ in 0..concurrency {
-            let Some(url) = iter.next() else { break };
+            let Some((orig_url, fetch_url)) = iter.next() else { break };
             let store_c = store.clone();
-            let fut = fetch(url.clone());
+            let fut = fetch(fetch_url);
             join_set.spawn(async move {
                 let (bytes, mime) = fut.await.ok()?;
-                let persisted = persist_attachment_bytes(&store_c, &url, &bytes, mime).ok()?;
-                Some((url, persisted))
+                let persisted = persist_attachment_bytes(&store_c, &orig_url, &bytes, mime).ok()?;
+                Some((orig_url, persisted))
             });
         }
 
@@ -409,13 +422,13 @@ where
             if let Ok(Some((url, persisted))) = res {
                 downloaded.insert(url, persisted);
             }
-            if let Some(url) = iter.next() {
+            if let Some((orig_url, fetch_url)) = iter.next() {
                 let store_c = store.clone();
-                let fut = fetch(url.clone());
+                let fut = fetch(fetch_url);
                 join_set.spawn(async move {
                     let (bytes, mime) = fut.await.ok()?;
-                    let persisted = persist_attachment_bytes(&store_c, &url, &bytes, mime).ok()?;
-                    Some((url, persisted))
+                    let persisted = persist_attachment_bytes(&store_c, &orig_url, &bytes, mime).ok()?;
+                    Some((orig_url, persisted))
                 });
             }
         }
@@ -815,13 +828,89 @@ pub fn normalize_full_size_media_url(url: &str) -> String {
     }
 }
 
+fn is_fife_media_host(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    (host.starts_with("lh") && host.ends_with(".googleusercontent.com"))
+        || host.ends_with(".ggpht.com")
+}
+
+/// Rewrites a Google FIFE media URL (`lh*.googleusercontent.com` / `*.ggpht.com`) to request
+/// a specific video parameter (e.g. `dv`, `m37`, `m22`, `m18`) while keeping query params intact.
+pub fn fife_video_url_with_param(url: &str, param: &str) -> Option<String> {
+    if !is_fife_media_host(url) {
+        return None;
+    }
+    let (base, query) = match url.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (url, None),
+    };
+    let last_slash = base.rfind('/').unwrap_or(0);
+    let prefix = &base[..=last_slash];
+    let last_seg = &base[last_slash + 1..];
+    if last_seg.is_empty() {
+        return None;
+    }
+    let id_part = match last_seg.split_once('=') {
+        Some((id, params)) if looks_like_fife_params(params) || is_google_media_itag_params(params) => id,
+        _ => last_seg,
+    };
+    Some(match query {
+        Some(q) => format!("{prefix}{id_part}={param}?{q}"),
+        None => format!("{prefix}{id_part}={param}"),
+    })
+}
+
+/// Returns ordered Google FIFE video download candidates when `url` explicitly asks for video.
+pub fn fife_video_candidate_urls(url: &str) -> Vec<String> {
+    if !is_fife_media_host(url) {
+        return Vec::new();
+    }
+    let (base, _) = url.split_once('?').unwrap_or((url, ""));
+    let last_seg = base.rsplit('/').next().unwrap_or("");
+    let Some((_, params)) = last_seg.split_once('=') else {
+        return Vec::new();
+    };
+    let is_video_param = params.split('-').any(|tok| {
+        matches!(tok, "dv" | "mm" | "m18" | "m22" | "m37")
+    });
+    if !is_video_param {
+        return Vec::new();
+    }
+    let mut out = vec![url.to_string()];
+    for p in ["dv", "m37", "m22", "m18"] {
+        if let Some(cand) = fife_video_url_with_param(url, p)
+            && !out.contains(&cand)
+        {
+            out.push(cand);
+        }
+    }
+    out
+}
+
+/// Returns `true` when the MIME header or magic bytes represent a real video container (MP4/WebM).
+pub fn is_video_bytes_or_mime(mime: &str, bytes: &[u8]) -> bool {
+    let lower = mime.split(';').next().unwrap_or(mime).trim().to_ascii_lowercase();
+    if lower.starts_with("video/") {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return true;
+    }
+    bytes.len() >= 4 && bytes[0..4] == [0x1A, 0x45, 0xDF, 0xA3]
+}
+
 fn is_google_media_itag_params(params: &str) -> bool {
-    params
-        .split('-')
-        .any(|tok| {
-            tok.strip_prefix('m')
+    params.split('-').any(|tok| {
+        matches!(tok, "dv" | "mm")
+            || tok
+                .strip_prefix('m')
                 .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
-        })
+    })
 }
 
 fn looks_like_fife_params(params: &str) -> bool {
@@ -885,6 +974,21 @@ mod tests {
             normalize_full_size_media_url("https://lh3.googleusercontent.com/gg/AUDIO123=m140"),
             "https://lh3.googleusercontent.com/gg/AUDIO123=m140"
         );
+        assert_eq!(
+            normalize_full_size_media_url("https://lh3.googleusercontent.com/gg/VID123=dv"),
+            "https://lh3.googleusercontent.com/gg/VID123=dv"
+        );
+        assert_eq!(
+            normalize_full_size_media_url("https://lh3.googleusercontent.com/gg/VID123=m22"),
+            "https://lh3.googleusercontent.com/gg/VID123=m22"
+        );
+        let cands = super::fife_video_candidate_urls("https://lh3.googleusercontent.com/gg/VID123=dv?authuser=0");
+        assert_eq!(cands[0], "https://lh3.googleusercontent.com/gg/VID123=dv?authuser=0");
+        assert!(cands.iter().any(|u| u.ends_with("=m22?authuser=0")));
+        assert!(cands.iter().any(|u| u.ends_with("=m18?authuser=0")));
+        assert!(super::fife_video_candidate_urls("https://lh3.googleusercontent.com/gg/IMG123=s0").is_empty());
+        assert!(super::is_video_bytes_or_mime("application/octet-stream", b"\x00\x00\x00\x18ftypmp42\x00\x00"));
+        assert!(!super::is_video_bytes_or_mime("image/jpeg", b"\xFF\xD8\xFF\xE0\x00\x10JFIF"));
     }
 
     #[test]

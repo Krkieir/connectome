@@ -603,6 +603,23 @@ impl GeminiSyncClient {
     }
 
     pub async fn download_attachment(&self, url: &str) -> Result<(Vec<u8>, String), CoreError> {
+        let video_candidates = super::fife_video_candidate_urls(url);
+        if !video_candidates.is_empty() {
+            let mut fallback: Option<(Vec<u8>, String)> = None;
+            for cand in video_candidates {
+                if let Ok((bytes, mime)) = self.download_attachment_raw(&cand).await {
+                    if super::is_video_bytes_or_mime(&mime, &bytes) {
+                        return Ok((bytes, mime));
+                    }
+                    if fallback.is_none() {
+                        fallback = Some((bytes, mime));
+                    }
+                }
+            }
+            if let Some(pair) = fallback {
+                return Ok(pair);
+            }
+        }
         let full_url = super::normalize_full_size_media_url(url);
         if full_url != url {
             if let Ok(res) = self.download_attachment_raw(&full_url).await {
