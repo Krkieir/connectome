@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-ai"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "chrono",
  "connectome-core",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-core"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-desktop"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "chrono",
  "connectome-ai",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-index"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "chrono",
  "connectome-core",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-mcp"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "chrono",
  "connectome-ai",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-server"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "axum",
  "chrono",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "connectome-widgets"
-version = "0.3.1-rc.10"
+version = "0.3.1-rc.11"
 dependencies = [
  "axum",
  "connectome-core",
