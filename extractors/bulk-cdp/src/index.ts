@@ -208,7 +208,7 @@ async function main(): Promise<void> {
   }
 
   if (opts.login) {
-    const allowed: LoginProvider[] = ["gemini", "chatgpt", "deepseek", "perplexity"];
+    const allowed: LoginProvider[] = ["gemini", "chatgpt", "deepseek", "perplexity", "grok"];
     if (!allowed.includes(opts.provider as LoginProvider)) {
       throw new Error(`--login supports only: ${allowed.join(", ")}`);
     }

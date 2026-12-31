@@ -255,6 +255,7 @@ pub fn resolve_model_pricing(model: &str, provider: &str) -> ModelPricing {
         "claude" | "anthropic" => ModelPricing::new("claude-default", 3.0, 0.30, 15.0, true),
         "deepseek" => ModelPricing::new("deepseek-default", 0.27, 0.07, 1.10, true),
         "perplexity" => ModelPricing::new("perplexity-default", 2.0, 0.20, 8.0, true),
+        "grok" | "xai" => ModelPricing::new("grok-default", 3.0, 0.75, 15.0, true),
         "antigravity" => ModelPricing::new("antigravity-default", 2.0, 0.20, 12.0, true),
         _ => ModelPricing::new("default", 2.0, 0.20, 10.0, true),
     }

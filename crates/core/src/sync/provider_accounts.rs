@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::sync::session_identity::{apply_identity, is_same_login};
 use crate::sync::{
-    ChatGptSessionFile, DeepSeekSessionFile, PerplexitySessionFile, is_default_account_label,
-    load_chatgpt_session_file, load_deepseek_session_file, load_perplexity_session_file,
+    ChatGptSessionFile, DeepSeekSessionFile, GrokSessionFile, PerplexitySessionFile,
+    is_default_account_label, load_chatgpt_session_file, load_deepseek_session_file,
+    load_grok_session_file, load_perplexity_session_file,
 };
 use crate::write_atomic;
 
@@ -17,9 +18,10 @@ const CHATGPT_COOKIE_PREFIXES: &[&str] = &[
 ];
 const DEEPSEEK_COOKIE_PREFIXES: &[&str] = &["ds_session_id", "userToken"];
 const PERPLEXITY_COOKIE_PREFIXES: &[&str] = &["__Secure-next-auth.session-token", "pplx.session-id"];
+const GROK_COOKIE_PREFIXES: &[&str] = &["sso", "sso-rw"];
 
 pub fn is_supported_multi_account_provider(provider: &str) -> bool {
-    matches!(provider, "chatgpt" | "deepseek" | "perplexity")
+    matches!(provider, "chatgpt" | "deepseek" | "perplexity" | "grok")
 }
 
 fn cookie_prefixes_for(provider: &str) -> &'static [&'static str] {
@@ -27,6 +29,7 @@ fn cookie_prefixes_for(provider: &str) -> &'static [&'static str] {
         "chatgpt" => CHATGPT_COOKIE_PREFIXES,
         "deepseek" => DEEPSEEK_COOKIE_PREFIXES,
         "perplexity" => PERPLEXITY_COOKIE_PREFIXES,
+        "grok" => GROK_COOKIE_PREFIXES,
         _ => &[],
     }
 }
@@ -40,6 +43,7 @@ fn default_label_for(provider: &str, idx: usize) -> String {
         "chatgpt" => "ChatGPT",
         "deepseek" => "DeepSeek",
         "perplexity" => "Perplexity",
+        "grok" => "Grok",
         other => other,
     };
     if idx <= 1 {
@@ -58,6 +62,7 @@ fn is_auto_provider_label(provider: &str, label: &str) -> bool {
         "chatgpt" => "ChatGPT",
         "deepseek" => "DeepSeek",
         "perplexity" => "Perplexity",
+        "grok" => "Grok",
         _ => return false,
     };
     if trimmed == base {
@@ -195,6 +200,23 @@ fn load_legacy_account(local_cache_dir: &Path, provider: &str) -> Option<Provide
                 updated_at: s.updated_at,
             })
         }
+        "grok" => {
+            let s = load_grok_session_file(local_cache_dir)?;
+            if s.cookie_header.trim().is_empty() {
+                return None;
+            }
+            let label = s.effective_label();
+            Some(ProviderAccountRecord {
+                id: "acc_1".to_string(),
+                label,
+                email: s.email,
+                cookie_header: s.cookie_header,
+                token: None,
+                user_agent: s.user_agent,
+                source: s.source,
+                updated_at: s.updated_at,
+            })
+        }
         _ => None,
     }
 }
@@ -253,6 +275,19 @@ fn mirror_active_to_legacy(
             };
             serde_json::to_vec_pretty(&data).ok().map(|bytes| {
                 write_atomic(&local_cache_dir.join("perplexity_session.json"), &bytes)
+            })
+        }
+        "grok" => {
+            let data = GrokSessionFile {
+                cookie_header: acc.cookie_header.clone(),
+                user_agent: acc.user_agent.clone(),
+                email: acc.email.clone(),
+                label: Some(acc.label.clone()).filter(|s| !s.trim().is_empty()),
+                source: acc.source.clone(),
+                updated_at: acc.updated_at.clone(),
+            };
+            serde_json::to_vec_pretty(&data).ok().map(|bytes| {
+                write_atomic(&local_cache_dir.join("grok_session.json"), &bytes)
             })
         }
         _ => None,

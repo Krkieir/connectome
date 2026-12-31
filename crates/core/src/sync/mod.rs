@@ -5,6 +5,7 @@ pub mod chatgpt_client;
 pub mod cloud;
 pub mod deepseek_client;
 pub mod gemini_client;
+pub mod grok_client;
 pub mod myactivity_client;
 pub mod perplexity_client;
 pub mod provider_accounts;
@@ -43,6 +44,11 @@ pub use deepseek_client::{
     DeepSeekChatSummary, DeepSeekSessionFile, DeepSeekSyncClient, DeepSeekUserInfo,
     load_deepseek_session_file, parse_deepseek_user_token, remove_deepseek_session_file, save_deepseek_session_file,
     update_deepseek_session_identity,
+};
+pub use grok_client::{
+    GrokConversationSummary, GrokSessionFile, GrokSessionInfo, GrokSyncClient,
+    load_grok_session_file, remove_grok_session_file, save_grok_session_file,
+    update_grok_session_identity,
 };
 pub use perplexity_client::{
     PerplexitySessionFile, PerplexitySessionInfo, PerplexitySyncClient, PerplexityThreadSummary,

@@ -22,3 +22,4 @@ uuid.workspace = true
 rand.workspace = true
 hex.workspace = true
 tokio.workspace = true
+flate2.workspace = true

@@ -24,6 +24,8 @@ pub struct AutoSyncConfig {
     pub sync_deepseek: bool,
     #[serde(default = "default_true")]
     pub sync_perplexity: bool,
+    #[serde(default = "default_true")]
+    pub sync_grok: bool,
 }
 
 fn default_interval_minutes() -> u64 {
@@ -44,6 +46,7 @@ impl Default for AutoSyncConfig {
             sync_antigravity: true,
             sync_deepseek: true,
             sync_perplexity: true,
+            sync_grok: true,
         }
     }
 }
@@ -66,6 +69,8 @@ pub struct AutoSyncStatus {
     pub sync_deepseek: bool,
     #[serde(default = "default_true")]
     pub sync_perplexity: bool,
+    #[serde(default = "default_true")]
+    pub sync_grok: bool,
     pub running: bool,
     pub paused_reason: Option<String>,
     pub last_run_at: Option<String>,
@@ -84,6 +89,7 @@ impl AutoSyncStatus {
             sync_antigravity: cfg.sync_antigravity,
             sync_deepseek: cfg.sync_deepseek,
             sync_perplexity: cfg.sync_perplexity,
+            sync_grok: cfg.sync_grok,
             ..Default::default()
         }
     }
@@ -276,6 +282,7 @@ mod tests {
             sync_antigravity: true,
             sync_deepseek: true,
             sync_perplexity: true,
+            sync_grok: true,
         };
         let saved = save_auto_sync_config(&dir, &cfg).expect("save config");
         assert_eq!(saved.interval_minutes, 1);

@@ -23,6 +23,7 @@ async fn server(tag: &str, enabled: bool) -> (AppState, std::path::PathBuf) {
         sync_antigravity: false,
         sync_deepseek: false,
         sync_perplexity: false,
+        sync_grok: false,
     };
     save_auto_sync_config(&cache, &cfg).expect("save config");
     let state = init_app_state(ServerInitOptions {

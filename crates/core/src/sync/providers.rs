@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ChatGptSessionInfo, ChatGptSyncClient, CoreError, DeepSeekSyncClient, GeminiSyncClient,
-    PerplexitySyncClient, collect_provider_sync_accounts, load_google_accounts,
+    GrokSyncClient, PerplexitySyncClient, collect_provider_sync_accounts, load_google_accounts,
     summarize_google_accounts, update_provider_account_identity,
 };
 
@@ -115,6 +115,21 @@ pub fn all_provider_descriptors() -> Vec<ProviderDescriptor> {
             }],
         },
         ProviderDescriptor {
+            id: "grok".to_string(),
+            label: "Grok".to_string(),
+            color: "#f59e0b".to_string(),
+            supports_sync: true,
+            supports_webview_login: true,
+            supports_manual_auth: true,
+            supports_json_import: true,
+            supports_multi_account: true,
+            coming_soon: false,
+            sync_sources: vec![ProviderSyncSource {
+                id: "grok".to_string(),
+                label: "Синхронизация (сессия)".to_string(),
+            }],
+        },
+        ProviderDescriptor {
             id: "claude".to_string(),
             label: "Claude".to_string(),
             color: "#d97757".to_string(),
@@ -218,6 +233,18 @@ pub fn collect_all_service_accounts(local_cache_dir: &Path) -> Vec<ServiceAccoun
             authenticated: true,
             has_myactivity: false,
             updated_at: Some(px.updated_at),
+        });
+    }
+
+    for gk in collect_provider_sync_accounts(local_cache_dir, "grok") {
+        out.push(ServiceAccountSummary {
+            id: format!("grok_{}", gk.id),
+            provider: "grok".to_string(),
+            label: gk.effective_label("grok"),
+            source: gk.source,
+            authenticated: true,
+            has_myactivity: false,
+            updated_at: Some(gk.updated_at),
         });
     }
 
@@ -458,6 +485,53 @@ pub async fn check_all_accounts_health(local_cache_dir: &Path) -> Vec<AccountHea
             source: px.source,
             has_myactivity: false,
             updated_at: Some(px.updated_at),
+            needs_reauth,
+        });
+    }
+
+    for gk in collect_provider_sync_accounts(local_cache_dir, "grok") {
+        let mut resolved_label = gk.effective_label("grok");
+        let (status, message, needs_reauth) =
+            match GrokSyncClient::new(&gk.cookie_header, gk.user_agent.as_deref()) {
+                Ok(client) => match client.fetch_session_info().await {
+                    Ok(info) => {
+                        if info.email.is_some() || info.username.is_some() {
+                            update_provider_account_identity(
+                                local_cache_dir,
+                                "grok",
+                                &gk.id,
+                                info.email.as_deref(),
+                                info.email.as_deref().or(info.username.as_deref()),
+                            );
+                            if let Some(lbl) = info.email.as_deref().or(info.username.as_deref()) {
+                                resolved_label = lbl.to_string();
+                            }
+                        }
+                        ("ok".to_string(), "Сессия Grok активна".to_string(), false)
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        let lower = msg.to_ascii_lowercase();
+                        if lower.contains("cloudflare") || lower.contains("captcha") || lower.contains("challenge") || lower.contains("403") {
+                            ("captcha".to_string(), msg, true)
+                        } else if lower.contains("401") || lower.contains("истек") {
+                            ("expired".to_string(), msg, true)
+                        } else {
+                            ("error".to_string(), msg, true)
+                        }
+                    }
+                },
+                Err(e) => ("expired".to_string(), e.to_string(), true),
+            };
+        results.push(AccountHealthStatus {
+            id: format!("grok_{}", gk.id),
+            provider: "grok".to_string(),
+            label: resolved_label,
+            status,
+            message,
+            source: gk.source,
+            has_myactivity: false,
+            updated_at: Some(gk.updated_at),
             needs_reauth,
         });
     }

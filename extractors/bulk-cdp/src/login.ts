@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 
-export type LoginProvider = "gemini" | "chatgpt" | "deepseek" | "perplexity";
+export type LoginProvider = "gemini" | "chatgpt" | "deepseek" | "perplexity" | "grok";
 
 export interface LoginOptions {
   provider: LoginProvider;
@@ -45,6 +45,11 @@ const PROVIDER_CONFIG: Record<
     url: "https://www.perplexity.ai/",
     hostPart: "perplexity.ai",
     cookieOrigins: ["https://www.perplexity.ai"],
+  },
+  grok: {
+    url: "https://grok.com/",
+    hostPart: "grok.com",
+    cookieOrigins: ["https://grok.com"],
   },
 };
 
@@ -247,6 +252,19 @@ async function probeProviderSession(
       if (!j?.user?.id && !j?.user?.email) return { ready: false };
       const email = j.user.email || null;
       const label = email || j.user.username || null;
+      return { ready: true, email, label };
+    });
+  }
+
+  if (provider === "grok") {
+    return page.evaluate(async () => {
+      const r = await fetch("/api/auth/session", { credentials: "include" });
+      if (!r.ok) return { ready: false };
+      const j = await r.json();
+      const s = j?.session;
+      if (!s?.userId && !s?.email) return { ready: false };
+      const email = s.email || s.googleEmail || null;
+      const label = email || s.xUsername || s.givenName || null;
       return { ready: true, email, label };
     });
   }
