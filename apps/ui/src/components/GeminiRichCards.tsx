@@ -33,6 +33,8 @@ import {
   RotateCw,
   Share2,
   Star,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { ApiClient } from "../api/client";
@@ -2981,47 +2983,372 @@ export function GeminiVideoPlayerCard({
   item,
   attachment,
   client,
+  sourceUrl,
 }: {
   item: GeneratedVideoMeta;
   attachment?: AttachmentRef;
   client: ApiClient;
+  sourceUrl?: string | null;
 }) {
   const t = useTranslator(geminiCardsDict);
-  const isLocal =
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [mediaError, setMediaError] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const hasLocalBytes =
     !!attachment &&
     !!attachment.relative_path &&
     !/^https?:\/\//i.test(attachment.relative_path) &&
     (attachment.size_bytes > 0 || !!attachment.sha256);
-  const src = isLocal && attachment ? client.mediaUrl(attachment.relative_path) : "";
-  const downloadHref = src || item.download_url || "";
+
+  const localUrl = hasLocalBytes && attachment ? client.mediaUrl(attachment.relative_path) : "";
+  const attMime = (attachment?.mime_type ?? "").toLowerCase();
+  const relLower = (attachment?.relative_path ?? "").toLowerCase();
+  const isPosterImage =
+    hasLocalBytes &&
+    (attMime.startsWith("image/") ||
+      relLower.endsWith(".jpeg") ||
+      relLower.endsWith(".jpg") ||
+      relLower.endsWith(".png") ||
+      relLower.endsWith(".webp"));
+  const isLocalVideo =
+    hasLocalBytes &&
+    !isPosterImage &&
+    (attMime.startsWith("video/") || relLower.endsWith(".mp4") || relLower.endsWith(".webm"));
+
+  const openHref = sourceUrl || item.download_url || "";
+  const downloadHref = isLocalVideo ? localUrl : item.download_url || sourceUrl || "";
+  const filename = item.filename ?? `${item.title || "video"}.mp4`;
+  const speed = SPEED_CYCLE[speedIdx] ?? 1;
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setMediaError(false);
+    setControlsVisible(true);
+  }, [localUrl]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+  }, [speed]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === frameRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    };
+  }, []);
+
+  const revealControls = (autoHide = true) => {
+    setControlsVisible(true);
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (autoHide && playing) {
+      hideTimerRef.current = window.setTimeout(() => setControlsVisible(false), 2400);
+    }
+  };
+
+  const togglePlay = async () => {
+    const el = videoRef.current;
+    if (!el || !isLocalVideo || mediaError) return;
+    if (el.paused) {
+      try {
+        await el.play();
+        revealControls(true);
+      } catch {
+        setMediaError(true);
+      }
+    } else {
+      el.pause();
+      revealControls(false);
+    }
+  };
+
+  const toggleMute = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    const next = !el.muted;
+    el.muted = next;
+    setMuted(next);
+  };
+
+  const toggleFullscreen = async () => {
+    const host = frameRef.current;
+    const el = videoRef.current;
+    try {
+      if (document.fullscreenElement === host) {
+        await document.exitFullscreen();
+      } else if (host?.requestFullscreen) {
+        await host.requestFullscreen();
+      } else if (el && "webkitEnterFullscreen" in el) {
+        (el as HTMLVideoElement & { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
+      }
+    } catch {
+      // Ignore unsupported fullscreen errors
+    }
+  };
+
+  const handleScrub = (val: number) => {
+    const el = videoRef.current;
+    setCurrentTime(val);
+    if (el) el.currentTime = val;
+  };
+
+  const cycleSpeed = () => {
+    setSpeedIdx((i) => (i + 1) % SPEED_CYCLE.length);
+  };
+
+  const formatTime = (secs: number) => {
+    if (!Number.isFinite(secs) || secs < 0) return "0:00";
+    const total = Math.floor(secs);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  };
+
+  const showBar = !playing || controlsVisible || mediaError;
 
   return (
-    <div className="gem-video-card">
-      {src ? (
-        <video
-          src={src}
-          controls
-          preload="metadata"
-          className="gem-video-el"
-        />
-      ) : (
-        <div className="gem-video-offline">{t("videoNotDownloaded")}</div>
-      )}
-      <div className="gem-video-foot">
-        <span className="gem-video-title" title={item.title}>
-          {item.title}
-        </span>
-        {downloadHref && (
-          <a
-            href={downloadHref}
-            download={item.filename ?? `${item.title}.mp4`}
-            target={isLocal ? undefined : "_blank"}
-            rel={isLocal ? undefined : "noopener noreferrer"}
-            className="gem-maps-btn"
-          >
-            <Download size={13} />
-            <span>{t("download")}</span>
-          </a>
+    <div
+      ref={frameRef}
+      className={`gem-video-card ${playing ? "is-playing" : "is-paused"} ${showBar ? "controls-visible" : ""}`}
+      onMouseMove={() => isLocalVideo && revealControls(playing)}
+      onMouseLeave={() => {
+        if (isLocalVideo && playing) setControlsVisible(false);
+      }}
+    >
+      <div className="gem-video-stage">
+        {isLocalVideo && !mediaError ? (
+          <>
+            <video
+              ref={videoRef}
+              src={localUrl}
+              playsInline
+              preload="metadata"
+              className="gem-video-el"
+              onClick={() => void togglePlay()}
+              onDoubleClick={() => void toggleFullscreen()}
+              onPlay={() => {
+                setPlaying(true);
+                revealControls(true);
+              }}
+              onPause={() => {
+                setPlaying(false);
+                revealControls(false);
+              }}
+              onEnded={() => {
+                setPlaying(false);
+                setControlsVisible(true);
+              }}
+              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              onLoadedMetadata={(e) => {
+                const d = e.currentTarget.duration;
+                if (Number.isFinite(d) && d > 0) setDuration(d);
+              }}
+              onError={() => {
+                setMediaError(true);
+                setPlaying(false);
+              }}
+            />
+
+            {!playing && (
+              <button
+                type="button"
+                className="gem-video-center-play"
+                aria-label={t("videoPlay")}
+                onClick={() => void togglePlay()}
+              >
+                <Play size={26} fill="currentColor" strokeWidth={1.6} />
+              </button>
+            )}
+
+            <div className="gem-video-top-actions">
+              {downloadHref && (
+                <a
+                  href={downloadHref}
+                  download={filename}
+                  className="gem-video-pill-btn"
+                  title={t("download")}
+                  aria-label={t("download")}
+                >
+                  <Download size={15} />
+                </a>
+              )}
+              {openHref && (
+                <a
+                  href={openHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gem-video-pill-btn"
+                  title={t("openInGemini")}
+                  aria-label={t("openInGemini")}
+                >
+                  <ExternalLink size={15} />
+                </a>
+              )}
+            </div>
+
+            <div className="gem-video-controls" onClick={(e) => e.stopPropagation()}>
+              <div className="gem-video-scrub-wrap">
+                <input
+                  type="range"
+                  min={0}
+                  max={duration > 0 ? duration : 1}
+                  step={0.05}
+                  value={Math.min(currentTime, duration > 0 ? duration : 1)}
+                  aria-label={item.title}
+                  className="gem-video-scrub"
+                  style={{ "--gem-video-pct": `${progressPct}%` } as React.CSSProperties}
+                  onChange={(e) => handleScrub(Number(e.target.value))}
+                />
+              </div>
+              <div className="gem-video-controls-row">
+                <div className="gem-video-controls-left">
+                  <button
+                    type="button"
+                    className="gem-video-ctrl-btn"
+                    aria-label={playing ? t("videoPause") : t("videoPlay")}
+                    title={playing ? t("videoPause") : t("videoPlay")}
+                    onClick={() => void togglePlay()}
+                  >
+                    {playing ? (
+                      <Pause size={18} fill="currentColor" />
+                    ) : (
+                      <Play size={18} fill="currentColor" />
+                    )}
+                  </button>
+                  <span className="gem-video-time">
+                    {formatTime(currentTime)} / {formatTime(duration)}
+                  </span>
+                </div>
+                <div className="gem-video-controls-right">
+                  <button
+                    type="button"
+                    className="gem-video-ctrl-btn gem-video-speed-btn"
+                    title={t("videoSpeed")}
+                    onClick={cycleSpeed}
+                  >
+                    {speed}×
+                  </button>
+                  <button
+                    type="button"
+                    className="gem-video-ctrl-btn"
+                    aria-label={muted ? t("videoUnmute") : t("videoMute")}
+                    title={muted ? t("videoUnmute") : t("videoMute")}
+                    onClick={toggleMute}
+                  >
+                    {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="gem-video-ctrl-btn"
+                    aria-label={isFullscreen ? t("videoExitFullscreen") : t("videoFullscreen")}
+                    title={isFullscreen ? t("videoExitFullscreen") : t("videoFullscreen")}
+                    onClick={() => void toggleFullscreen()}
+                  >
+                    {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        ) : isPosterImage && localUrl ? (
+          <div className="gem-video-poster-wrap">
+            <img src={localUrl} alt={item.title} className="gem-video-poster-img" />
+            <div className="gem-video-poster-scrim" />
+            {openHref ? (
+              <a
+                href={openHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="gem-video-center-play"
+                aria-label={t("openInGemini")}
+                title={t("openInGemini")}
+              >
+                <Play size={26} fill="currentColor" strokeWidth={1.6} />
+              </a>
+            ) : (
+              <span className="gem-video-center-play is-disabled" aria-hidden="true">
+                <Play size={26} fill="currentColor" strokeWidth={1.6} />
+              </span>
+            )}
+            <div className="gem-video-top-actions is-always">
+              {openHref && (
+                <a
+                  href={openHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gem-video-pill-btn gem-video-pill-labeled"
+                >
+                  <ExternalLink size={14} />
+                  <span>{t("openInGemini")}</span>
+                </a>
+              )}
+              {downloadHref && (
+                <a
+                  href={downloadHref}
+                  download={filename}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gem-video-pill-btn"
+                  title={t("download")}
+                  aria-label={t("download")}
+                >
+                  <Download size={15} />
+                </a>
+              )}
+            </div>
+            <div className="gem-video-poster-caption">
+              <span className="gem-video-poster-hint">{t("videoPosterOnlyHint")}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="gem-video-offline">
+            <p>{mediaError ? t("videoLoadError") : t("videoNotDownloaded")}</p>
+            <div className="gem-video-offline-actions">
+              {openHref && (
+                <a
+                  href={openHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gem-maps-btn"
+                >
+                  <ExternalLink size={13} />
+                  <span>{t("openInGemini")}</span>
+                </a>
+              )}
+              {downloadHref && (
+                <a
+                  href={downloadHref}
+                  download={filename}
+                  target={isLocalVideo ? undefined : "_blank"}
+                  rel={isLocalVideo ? undefined : "noopener noreferrer"}
+                  className="gem-maps-btn"
+                >
+                  <Download size={13} />
+                  <span>{t("download")}</span>
+                </a>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

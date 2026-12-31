@@ -879,8 +879,25 @@ export function ChatView({
                 .map((a) => a.filename),
             );
             const hasInlineImageTags = isGemini && /<Image\b/i.test(node.content_md);
+            const generatedMediaAttIds = new Set<string>();
+            if (Array.isArray(meta?.generated_videos)) {
+              for (const v of meta.generated_videos as GeneratedVideoMeta[]) {
+                if (v?.attachment_id) generatedMediaAttIds.add(v.attachment_id);
+              }
+            }
+            if (Array.isArray(meta?.generated_music)) {
+              for (const m of meta.generated_music as GeneratedMusicMeta[]) {
+                if (m?.attachment_id) generatedMediaAttIds.add(m.attachment_id);
+              }
+            }
             const remainingAttachments = node.attachments.filter((att) => {
-              if (inlineIdSet.has(att.id) || audioHandledAttIds.has(att.id)) return false;
+              if (
+                inlineIdSet.has(att.id) ||
+                audioHandledAttIds.has(att.id) ||
+                generatedMediaAttIds.has(att.id)
+              ) {
+                return false;
+              }
               if (deepResearchReport && deepResearchReport.id === "dr_legacy") return false;
               if (
                 att.filename.startsWith("watermarked_img_") &&
@@ -1588,6 +1605,7 @@ export function ChatView({
                           item={v}
                           attachment={matchedAtt}
                           client={client}
+                          sourceUrl={chat.source_url}
                         />
                       );
                     })}

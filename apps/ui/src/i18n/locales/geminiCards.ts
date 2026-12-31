@@ -121,6 +121,15 @@ const ru = {
   driveCopyLink: "Копировать ссылку",
 
   videoNotDownloaded: "Видео не загружено локально",
+  videoPlay: "Воспроизвести",
+  videoPause: "Пауза",
+  videoMute: "Выключить звук",
+  videoUnmute: "Включить звук",
+  videoFullscreen: "На весь экран",
+  videoExitFullscreen: "Выйти из полноэкранного режима",
+  videoSpeed: "Скорость воспроизведения",
+  videoPosterOnlyHint: "Сохранён кадр предпросмотра — откройте в Gemini или пересинхронизируйте чат",
+  videoLoadError: "Не удалось воспроизвести видео локально",
   miniAppUnavailable: "Интерактивный виджет Gemini ({name}) недоступен вне веб-клиента",
 };
 
@@ -247,6 +256,15 @@ export const geminiCardsDict: LocaleDict<typeof ru> = {
     driveCopyLink: "Copy link",
 
     videoNotDownloaded: "Video not downloaded locally",
+    videoPlay: "Play",
+    videoPause: "Pause",
+    videoMute: "Mute",
+    videoUnmute: "Unmute",
+    videoFullscreen: "Fullscreen",
+    videoExitFullscreen: "Exit fullscreen",
+    videoSpeed: "Playback speed",
+    videoPosterOnlyHint: "Only a preview frame is saved — open in Gemini or re-sync this chat",
+    videoLoadError: "Could not play this video locally",
     miniAppUnavailable: "Interactive Gemini widget ({name}) is unavailable outside the web client",
   },
 };
