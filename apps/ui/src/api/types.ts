@@ -1777,3 +1777,12 @@ export interface UpsertProviderAccountInput {
   user_agent?: string;
   set_active?: boolean;
 }
+
+export interface AudioPulseFrame {
+  bass: number;
+  mid: number;
+  high: number;
+  level: number;
+  beat: number;
+  active: boolean;
+}

@@ -1,4 +1,6 @@
 import React, { memo, useEffect, useMemo, useRef } from "react";
+import type { ApiClient } from "../api/client";
+import type { AudioPulseFrame } from "../api/types";
 import { createTranslator, useTranslator } from "../i18n";
 import { coreDict } from "../i18n/locales/core";
 import { createBrainWebGLRenderer, hexToRgb01 } from "./brainWebgl";
@@ -33,6 +35,10 @@ export interface BrainFieldProps {
   waiting?: boolean;
   /** Подсвечивает один чат или область тега */
   highlight?: BrainHighlight | null;
+  /** Клиент API для подписки на пульсацию звука */
+  client?: ApiClient;
+  /** Включает пульсацию мозга в такт системному аудио / медиа */
+  musicPulse?: boolean;
   onSelectChat?: (chatId: string) => void;
 }
 
@@ -348,6 +354,8 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
   paused = false,
   waiting = false,
   highlight = null,
+  client,
+  musicPulse = true,
   onSelectChat,
 }) => {
   const t = useTranslator(coreDict);
@@ -366,8 +374,84 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
   const scene = useMemo(() => (waiting ? null : buildScene(visible)), [waiting, visible]);
 
   // Кадр читает свежие значения из ref, чтобы не пересоздавать цикл отрисовки
-  const live = useRef({ isSyncing, paused, highlight, onSelectChat });
-  live.current = { isSyncing, paused, highlight, onSelectChat };
+  const live = useRef({ isSyncing, paused, highlight, musicPulse, onSelectChat });
+  live.current = { isSyncing, paused, highlight, musicPulse, onSelectChat };
+
+  const audioTargetRef = useRef<AudioPulseFrame>({
+    bass: 0,
+    mid: 0,
+    high: 0,
+    level: 0,
+    beat: 0,
+    active: false,
+  });
+  const audioStateRef = useRef({
+    bass: 0,
+    mid: 0,
+    high: 0,
+    level: 0,
+    beat: 0,
+    lastFrameAt: 0,
+    lastBurstAt: 0,
+    pendingBurst: 0,
+  });
+
+  useEffect(() => {
+    const zero: AudioPulseFrame = { bass: 0, mid: 0, high: 0, level: 0, beat: 0, active: false };
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!client || !musicPulse || paused || reduced) {
+      audioTargetRef.current = zero;
+      if (client) void client.setAudioPulseEnabled(false);
+      return;
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    let activeCapture = false;
+
+    const syncCapture = () => {
+      const want = !disposed && !document.hidden;
+      if (want === activeCapture) return;
+      activeCapture = want;
+      if (!want) {
+        audioTargetRef.current = zero;
+      }
+      void client.setAudioPulseEnabled(want);
+    };
+
+    void client
+      .onAudioPulse((frame) => {
+        if (disposed || !live.current.musicPulse || live.current.paused || document.hidden) return;
+        const now = performance.now();
+        audioTargetRef.current = frame;
+        audioStateRef.current.lastFrameAt = now;
+        if (frame.beat > 0.48 && now - audioStateRef.current.lastBurstAt > 120) {
+          audioStateRef.current.lastBurstAt = now;
+          audioStateRef.current.pendingBurst = Math.max(
+            audioStateRef.current.pendingBurst,
+            frame.beat,
+          );
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+
+    syncCapture();
+    document.addEventListener("visibilitychange", syncCapture);
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", syncCapture);
+      unlisten?.();
+      audioTargetRef.current = zero;
+      if (activeCapture) {
+        activeCapture = false;
+        void client.setAudioPulseEnabled(false);
+      }
+    };
+  }, [client, musicPulse, paused]);
 
   const applyThemeRef = useRef<((mode: ThemeMode) => void) | null>(null);
 
@@ -653,7 +737,12 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
 
     const drawWebGL = (now: number) => {
       if (!webgl || width <= 0 || height <= 0) return;
-      const scale = Math.min(width * 0.4, height * 0.45);
+      const audio = audioStateRef.current;
+      const pulseScale = reduced ? 1 : 1 + audio.bass * 0.09 + audio.beat * 0.085 + audio.level * 0.025;
+      const pulseBoost = reduced
+        ? 0
+        : Math.min(1, audio.beat * 0.85 + audio.bass * 0.55 + audio.level * 0.25);
+      const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
       const cosY = Math.cos(yawRef.current);
@@ -744,6 +833,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         dimmed: hasHighlight || hovered >= 0,
         isDark,
         showPulses: !reduced,
+        pulseBoost,
         pulseLineVerts,
         pulseLineCount: lineVerts,
         pulseHeadVerts,
@@ -753,7 +843,12 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
 
     const draw2D = (now: number) => {
       if (!ctx || width <= 0 || height <= 0) return;
-      const scale = Math.min(width * 0.4, height * 0.45);
+      const audio = audioStateRef.current;
+      const pulseScale = reduced ? 1 : 1 + audio.bass * 0.09 + audio.beat * 0.085 + audio.level * 0.025;
+      const pulseBoost = reduced
+        ? 0
+        : Math.min(1, audio.beat * 0.85 + audio.bass * 0.55 + audio.level * 0.25);
+      const scale = Math.min(width * 0.4, height * 0.45) * pulseScale;
       const cx = width / 2;
       const cy = height * 0.47;
       const cosY = Math.cos(yawRef.current);
@@ -884,7 +979,7 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
         const i = chatNodeIdx[ci];
         const near = depth[i];
         const active = i === hovered || (hasHighlight && litMask[ci] === 1);
-        const boost = active ? 1 : flare[i];
+        const boost = active ? 1 : Math.max(flare[i], pulseBoost * 0.72);
         const r = chatBaseRadius[ci] * (0.55 + near * 0.75) * (1 + boost * 0.55);
         const glow = r * (active ? 9 : 5 + boost * 3);
         chatRadius[ci] = r;
@@ -1000,13 +1095,44 @@ export const BrainField: React.FC<BrainFieldProps> = memo(({
     };
 
     const step = (dt: number) => {
+      const audio = audioStateRef.current;
+      const target = audioTargetRef.current;
+      const stale = performance.now() - audio.lastFrameAt > 350;
+      const tBass = stale || !live.current.musicPulse ? 0 : target.bass;
+      const tMid = stale || !live.current.musicPulse ? 0 : target.mid;
+      const tHigh = stale || !live.current.musicPulse ? 0 : target.high;
+      const tLevel = stale || !live.current.musicPulse ? 0 : target.level;
+      const tBeat = stale || !live.current.musicPulse ? 0 : target.beat;
+
+      const smoothEnv = (cur: number, dst: number, attack: number, release: number) => {
+        const k = 1 - Math.exp(-dt * (dst > cur ? attack : release));
+        const next = cur + (dst - cur) * k;
+        return next < 0.003 ? 0 : next;
+      };
+      audio.bass = smoothEnv(audio.bass, tBass, 26, 7.5);
+      audio.mid = smoothEnv(audio.mid, tMid, 22, 8);
+      audio.high = smoothEnv(audio.high, tHigh, 28, 10);
+      audio.level = smoothEnv(audio.level, tLevel, 20, 6.5);
+      audio.beat = smoothEnv(audio.beat, tBeat, 40, 8.5);
+
+      if (audio.pendingBurst > 0 && live.current.musicPulse && chatCount > 0) {
+        const strength = audio.pendingBurst;
+        audio.pendingBurst = 0;
+        const burstCount = Math.min(chatCount, Math.max(4, Math.round(6 + strength * 14)));
+        for (let k = 0; k < burstCount; k++) {
+          const ni = chatNodeIdx[Math.floor(rng() * chatCount)];
+          const nextFlare = 0.55 + strength * 0.45;
+          if (nextFlare > flare[ni]) flare[ni] = nextFlare;
+        }
+      }
+
       if (!drag && !scrubbing) {
-        const cruise = pointer && hovered >= 0 ? 0 : 0.09;
+        const cruise = pointer && hovered >= 0 ? 0 : 0.09 + audio.level * 0.08 + audio.beat * 0.14;
         yawRef.current += (cruise + spin) * dt;
         spin *= Math.exp(-dt * 2.4);
         pitchRef.current += (0.16 - pitchRef.current) * Math.min(1, dt * 0.8);
       }
-      const rate = live.current.isSyncing ? 4 : 1;
+      const rate = (live.current.isSyncing ? 4 : 1) * (1 + audio.level * 1.9 + audio.beat * 2.2);
       for (let pi = 0; pi < pulses.length; pi++) {
         const p = pulses[pi];
         p.t += p.speed * rate * dt;

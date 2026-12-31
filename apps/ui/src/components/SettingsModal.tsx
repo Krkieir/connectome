@@ -56,9 +56,11 @@ export function SettingsModal({
   client,
   cliView,
   theme,
+  brainMusicPulse,
   canClose,
   initialTab,
   onThemeChange,
+  onBrainMusicPulseChange,
   onClose,
   onConfigUpdated,
   onFixtureImported,
@@ -69,9 +71,11 @@ export function SettingsModal({
   client: ApiClient;
   cliView: CliAgentsView | null;
   theme: ThemeMode;
+  brainMusicPulse: boolean;
   canClose: boolean;
   initialTab: SettingsTab;
   onThemeChange: (theme: ThemeMode, origin: HTMLElement) => void;
+  onBrainMusicPulseChange: (enabled: boolean) => void;
   onClose: () => void;
   onConfigUpdated: (cfg: AppConfig) => void;
   onFixtureImported: (doc: ChatDocument) => void;
@@ -270,6 +274,20 @@ export function SettingsModal({
                       </div>
                     </div>
                     {languageRow}
+                    <div className="ct-setting ct-setting-row">
+                      <span>
+                        <h3>{t("brainMusicPulse")}</h3>
+                        <small>{t("brainMusicPulseDesc")}</small>
+                      </span>
+                      <label className="ct-switch">
+                        <input
+                          type="checkbox"
+                          checked={brainMusicPulse}
+                          aria-label={t("brainMusicPulse")}
+                          onChange={(e) => onBrainMusicPulseChange(e.target.checked)}
+                        />
+                      </label>
+                    </div>
                     <AppUpdateSection client={client} />
                   </>
                 )}

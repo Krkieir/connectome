@@ -138,12 +138,21 @@ function getInitialTheme(): ThemeMode {
   return saved === "light" ? "light" : "dark";
 }
 
+function getInitialBrainMusicPulse(): boolean {
+  try {
+    return window.localStorage.getItem("ai-archive-brain-music-pulse") !== "false";
+  } catch {
+    return true;
+  }
+}
+
 export function App() {
   const { locale } = useI18n();
   const t = useTranslator(coreDict);
   const client = useMemo(() => createApiClient(), []);
 
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [brainMusicPulse, setBrainMusicPulse] = useState<boolean>(getInitialBrainMusicPulse);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -1620,9 +1629,20 @@ export function App() {
     updatePromptOpen ||
     mobileSidebarOpen;
 
+  const changeBrainMusicPulse = (enabled: boolean) => {
+    setBrainMusicPulse(enabled);
+    try {
+      window.localStorage.setItem("ai-archive-brain-music-pulse", enabled ? "true" : "false");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const home = (
     <HomePage
       theme={theme}
+      client={client}
+      musicPulse={brainMusicPulse}
       localChatsCount={config?.total_chats ?? 0}
       messagesCount={config?.total_messages ?? 0}
       isSyncing={syncBusy}
@@ -2233,8 +2253,10 @@ export function App() {
           config={config}
           client={client}
           theme={theme}
+          brainMusicPulse={brainMusicPulse}
           canClose={Boolean(config?.archive_dir)}
           onThemeChange={changeTheme}
+          onBrainMusicPulseChange={changeBrainMusicPulse}
           onClose={() => setSettingsTab(null)}
           onConfigUpdated={(cfg) => {
             setConfig(cfg);

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Plug, RefreshCw } from "lucide-react";
+import type { ApiClient } from "../api/client";
 import { BrainField, type BrainFieldChat, type BrainHighlight } from "./BrainField";
 import { useI18n, useTranslator } from "../i18n";
 import { coreDict } from "../i18n/locales/core";
@@ -13,6 +14,8 @@ export interface HomePageChat extends BrainFieldChat {
 
 export interface HomePageProps {
   theme: "dark" | "light";
+  client?: ApiClient;
+  musicPulse?: boolean;
   localChatsCount?: number;
   messagesCount?: number;
   isSyncing?: boolean;
@@ -27,6 +30,8 @@ export interface HomePageProps {
 
 export const HomePage: React.FC<HomePageProps> = ({
   theme,
+  client,
+  musicPulse = true,
   localChatsCount = 0,
   messagesCount = 0,
   isSyncing = false,
@@ -62,6 +67,8 @@ export const HomePage: React.FC<HomePageProps> = ({
         paused={paused}
         waiting={waiting}
         highlight={highlight}
+        client={client}
+        musicPulse={musicPulse}
         onSelectChat={onSelectChat}
       />
 

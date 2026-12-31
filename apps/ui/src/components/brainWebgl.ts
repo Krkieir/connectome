@@ -24,6 +24,7 @@ export interface BrainRenderFrame {
   dimmed: boolean;
   isDark: boolean;
   showPulses: boolean;
+  pulseBoost: number;
   pulseLineVerts: Float32Array;
   pulseLineCount: number;
   pulseHeadVerts: Float32Array;
@@ -85,6 +86,7 @@ uniform float uIntroT;
 uniform float uIntroDone;
 uniform float uIsDark;
 uniform float uDim;
+uniform float uPulse;
 
 varying float vAlpha;
 
@@ -96,7 +98,7 @@ void main() {
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
   float baseAlpha = 0.05 + d * mix(0.34, 0.27, uIsDark);
-  vAlpha = baseAlpha * mix(1.0, 0.6, uDim);
+  vAlpha = min(1.0, baseAlpha * mix(1.0, 0.6, uDim) * (1.0 + uPulse * 0.65));
 }
 `;
 
@@ -126,6 +128,7 @@ uniform float uSinP;
 uniform float uIntroT;
 uniform float uIntroDone;
 uniform float uMaxPointSize;
+uniform float uPulse;
 
 varying float vAlpha;
 varying float vSize;
@@ -137,11 +140,11 @@ void main() {
   vec3 p = sampleBrainPos(aPos, aFrom, aDelay, uIntroT, uIntroDone);
   float d;
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
-  float r = 0.6 + d * 0.9;
+  float r = (0.6 + d * 0.9) * (1.0 + uPulse * 0.42);
   float sz = min(uMaxPointSize, (r * 2.0 + 1.5) * uDpr);
   gl_PointSize = sz;
   vSize = sz;
-  vAlpha = 0.12 + d * 0.60;
+  vAlpha = min(1.0, 0.12 + d * 0.60 + uPulse * 0.22);
 }
 `;
 
@@ -183,6 +186,7 @@ uniform float uIsDark;
 uniform float uDim;
 uniform vec3 uActiveColor;
 uniform float uMaxPointSize;
+uniform float uPulse;
 
 varying vec3 vColor;
 varying float vGlowAlpha;
@@ -199,9 +203,9 @@ void main() {
   gl_Position = projectBrain(p, k, uRes, uCenter, uScale, uCosY, uSinY, uCosP, uSinP, d);
 
   float isAct = step(0.5, aActive);
-  float boost = mix(aFlare, 1.0, isAct);
+  float boost = mix(max(aFlare, uPulse * 0.72), 1.0, isAct);
   float r = aBaseRadius * (0.55 + d * 0.75) * (1.0 + boost * 0.55);
-  float glowDiam = r * mix(5.0 + boost * 3.0, 9.0, isAct);
+  float glowDiam = r * mix(5.0 + boost * 3.4, 9.0, isAct);
   float sz = min(uMaxPointSize, max(1.0, glowDiam * uDpr));
   gl_PointSize = sz;
 
@@ -211,8 +215,8 @@ void main() {
 
   float glowScale = mix(0.7, 1.0, uIsDark);
   float glowBase = mix((0.2 + d * 0.8) * mix(1.0, 0.3, uDim), 1.0, isAct);
-  vGlowAlpha = glowBase * glowScale;
-  vCoreAlpha = mix((0.3 + d * 0.7) * mix(1.0, 0.35, uDim), 1.0, isAct);
+  vGlowAlpha = min(1.0, glowBase * glowScale * (1.0 + uPulse * 0.35));
+  vCoreAlpha = min(1.0, mix((0.3 + d * 0.7) * mix(1.0, 0.35, uDim), 1.0, isAct) * (1.0 + uPulse * 0.2));
 }
 `;
 
@@ -277,15 +281,16 @@ attribute float aAlpha;
 uniform vec2 uRes;
 uniform float uDpr;
 uniform float uMaxPointSize;
+uniform float uPulse;
 varying vec3 vColor;
 varying float vAlpha;
 
 void main() {
   vec2 ndc = (aScreen / uRes) * 2.0 - 1.0;
   gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
-  gl_PointSize = min(uMaxPointSize, 12.0 * uDpr);
+  gl_PointSize = min(uMaxPointSize, (12.0 + uPulse * 9.0) * uDpr);
   vColor = aColor;
-  vAlpha = aAlpha;
+  vAlpha = min(1.0, aAlpha * (1.0 + uPulse * 0.35));
 }
 `;
 
@@ -495,6 +500,7 @@ export function createBrainWebGLRenderer(
       uIntroDone: gl.getUniformLocation(linkProg, "uIntroDone"),
       uIsDark: gl.getUniformLocation(linkProg, "uIsDark"),
       uDim: gl.getUniformLocation(linkProg, "uDim"),
+      uPulse: gl.getUniformLocation(linkProg, "uPulse"),
       uColor: gl.getUniformLocation(linkProg, "uColor"),
     },
     tissue: {
@@ -513,6 +519,7 @@ export function createBrainWebGLRenderer(
       uIntroDone: gl.getUniformLocation(tissueProg, "uIntroDone"),
       uColor: gl.getUniformLocation(tissueProg, "uColor"),
       uMaxPointSize: gl.getUniformLocation(tissueProg, "uMaxPointSize"),
+      uPulse: gl.getUniformLocation(tissueProg, "uPulse"),
     },
     chat: {
       aPos: gl.getAttribLocation(chatProg, "aPos"),
@@ -536,6 +543,7 @@ export function createBrainWebGLRenderer(
       uDim: gl.getUniformLocation(chatProg, "uDim"),
       uActiveColor: gl.getUniformLocation(chatProg, "uActiveColor"),
       uMaxPointSize: gl.getUniformLocation(chatProg, "uMaxPointSize"),
+      uPulse: gl.getUniformLocation(chatProg, "uPulse"),
     },
     pulseLine: {
       aScreen: gl.getAttribLocation(pulseLineProg, "aScreen"),
@@ -550,6 +558,7 @@ export function createBrainWebGLRenderer(
       uRes: gl.getUniformLocation(pulseHeadProg, "uRes"),
       uDpr: gl.getUniformLocation(pulseHeadProg, "uDpr"),
       uMaxPointSize: gl.getUniformLocation(pulseHeadProg, "uMaxPointSize"),
+      uPulse: gl.getUniformLocation(pulseHeadProg, "uPulse"),
     },
   };
 
@@ -623,6 +632,7 @@ export function createBrainWebGLRenderer(
         gl.uniform1f(loc.link.uIntroDone, introDoneF);
         gl.uniform1f(loc.link.uIsDark, isDarkF);
         gl.uniform1f(loc.link.uDim, dimF);
+        gl.uniform1f(loc.link.uPulse, f.pulseBoost);
         gl.uniform3f(loc.link.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.lineWidth(1.0);
         gl.drawArrays(gl.LINES, 0, linkVertCount);
@@ -649,6 +659,7 @@ export function createBrainWebGLRenderer(
         gl.uniform1f(loc.tissue.uIntroDone, introDoneF);
         gl.uniform3f(loc.tissue.uColor, linkRgb[0], linkRgb[1], linkRgb[2]);
         gl.uniform1f(loc.tissue.uMaxPointSize, maxPointSize);
+        gl.uniform1f(loc.tissue.uPulse, f.pulseBoost);
         gl.drawArrays(gl.POINTS, 0, tissueCount);
         disableAttr(loc.tissue.aPos);
         disableAttr(loc.tissue.aFrom);
@@ -697,6 +708,7 @@ export function createBrainWebGLRenderer(
         gl.uniform2f(loc.pulseHead.uRes, f.width, f.height);
         gl.uniform1f(loc.pulseHead.uDpr, f.dpr);
         gl.uniform1f(loc.pulseHead.uMaxPointSize, maxPointSize);
+        gl.uniform1f(loc.pulseHead.uPulse, f.pulseBoost);
         gl.drawArrays(gl.POINTS, 0, f.pulseHeadCount);
         disableAttr(loc.pulseHead.aScreen);
         disableAttr(loc.pulseHead.aColor);
@@ -727,6 +739,7 @@ export function createBrainWebGLRenderer(
         gl.uniform1f(loc.chat.uDim, dimF);
         gl.uniform3f(loc.chat.uActiveColor, activeColorRgb[0], activeColorRgb[1], activeColorRgb[2]);
         gl.uniform1f(loc.chat.uMaxPointSize, maxPointSize);
+        gl.uniform1f(loc.chat.uPulse, f.pulseBoost);
         gl.drawArrays(gl.POINTS, 0, chatCount);
         disableAttr(loc.chat.aPos);
         disableAttr(loc.chat.aFrom);

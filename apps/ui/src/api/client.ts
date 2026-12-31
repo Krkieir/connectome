@@ -26,6 +26,7 @@ import type {
   AppConfig,
   AppUpdateInfo,
   AppUpdateProgress,
+  AudioPulseFrame,
   ApplySynthesisReport,
   ApplySynthesisRequest,
   ArchiveDoctorReport,
@@ -314,6 +315,8 @@ export interface ApiClient {
   downloadAndInstallUpdate(apkUrl: string, apkSha256?: string | null): Promise<void>;
   openReleaseUrl(url: string): Promise<void>;
   onAppUpdateProgress(handler: (progress: AppUpdateProgress) => void): Promise<() => void>;
+  setAudioPulseEnabled(enabled: boolean): Promise<boolean>;
+  onAudioPulse(handler: (frame: AudioPulseFrame) => void): Promise<() => void>;
 }
 
 type AiStreamEvent =
@@ -1213,6 +1216,25 @@ export class TauriApiClient implements ApiClient {
       handler(e.payload);
     });
     return unlisten;
+  }
+
+  setAudioPulseEnabled(enabled: boolean): Promise<boolean> {
+    return invoke<boolean>("set_audio_pulse_enabled", { enabled }).catch(() => false);
+  }
+
+  async onAudioPulse(handler: (frame: AudioPulseFrame) => void): Promise<() => void> {
+    const onDom = (e: Event) => {
+      const detail = (e as CustomEvent<AudioPulseFrame>).detail;
+      if (detail) handler(detail);
+    };
+    window.addEventListener("connectome-audio-pulse", onDom);
+    const unlisten = await listen<AudioPulseFrame>("audio-pulse", (e) => {
+      handler(e.payload);
+    });
+    return () => {
+      window.removeEventListener("connectome-audio-pulse", onDom);
+      unlisten();
+    };
   }
 }
 
@@ -2393,6 +2415,14 @@ export class HttpApiClient implements ApiClient {
   }
 
   async onAppUpdateProgress(): Promise<() => void> {
+    return () => {};
+  }
+
+  async setAudioPulseEnabled(): Promise<boolean> {
+    return false;
+  }
+
+  async onAudioPulse(): Promise<() => void> {
     return () => {};
   }
 }
