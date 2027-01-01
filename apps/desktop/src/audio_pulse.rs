@@ -2,18 +2,20 @@
 //!
 //! - Windows: WASAPI shared-mode loopback on the default render endpoint (zero extra crates,
 //!   captures any audio played by any app or media file on the machine with no permission prompt).
+//! - Linux: PulseAudio / PipeWire-Pulse monitor capture via `parec` (zero extra crates,
+//!   reusing the shared `AudioAnalyzer` and emitting the same `audio-pulse` event).
 //! - Android: delegates to `app.connectome.desktop.AudioPulsePlugin` (global output-mix
 //!   `Visualizer(0)` emitting `connectome-audio-pulse` DOM events to the WebView).
-//! - Other platforms: clean no-op stub so Linux/macOS CI builds succeed.
+//! - macOS: pending parity implementation (currently a no-op stub).
 
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub const AUDIO_PULSE_EVENT: &str = "audio-pulse";
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub struct AudioPulseFrame {
     pub bass: f32,
     pub mid: f32,
@@ -24,7 +26,7 @@ pub struct AudioPulseFrame {
 }
 
 /// Lightweight 3-band crossover + adaptive beat detector shared by capture backends and tests.
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 struct AudioAnalyzer {
     lp_bass_1: f32,
     lp_bass_2: f32,
@@ -51,7 +53,7 @@ struct AudioAnalyzer {
     smooth_level: f32,
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 impl AudioAnalyzer {
     fn new(sample_rate: u32) -> Self {
         let sr = (sample_rate as f32).clamp(8_000.0, 384_000.0);
@@ -839,7 +841,244 @@ mod platform {
     pub fn shutdown() {}
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "android")))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::io::{ErrorKind, Read};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    use tauri::{AppHandle, Emitter, Runtime};
+    use tracing::warn;
+
+    use super::{AUDIO_PULSE_EVENT, AudioAnalyzer, AudioPulseFrame};
+
+    const SAMPLE_RATE: u32 = 48_000;
+    const CHANNELS: usize = 2;
+    const BYTES_PER_FRAME: usize = CHANNELS * 2; // s16le stereo
+
+    struct Worker {
+        stop: Arc<AtomicBool>,
+        child: Arc<Mutex<Option<Child>>>,
+        join: Option<JoinHandle<()>>,
+    }
+
+    static WORKER: OnceLock<Mutex<Option<Worker>>> = OnceLock::new();
+
+    fn worker_slot() -> &'static Mutex<Option<Worker>> {
+        WORKER.get_or_init(|| Mutex::new(None))
+    }
+
+    fn resolve_monitor_device() -> String {
+        if let Ok(output) = Command::new("pactl")
+            .arg("get-default-sink")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            && output.status.success()
+        {
+            let sink = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !sink.is_empty() {
+                return format!("{sink}.monitor");
+            }
+        }
+        "@DEFAULT_MONITOR@".to_string()
+    }
+
+    pub fn set_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> bool {
+        let mut guard = worker_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if !enabled {
+            stop_locked(&mut guard);
+            return true;
+        }
+        if guard.is_some() {
+            return true;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let child = Arc::new(Mutex::new(None));
+        let thread_stop = Arc::clone(&stop);
+        let thread_child = Arc::clone(&child);
+        let handle = app.clone();
+        match thread::Builder::new()
+            .name("connectome-audio-pulse".to_string())
+            .spawn(move || run_capture(handle, thread_stop, thread_child))
+        {
+            Ok(join) => {
+                *guard = Some(Worker {
+                    stop,
+                    child,
+                    join: Some(join),
+                });
+                true
+            }
+            Err(err) => {
+                warn!("Failed to spawn Linux audio pulse thread: {err}");
+                false
+            }
+        }
+    }
+
+    pub fn shutdown() {
+        let mut guard = worker_slot().lock().unwrap_or_else(|e| e.into_inner());
+        stop_locked(&mut guard);
+    }
+
+    fn stop_locked(guard: &mut Option<Worker>) {
+        if let Some(mut worker) = guard.take() {
+            worker.stop.store(true, Ordering::Release);
+            if let Some(mut child) = worker.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Some(join) = worker.join.take() {
+                let _ = join.join();
+            }
+        }
+    }
+
+    fn run_capture<R: Runtime>(
+        app: AppHandle<R>,
+        stop: Arc<AtomicBool>,
+        child_slot: Arc<Mutex<Option<Child>>>,
+    ) {
+        let mut analyzer = AudioAnalyzer::new(SAMPLE_RATE);
+        let mut was_active = false;
+        let mut last_emit = Instant::now();
+        let mut warned_missing = false;
+
+        while !stop.load(Ordering::Acquire) {
+            let device = resolve_monitor_device();
+            let mut child = match Command::new("parec")
+                .args([
+                    "--format=s16le",
+                    "--rate=48000",
+                    "--channels=2",
+                    "--raw",
+                    "--latency-msec=20",
+                    "--device",
+                ])
+                .arg(&device)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(err) if err.kind() == ErrorKind::NotFound => {
+                    if !warned_missing {
+                        warn!("Audio pulse on Linux requires `parec` (PulseAudio / PipeWire-Pulse)");
+                        warned_missing = true;
+                    }
+                    break;
+                }
+                Err(err) => {
+                    warn!("Failed to start `parec` ({device}): {err}");
+                    thread::sleep(Duration::from_millis(1200));
+                    continue;
+                }
+            };
+
+            let Some(mut stdout) = child.stdout.take() else {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            };
+
+            {
+                let mut slot = child_slot.lock().unwrap_or_else(|e| e.into_inner());
+                if stop.load(Ordering::Acquire) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                *slot = Some(child);
+            }
+
+            let mut buf = [0u8; 3840];
+            let mut carry = [0u8; BYTES_PER_FRAME];
+            let mut carry_len = 0usize;
+
+            while !stop.load(Ordering::Acquire) {
+                match stdout.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut offset = 0usize;
+                        let mut latest_frame: Option<AudioPulseFrame> = None;
+
+                        if carry_len > 0 {
+                            let need = BYTES_PER_FRAME - carry_len;
+                            if n < need {
+                                carry[carry_len..carry_len + n].copy_from_slice(&buf[..n]);
+                                carry_len += n;
+                                continue;
+                            }
+                            carry[carry_len..BYTES_PER_FRAME].copy_from_slice(&buf[..need]);
+                            let mono = decode_stereo_s16le(&carry);
+                            if let Some(f) = analyzer.push_sample(mono) {
+                                latest_frame = Some(f);
+                            }
+                            carry_len = 0;
+                            offset = need;
+                        }
+
+                        while offset + BYTES_PER_FRAME <= n {
+                            let mono = decode_stereo_s16le(&buf[offset..offset + BYTES_PER_FRAME]);
+                            if let Some(f) = analyzer.push_sample(mono) {
+                                latest_frame = Some(f);
+                            }
+                            offset += BYTES_PER_FRAME;
+                        }
+
+                        if offset < n {
+                            carry_len = n - offset;
+                            carry[..carry_len].copy_from_slice(&buf[offset..n]);
+                        }
+
+                        if let Some(frame) = latest_frame
+                            && (frame.active || was_active)
+                            && (frame.beat > 0.35
+                                || !frame.active
+                                || last_emit.elapsed() >= Duration::from_millis(20))
+                        {
+                            let _ = app.emit(AUDIO_PULSE_EVENT, frame);
+                            was_active = frame.active;
+                            last_emit = Instant::now();
+                        }
+                    }
+                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+
+            if let Some(mut c) = child_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+
+            if was_active {
+                let _ = app.emit(AUDIO_PULSE_EVENT, AudioPulseFrame::default());
+                was_active = false;
+            }
+
+            if !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(800));
+            }
+        }
+
+        let _ = app.emit(AUDIO_PULSE_EVENT, AudioPulseFrame::default());
+    }
+
+    #[inline]
+    fn decode_stereo_s16le(frame: &[u8]) -> f32 {
+        let left = i16::from_le_bytes([frame[0], frame[1]]) as f32;
+        let right = i16::from_le_bytes([frame[2], frame[3]]) as f32;
+        ((left + right) * 0.5 / 32_768.0).clamp(-1.0, 1.0)
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 mod platform {
     use tauri::{AppHandle, Runtime};
 
@@ -855,7 +1094,7 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     platform::plugin()
 }
 
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
 pub fn shutdown() {
     platform::shutdown();
 }
