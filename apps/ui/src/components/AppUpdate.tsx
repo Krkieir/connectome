@@ -68,6 +68,10 @@ function ReleaseNotes({ notes }: { notes: string }) {
   );
 }
 
+function isDesktopBundle(kind: AppUpdateInfo["install_kind"]): boolean {
+  return kind === "windows_zip" || kind === "linux_tar";
+}
+
 export function AppUpdateSection({ client }: { client: ApiClient }) {
   const t = useTranslator(settingsDict);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
@@ -126,7 +130,7 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
     setProgress(null);
     try {
       await client.downloadAndInstallUpdate(info.apk_url, info.apk_sha256);
-      if (info.install_kind === "windows_zip") {
+      if (isDesktopBundle(info.install_kind)) {
         setApplying(true);
       }
     } catch (err) {
@@ -227,7 +231,7 @@ export function AppUpdateSection({ client }: { client: ApiClient }) {
                 <span>
                   {downloading
                     ? t("updatesDownloading")
-                    : info.install_kind === "windows_zip"
+                    : isDesktopBundle(info.install_kind)
                       ? t("updatesDownloadAndUpdate")
                       : t("updatesDownloadAndInstall")}
                 </span>
@@ -315,7 +319,7 @@ export function AppUpdatePrompt({
       setProgress(null);
       try {
         await client.downloadAndInstallUpdate(info.apk_url, info.apk_sha256);
-        if (info.install_kind === "windows_zip") {
+        if (isDesktopBundle(info.install_kind)) {
           setApplying(true);
         } else {
           setInfo(null);
@@ -415,7 +419,7 @@ export function AppUpdatePrompt({
                     ? t("updatesRestarting")
                     : downloading
                       ? t("updatesDownloading")
-                      : info.install_kind === "windows_zip"
+                      : isDesktopBundle(info.install_kind)
                         ? t("updatesUpdate")
                         : t("updatesDownload")}
                 </span>

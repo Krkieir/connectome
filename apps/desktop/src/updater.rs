@@ -1,11 +1,11 @@
-//! In-app GitHub release checker and self-updater (Android APK & Windows portable zip).
+//! In-app GitHub release checker and self-updater (Android APK, Windows zip, and Linux tar.gz).
 
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-#[cfg(any(target_os = "android", target_os = "windows"))]
+#[cfg(any(target_os = "android", target_os = "windows", target_os = "linux"))]
 use sha2::{Digest, Sha256};
-#[cfg(any(target_os = "android", target_os = "windows"))]
+#[cfg(any(target_os = "android", target_os = "windows", target_os = "linux"))]
 use tauri::{Emitter, Manager};
 use tauri::{AppHandle, Runtime};
 
@@ -15,7 +15,7 @@ const LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/Krkieir/connectome/releases/latest";
 const RELEASES_URL: &str = "https://github.com/Krkieir/connectome/releases";
 const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/Krkieir/connectome/";
-#[cfg(any(target_os = "android", target_os = "windows"))]
+#[cfg(any(target_os = "android", target_os = "windows", target_os = "linux"))]
 const UPDATE_PROGRESS_EVENT: &str = "app-update-progress";
 
 #[cfg(target_os = "android")]
@@ -60,7 +60,7 @@ pub struct AppUpdateInfo {
     pub supported: bool,
 }
 
-#[cfg(any(target_os = "android", target_os = "windows"))]
+#[cfg(any(target_os = "android", target_os = "windows", target_os = "linux"))]
 #[derive(Debug, Clone, Serialize)]
 pub struct AppUpdateProgress {
     pub downloaded_bytes: u64,
@@ -207,6 +207,37 @@ fn select_windows_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
     best
 }
 
+fn select_linux_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
+    let want_arm64 = cfg!(target_arch = "aarch64");
+    for asset in assets {
+        let lower = asset.name.to_ascii_lowercase();
+        if !(lower.ends_with(".tar.gz") || lower.ends_with(".tgz")) || !lower.contains("linux") {
+            continue;
+        }
+        let is_arm64 = lower.contains("aarch64") || lower.contains("arm64");
+        let is_x64 = lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64");
+        if (want_arm64 && is_arm64) || (!want_arm64 && is_x64) {
+            return Some(asset);
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn find_linux_bundle_dir(extracted_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if extracted_dir.join("connectome-desktop").is_file() {
+        return Some(extracted_dir.to_path_buf());
+    }
+    let entries = std::fs::read_dir(extracted_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join("connectome-desktop").is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 #[cfg(any(target_os = "windows", test))]
 fn find_windows_bundle_dir(extracted_dir: &std::path::Path) -> Option<std::path::PathBuf> {
     if extracted_dir.join("connectome-desktop.exe").is_file() {
@@ -343,6 +374,8 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
         (select_apk_asset(&rel.assets), Some("apk"))
     } else if cfg!(target_os = "windows") {
         (select_windows_asset(&rel.assets), Some("windows_zip"))
+    } else if cfg!(target_os = "linux") {
+        (select_linux_asset(&rel.assets), Some("linux_tar"))
     } else {
         (None, None)
     };
@@ -383,7 +416,7 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
     })
 }
 
-#[cfg(any(target_os = "android", target_os = "windows"))]
+#[cfg(any(target_os = "android", target_os = "windows", target_os = "linux"))]
 async fn download_verified_asset(
     app: &AppHandle,
     url: &str,
@@ -678,10 +711,123 @@ try {
         Ok(())
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        use std::process::Stdio;
+
+        let current_exe = std::env::current_exe()
+            .map_err(|e| format!("Не удалось определить путь к программе: {e}"))?;
+        let install_dir = current_exe
+            .parent()
+            .ok_or_else(|| "Не удалось определить папку установки".to_string())?
+            .to_path_buf();
+
+        let probe_path = install_dir.join(format!(".connectome-write-probe-{}", std::process::id()));
+        if let Err(err) = std::fs::write(&probe_path, b"ok") {
+            return Err(format!(
+                "Нет прав на запись в папку программы ({}): {err}. Откройте страницу релиза и обновите вручную.",
+                install_dir.display()
+            ));
+        }
+        let _ = std::fs::remove_file(&probe_path);
+
+        let (update_dir, tar_path) =
+            download_verified_asset(&app, &apk_url, apk_sha256, "connectome-linux-update.tar.gz")
+                .await?;
+
+        let extracted_dir = update_dir.join("extracted");
+        let tar_arg = tar_path.clone();
+        let ext_arg = extracted_dir.clone();
+        let bundle_dir = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+            let _ = std::fs::remove_dir_all(&ext_arg);
+            std::fs::create_dir_all(&ext_arg)
+                .map_err(|e| format!("Не удалось создать папку распаковки: {e}"))?;
+            let status = std::process::Command::new("tar")
+                .args(["-xzf"])
+                .arg(&tar_arg)
+                .arg("-C")
+                .arg(&ext_arg)
+                .status()
+                .map_err(|e| format!("Не удалось запустить tar для распаковки: {e}"))?;
+            if !status.success() {
+                return Err("Не удалось распаковать архив обновления".to_string());
+            }
+            find_linux_bundle_dir(&ext_arg)
+                .ok_or_else(|| "В архиве обновления не найден connectome-desktop".to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let script_path = update_dir.join("apply-update.sh");
+        let script = r#"#!/bin/sh
+set -eu
+OLD_PID="$1"
+SOURCE_DIR="$2"
+INSTALL_DIR="$3"
+TARGET_EXE="$4"
+CLEANUP_DIR="$5"
+
+i=0
+while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 150 ]; do
+  sleep 0.2
+  i=$((i + 1))
+done
+sleep 0.2
+
+for item in "$SOURCE_DIR"/*; do
+  [ -e "$item" ] || continue
+  name="$(basename "$item")"
+  dest="$INSTALL_DIR/$name"
+  tmp="$INSTALL_DIR/.${name}.update-tmp"
+  cp -rf "$item" "$tmp"
+  mv -f "$tmp" "$dest"
+done
+
+for bin in connectome-desktop connectome-server connectome-mcp; do
+  if [ -f "$INSTALL_DIR/$bin" ]; then
+    chmod +x "$INSTALL_DIR/$bin" || true
+  fi
+done
+
+if [ -x "$TARGET_EXE" ]; then
+  (cd "$INSTALL_DIR" && nohup "$TARGET_EXE" >/dev/null 2>&1 &)
+fi
+rm -rf "$CLEANUP_DIR" || true
+"#;
+        tokio::fs::write(&script_path, script)
+            .await
+            .map_err(|e| format!("Не удалось подготовить скрипт обновления: {e}"))?;
+
+        let target_exe = install_dir.join("connectome-desktop");
+        let pid_str = std::process::id().to_string();
+        std::process::Command::new("/bin/sh")
+            .arg(&script_path)
+            .arg(&pid_str)
+            .arg(&bundle_dir)
+            .arg(&install_dir)
+            .arg(&target_exe)
+            .arg(&update_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить установщик обновления: {e}"))?;
+
+        let exit_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            exit_app.exit(0);
+        });
+
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, apk_url, apk_sha256);
-        return Err("Автоустановка обновлений поддерживается только на Android и Windows".to_string());
+        return Err(
+            "Автоустановка обновлений поддерживается на Android, Windows и Linux".to_string(),
+        );
     }
 }
 
@@ -802,6 +948,50 @@ mod tests {
         assert_eq!(find_windows_bundle_dir(&root), Some(nested));
         std::fs::write(root.join("connectome-desktop.exe"), b"stub").expect("write flat");
         assert_eq!(find_windows_bundle_dir(&root), Some(root.clone()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn picks_linux_tar_asset() {
+        let assets = vec![
+            GhAsset {
+                name: "connectome-v0.3.1-linux-x86_64.tar.gz.sha256".into(),
+                browser_download_url: "https://github.com/Krkieir/connectome/releases/download/v0.3.1/app.tar.gz.sha256".into(),
+                size: Some(108),
+                digest: None,
+            },
+            GhAsset {
+                name: "connectome-v0.3.1-linux-x86_64.tar.gz".into(),
+                browser_download_url: "https://github.com/Krkieir/connectome/releases/download/v0.3.1/app.tar.gz".into(),
+                size: Some(26_000_000),
+                digest: None,
+            },
+            GhAsset {
+                name: "connectome-v0.3.1-macos-arm64.tar.gz".into(),
+                browser_download_url: "https://github.com/Krkieir/connectome/releases/download/v0.3.1/mac.tar.gz".into(),
+                size: Some(24_000_000),
+                digest: None,
+            },
+        ];
+        if cfg!(target_arch = "aarch64") {
+            assert!(select_linux_asset(&assets).is_none());
+        } else {
+            let picked = select_linux_asset(&assets).expect("should pick linux x86_64 tar.gz");
+            assert_eq!(picked.name, "connectome-v0.3.1-linux-x86_64.tar.gz");
+        }
+    }
+
+    #[test]
+    fn finds_linux_bundle_dir_flat_and_nested() {
+        let root = std::env::temp_dir().join(format!("connectome-upd-lin-test-{}", std::process::id()));
+        let nested = root.join("connectome-v0.3.1-linux-x86_64");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&nested).expect("mkdir nested");
+        assert!(find_linux_bundle_dir(&root).is_none());
+        std::fs::write(nested.join("connectome-desktop"), b"stub").expect("write stub");
+        assert_eq!(find_linux_bundle_dir(&root), Some(nested));
+        std::fs::write(root.join("connectome-desktop"), b"stub").expect("write flat");
+        assert_eq!(find_linux_bundle_dir(&root), Some(root.clone()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
