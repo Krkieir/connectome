@@ -63,9 +63,64 @@ fn is_metadata_export_file(name: &str) -> bool {
             | "shopping.json"
             | "user_settings.json"
             | "export_manifest.json"
+            | "ads.json"
+            | "conversation_asset_file_names.json"
+            | "library_files.json"
+            | "sectioned_conversations.json"
+            | "third_party_notices.txt"
             | "chat.html"
             | "index.html"
     ) || is_conversations_json(name)
+}
+
+fn load_asset_file_names<R: std::io::Read + std::io::Seek>(
+    zip: &mut ZipArchive<R>,
+) -> HashMap<String, String> {
+    let map_idx = zip.entries().iter().position(|e| {
+        !e.is_dir
+            && !is_macos_junk(&e.name)
+            && basename(&e.name).eq_ignore_ascii_case("conversation_asset_file_names.json")
+    });
+    let Some(idx) = map_idx else {
+        return HashMap::new();
+    };
+    let Ok(bytes) = zip.read_entry(idx, MAX_JSON_ENTRY_BYTES) else {
+        return HashMap::new();
+    };
+    let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(&bytes) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::with_capacity(obj.len());
+    for (k, v) in obj {
+        if let Some(name) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            let clean = basename(&name.replace('\\', "/")).to_string();
+            if !clean.is_empty() {
+                out.insert(basename(&k).to_ascii_lowercase(), clean);
+            }
+        }
+    }
+    out
+}
+
+fn resolve_display_filename(candidate: &str, rel_path: &str) -> String {
+    let detected_ext = rel_path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| !ext.is_empty() && ext != "dat" && ext != "bin");
+    let Some(ext) = detected_ext else {
+        return candidate.to_string();
+    };
+    let normalized_ext = if ext == "jpeg" { "jpg" } else { ext.as_str() };
+    match candidate.rsplit_once('.') {
+        Some((stem, cur_ext)) if !stem.is_empty() => {
+            if cur_ext.eq_ignore_ascii_case("dat") || cur_ext.eq_ignore_ascii_case("bin") {
+                format!("{stem}.{normalized_ext}")
+            } else {
+                candidate.to_string()
+            }
+        }
+        _ => format!("{candidate}.{normalized_ext}"),
+    }
 }
 
 fn extract_leading_file_id_token(base_lower: &str) -> Option<String> {
@@ -187,6 +242,7 @@ pub fn import_chatgpt_zip_file(
     });
 
     let asset_index = AssetIndex::build(&zip);
+    let asset_file_names = load_asset_file_names(&mut zip);
     let mut persisted_cache: HashMap<usize, (String, String, u64, String)> = HashMap::new();
     let mut report = ChatGptZipImportReport::default();
 
@@ -219,9 +275,14 @@ pub fn import_chatgpt_zip_file(
                     };
 
                     let media_name = zip.entries()[media_idx].name.clone();
-                    let fallback_name = asset_ref
+                    let raw_name = asset_ref
                         .filename
                         .as_deref()
+                        .or_else(|| {
+                            asset_file_names
+                                .get(&basename(&media_name).to_ascii_lowercase())
+                                .map(String::as_str)
+                        })
                         .unwrap_or_else(|| basename(&media_name));
 
                     let persisted = if let Some(cached) = persisted_cache.get(&media_idx) {
@@ -233,7 +294,7 @@ pub fn import_chatgpt_zip_file(
                                 let mut temp_att = AttachmentRef {
                                     id: asset_ref.file_id.clone(),
                                     sha256: String::new(),
-                                    filename: fallback_name.to_string(),
+                                    filename: raw_name.to_string(),
                                     mime_type: mime_hint.clone(),
                                     size_bytes: 0,
                                     relative_path: media_name.clone(),
@@ -284,7 +345,7 @@ pub fn import_chatgpt_zip_file(
                         node.attachments.push(AttachmentRef {
                             id: asset_ref.file_id.clone(),
                             sha256: sha,
-                            filename: fallback_name.to_string(),
+                            filename: resolve_display_filename(raw_name, &rel_path),
                             mime_type: mime,
                             size_bytes,
                             relative_path: rel_path,

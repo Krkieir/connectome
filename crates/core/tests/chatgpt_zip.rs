@@ -161,3 +161,66 @@ fn rejects_zip_without_conversations_json() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn resolves_dat_filenames_from_asset_name_map_and_magic_bytes() {
+    let root = temp_dir("chatgpt-zip-dat");
+    let store = ArchiveStore::new(root.join("archive"));
+    store.ensure_layout().expect("ensure layout");
+
+    let conv = json!([
+        {
+            "conversation_id": "dat-conv",
+            "title": "DAT names",
+            "create_time": 1730000000.0,
+            "current_node": "u1",
+            "mapping": {
+                "u1": {
+                    "id": "u1",
+                    "parent": null,
+                    "children": [],
+                    "message": {
+                        "id": "u1",
+                        "author": { "role": "user" },
+                        "content": {
+                            "content_type": "multimodal_text",
+                            "parts": [
+                                {
+                                    "content_type": "image_asset_pointer",
+                                    "asset_pointer": "file-service://file-mapped1"
+                                },
+                                {
+                                    "content_type": "image_asset_pointer",
+                                    "asset_pointer": "file-service://file-bare2"
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    ]);
+    let map = json!({
+        "file-mapped1.dat": "my_photo",
+    });
+
+    let zip_bytes = build_stored_zip(&[
+        ("conversations-000.json", &serde_json::to_vec(&conv).expect("ser conv")),
+        ("conversation_asset_file_names.json", &serde_json::to_vec(&map).expect("ser map")),
+        ("file-mapped1.dat", TINY_PNG),
+        ("file-bare2.dat", TINY_PNG),
+    ]);
+    let zip_path = root.join("dat.zip");
+    fs::write(&zip_path, &zip_bytes).expect("write zip");
+
+    let report = import_chatgpt_zip_file(&zip_path, &store).expect("import dat zip");
+    assert_eq!(report.imported, 1);
+    assert_eq!(report.media_imported, 2);
+
+    let chat = store.read_chat("chatgpt_dat-conv").unwrap().unwrap();
+    let names: Vec<&str> = chat.nodes["u1"].attachments.iter().map(|a| a.filename.as_str()).collect();
+    assert!(names.contains(&"my_photo.png"), "got {names:?}");
+    assert!(names.contains(&"file-bare2.png"), "got {names:?}");
+
+    let _ = fs::remove_dir_all(root);
+}
