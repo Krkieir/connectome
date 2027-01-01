@@ -8,3 +8,4 @@ Tauri v2 shell: IPC in `*commands*.rs`, `archive-media://` in `main.rs`, embedde
 - Layout shared with the UI (`.ct-tray`, `covered`, `trackMenu`, chat look): see `apps/ui/AGENTS.md`.
 - While the Gemini page is open, `get_webview_window("main")` returns `None`: use `get_window` / `get_webview`.
 - `tauri.conf.json`: `beforeDevCommand` / `beforeBuildCommand` run `npm --prefix ui ...` and assume `apps/` as the working directory, while `../ui/dist` is relative to `apps/desktop/`.
+- **Cross-platform parity:** Every desktop feature must behave identically across Windows, Linux, and macOS (and share parity with Android where platform APIs allow). When adding or changing platform backends (audio capture, self-updater, webview clipping, notifications), implement all target desktop OSes or explicitly document the remaining gap.

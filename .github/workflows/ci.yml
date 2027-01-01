@@ -74,6 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -q --workspace --exclude connectome-desktop
       - run: cargo check -q -p connectome-desktop
+      - run: cargo test -q -p connectome-desktop
       - run: cargo clippy --workspace --exclude connectome-desktop --all-targets -- -D warnings
         continue-on-error: true
 

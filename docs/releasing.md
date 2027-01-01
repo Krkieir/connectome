@@ -1,6 +1,8 @@
 # Releasing and Pre-releases
 
-How to bump versions, build, sign, verify, and publish **Connectome** releases (`Windows x86_64` and `Android arm64-v8a`) on GitHub (`Krkieir/connectome`).
+How to bump versions, build, sign, verify, and publish **Connectome** releases (`Windows x86_64`, `Linux x86_64`, and `Android arm64-v8a`) on GitHub (`Krkieir/connectome`).
+
+Connectome aims for cross-platform feature parity across desktop targets (Windows, Linux, macOS) and shared features on Android where platform APIs allow.
 
 ## Rules & Compatibility
 
@@ -17,6 +19,7 @@ How to bump versions, build, sign, verify, and publish **Connectome** releases (
 - **Match in-app updater asset names** (`apps/desktop/src/updater.rs`):
   - Android: `connectome-v<VER>-arm64.apk` + `.sha256` (no `fdroid` in filename).
   - Windows: `connectome-v<VER>-windows-x86_64.zip` + `.sha256`, containing `connectome-desktop.exe` at archive root (or one folder deep), `connectome-server.exe`, `connectome-mcp.exe`, and `README.md`.
+  - Linux: `connectome-v<VER>-linux-x86_64.tar.gz` + `.sha256`, containing `connectome-desktop` at archive root (or one folder deep), `connectome-server`, `connectome-mcp`, and `README.md`.
   - `.sha256` format: `<lowercase-hex>  <filename>` (two spaces).
 
 ## Version Files
@@ -166,7 +169,7 @@ Use the GitHub plugin CLI (`gh.cmd` on Windows) after pushing `main`.
   & $gh release create "v$ver" "$dir\connectome-v$ver-windows-x86_64.zip" "$dir\connectome-v$ver-windows-x86_64.zip.sha256" "$dir\connectome-v$ver-arm64.apk" "$dir\connectome-v$ver-arm64.apk.sha256" -R Krkieir/connectome --target main --title "v$ver" --notes-file "$dir\notes.md" --latest
   ```
 
-> **Note:** `.github/workflows/release.yml` also triggers automatically on pushes of `v*` tags (building Windows, Linux and macOS artifacts). If you already published the release manually with `gh release create`, its final `publish-draft` step will report that the release already exists — this does not affect the published release.
+> **Note:** `.github/workflows/release.yml` also triggers automatically on pushes of `v*` tags (building Windows desktop bundle, Linux desktop + server bundle, and macOS server/MCP tarball). If you already published the release manually with `gh release create`, its final `publish-draft` step will report that the release already exists — this does not affect the published release.
 
 ## Step 5 — Post-Build Cleanup
 

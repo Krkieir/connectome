@@ -69,14 +69,14 @@ jobs:
         run: |
           $tag = "${{ github.event.inputs.tag || github.ref_name }}"
           $ver = $tag.TrimStart("v")
-          $stage = Join-Path $RUNNER_TEMP "win-stage"
+          $stage = Join-Path $env:RUNNER_TEMP "win-stage"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/connectome-desktop.exe $stage
           Copy-Item target/release/connectome-server.exe $stage
           Copy-Item target/release/connectome-mcp.exe $stage
           Copy-Item README.md $stage
           $zipName = "connectome-v$ver-windows-x86_64.zip"
-          $zipPath = Join-Path $RUNNER_TEMP $zipName
+          $zipPath = Join-Path $env:RUNNER_TEMP $zipName
           Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -CompressionLevel Optimal
           $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "$zipPath.sha256" -Value "$hash  $zipName" -Encoding ASCII -NoNewline
@@ -88,8 +88,8 @@ jobs:
             ${{ runner.temp }}/connectome-v*-windows-x86_64.zip
             ${{ runner.temp }}/connectome-v*-windows-x86_64.zip.sha256
 
-  linux-server:
-    name: Linux x86_64 server & MCP binaries
+  linux-desktop:
+    name: Linux x86_64 desktop & server bundle
     needs: build-ui
     runs-on: ubuntu-latest
     steps:
@@ -98,22 +98,35 @@ jobs:
         with:
           name: ui-dist
           path: apps/ui/dist
+      - name: Install Linux dependencies for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p connectome-server -p connectome-mcp
-      - name: Package Linux server tarball and SHA-256
+      - name: Build release binaries
+        run: |
+          cargo build --release -p connectome-desktop --features tauri/custom-protocol
+          cargo build --release -p connectome-server -p connectome-mcp
+      - name: Package Linux desktop & server tarball and SHA-256
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
           VER="${TAG#v}"
           STAGE="$RUNNER_TEMP/linux-stage"
           mkdir -p "$STAGE"
-          cp target/release/connectome-server target/release/connectome-mcp README.md "$STAGE/"
+          cp target/release/connectome-desktop target/release/connectome-server target/release/connectome-mcp README.md "$STAGE/"
           NAME="connectome-v${VER}-linux-x86_64.tar.gz"
           tar -czf "$RUNNER_TEMP/$NAME" -C "$STAGE" .
           (cd "$RUNNER_TEMP" && sha256sum "$NAME" > "$NAME.sha256")
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-server-bundle
+          name: linux-bundle
           path: |
             ${{ runner.temp }}/connectome-v*-linux-x86_64.tar.gz
             ${{ runner.temp }}/connectome-v*-linux-x86_64.tar.gz.sha256
@@ -150,7 +163,7 @@ jobs:
 
   publish-draft:
     name: Create draft GitHub release
-    needs: [windows-portable, linux-server, macos-server]
+    needs: [windows-portable, linux-desktop, macos-server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

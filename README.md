@@ -167,7 +167,7 @@ flowchart LR
     end
 
     subgraph Clients["Интерфейсы"]
-        DT["connectome-desktop (Windows / Android)"]
+        DT["connectome-desktop (Windows / Linux / Android)"]
         SRV["connectome-server (REST / SSE / PWA)"]
         MCP["connectome-mcp (stdio / POST /mcp)"]
     end
@@ -230,6 +230,7 @@ flowchart LR
 - **Rust** `1.85+` (edition `2024`)
 - **Node.js** + `npm` (для сборки UI и `bulk-cdp`)
 - Опционально: системный **Google Chrome / Chromium** для `bulk-cdp` и серверного CDP-логина
+- Для сборки **Linux desktop** (`connectome-desktop`): `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libssl-dev`, `pkg-config` (Debian/Ubuntu)
 - Для сборки **Android APK**: Android SDK, NDK `27.x`, JDK 21 и target `aarch64-linux-android` (подробнее в [docs/android.md](./docs/android.md))
 
 ### 1. Установка зависимостей и сборка UI
@@ -386,7 +387,7 @@ Connectome может сам подключаться к другим MCP-сер
 | [`crates/mcp`](./crates/mcp) | `connectome-mcp` | JSON-RPC 2.0 MCP-сервер (`stdio` и общий обработчик для `POST /mcp`) |
 | [`crates/server`](./crates/server) | `connectome-server` | Headless Axum REST/SSE сервер, `AutoSyncScheduler`, Filen Cloud API, Bearer-авторизация, серверный CDP-логин, встроенный UI (`rust-embed`) |
 | [`apps/ui`](./apps/ui) | `connectome-ui` | React 19 + TypeScript + Vite + Sigma.js WebGL-граф, `BrainField`, **Connectome Wrapped**, `ArchiveDoctorPanel`, `ProviderAccountsBar`, `ModelMark`, `ru`/`en` i18n, двойной транспорт (`TauriApiClient` / `HttpApiClient`), адаптивный OLED/Material 3 UI, PWA |
-| [`apps/desktop`](./apps/desktop) | `connectome-desktop` | Оболочка Tauri v2 (**Windows / Android**), протокол `archive-media://`, встроенное окно Gemini, нативные WebView-логины и Bionic-терминал на Android, автоапдейтер |
+| [`apps/desktop`](./apps/desktop) | `connectome-desktop` | Оболочка Tauri v2 (**Windows / Linux / Android**, единый кроссплатформенный набор функций; macOS в плане паритета), протокол `archive-media://`, встроенное окно Gemini, нативные WebView-логины и Bionic-терминал на Android, автоапдейтер |
 | [`extractors/bulk-cdp`](./extractors/bulk-cdp) | `@ai-archive/bulk-cdp` | TypeScript + Playwright сборщик истории по CDP с адаптерами Gemini, ChatGPT, DeepSeek, Perplexity, парсером Claude и хелпером `--login` |
 
 ---
